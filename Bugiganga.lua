@@ -2257,12 +2257,12 @@ local function BuildWindow()
 	local name = Label(win, L.TITLE, "GameFontNormalLarge", C.gold)
 	name:SetPoint("TOPLEFT", logoFrame, "TOPRIGHT", 12, -2)
 	local ver = Label(win, "v" .. NS.VERSION, "GameFontHighlightSmall", C.muted)
-	ver:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
+	ver:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -6)
 	-- idioma: um botão com cara de botão ao lado da versão; clicar abre a
 	-- lista (Auto / Português / English / Español) e pede para recarregar
 	local lang = CreateFrame("Button", nil, win)
-	lang:SetHeight(18)
-	lang:SetPoint("LEFT", ver, "RIGHT", 6, 0)
+	lang:SetHeight(16)
+	lang:SetPoint("LEFT", ver, "RIGHT", 10, 0)
 	Box(lang, C.line, { 0.06, 0.05, 0.04, 1 })
 	lang.text = Label(lang, "", "GameFontHighlightSmall", C.gold)
 	lang.text:SetPoint("LEFT", 5, 0)
@@ -2279,7 +2279,8 @@ local function BuildWindow()
 	end
 	local function LangPaint()
 		local cur = NS.db and NS.db.lang or "auto"
-		lang.text:SetText(cur == "auto" and (L.LANG_AUTO .. " (" .. NS.LANG:upper() .. ")") or NS.LANG_NAMES[cur] or cur)
+		-- só a sigla (PT / EN / ES): o nome inteiro fica na lista e na dica
+		lang.text:SetText(NS.LANG:upper())
 		lang:SetWidth(math.max(30, lang.text:GetStringWidth() + 5 + 2 + 10 + 4))
 	end
 	LangPaint()
@@ -2349,7 +2350,7 @@ local function BuildWindow()
 		UI.Paint(self.edge, C.gold)
 		if menu:IsShown() then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(L.LANG_TITLE, C.gold[1], C.gold[2], C.gold[3])
+		GameTooltip:SetText(L.LANG_TITLE .. ": " .. LangName(NS.db and NS.db.lang or "auto"), C.gold[1], C.gold[2], C.gold[3])
 		GameTooltip:AddLine(L.LANG_TIP, 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
