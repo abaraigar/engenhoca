@@ -3,6 +3,7 @@
 ## 1.0.1 (not released yet)
 
 - Combat text: the animated numbers are livelier (they pop in, hop, bounce or burst; crits burst huge, shake and flash; big hits come out bigger), a new "Bounce" motion, and four new fun fonts that also work for the game's own numbers.
+- Animated numbers in a group show only your hits (matched to your weapon swings and abilities when the game hides the combat log); a new option shows your friends' hits too, smaller and gray.
 - Bags: opening them for the first time in combat no longer shows empty sections (the item buttons are made before the fight).
 - "Take me to": walking legs are measured along the roads, so the route no longer walks you through mountains when a flight is faster (e.g. Ironforge to Menethil Harbor), and the boarding step says where the boat is and where it goes.
 

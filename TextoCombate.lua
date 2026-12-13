@@ -166,6 +166,7 @@ end
 NS.DEFAULTS.ctext.anim = false       -- quem desenha: false = o jogo, true = a Engenhoca
 NS.DEFAULTS.ctext.animStyle = "arc"  -- "arc" (em arco) | "bounce" (quicam) | "pop" (estouram) | "up" (sobem)
 NS.DEFAULTS.ctext.animScale = 1
+NS.DEFAULTS.ctext.others = false     -- números dos outros (grupo) no seu alvo: menores e cinza
 local TARGET_CVARS = {
 	dmg = { "floatingCombatTextCombatDamage" },
 	heal = { "floatingCombatTextCombatHealing" },
@@ -329,7 +330,7 @@ local function NumText(v)
 	return v
 end
 -- mostra um número: kind = "dmg" | "heal" | "miss"
-function CT.Spawn(amount, kind, crit, school, icon)
+function CT.Spawn(amount, kind, crit, school, icon, other)
 	if not NS.db then return end
 	local f = Num1()
 	local size = crit and 20 or 16
@@ -339,6 +340,8 @@ function CT.Spawn(amount, kind, crit, school, icon)
 	elseif kind == "miss" then col = { 0.75, 0.75, 0.75 }
 	else col = (Plain(school) and SCHOOL[school]) or SCHOOL[1] end
 	if crit and kind ~= "heal" then col = { 1, 0.85, 0.25 } end
+	-- de outro jogador: cinza (não confunde com os seus)
+	if other then col = { 0.62, 0.62, 0.62 } end
 	f.text:SetTextColor(col[1], col[2], col[3])
 	local txt = kind == "miss" and amount or NumText(amount)
 	local ok = false
@@ -351,10 +354,11 @@ function CT.Spawn(amount, kind, crit, school, icon)
 	-- golpe grande sai maior, golpe pequeno menor (perto da sua média)
 	local mag = 1
 	local v = Plain(amount)
-	if type(v) == "number" and v > 0 and kind ~= "miss" then
+	if type(v) == "number" and v > 0 and kind ~= "miss" and not other then
 		A.avg = A.avg and (A.avg * 0.9 + v * 0.1) or v
 		mag = math.max(0.85, math.min(1.4, 0.75 + 0.25 * v / A.avg))
 	end
+	if other then mag = 0.72 end
 	local n = { f = f, born = GetTime and GetTime() or 0, dur = crit and 1.7 or 1.35, crit = crit and true or false,
 		style = style, dir = (A.n % 2 == 0) and -1 or 1, x = x, y = y + ((A.n % 3) - 1) * 12, col = col, mag = mag }
 	if style == "up" then n.x = x + ((A.n % 3) - 1) * 26 end
@@ -394,7 +398,18 @@ function CT.OnLog(...)
 	playerGUID = UnitGUID and Plain(UnitGUID("player")) or playerGUID
 	petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil
 	local mine, pet = src == playerGUID, petGUID ~= nil and src == petGUID
-	if not (mine or pet) then return end
+	if not (mine or pet) then
+		-- de outro jogador no seu alvo: só se escolhido (menor e cinza)
+		if D().others and CT.Shows("dmg") then
+			local t = { ... }
+			local tg = UnitGUID and Plain(UnitGUID("target"))
+			if tg and t[8] == tg then
+				if sub == "SWING_DAMAGE" then CT.Spawn(t[12], "dmg", Plain(t[18]) == true, t[14], nil, true)
+				elseif SPELLISH[sub] then CT.Spawn(t[15], "dmg", Plain(t[21]) == true, t[17], SpellIcon(t[12]), true) end
+			end
+		end
+		return
+	end
 	if pet and not CT.Shows("pet") then return end
 	local t = { ... }
 	local periodic = sub == "SPELL_PERIODIC_DAMAGE" or sub == "SPELL_PERIODIC_HEAL"
@@ -424,25 +439,79 @@ function CT.OnLog(...)
 		CT.Spawn(txt, "miss", false, nil, sub ~= "SWING_MISSED" and SpellIcon(t[12]) or nil)
 	end
 end
--- sem o registro: o dano que o alvo leva (de todos, não só seu)
+-- Sem o registro: o dano que o alvo leva, que não diz de quem foi. Sozinho,
+-- é seu. Em grupo, um golpe só é "seu" se bate com um golpe seu (o jogo avisa
+-- cada golpe da sua arma: PLAYER_SWING) ou com uma habilidade sua que acabou
+-- de sair (UNIT_SPELLCAST_SUCCEEDED; a magia pode levar um tempo voando).
+-- Por isso, em grupo, cada número espera um instante antes de aparecer.
+-- Os que não batem são dos outros: somem, ou aparecem menores e cinza.
+local SWING_WIN, CAST_WIN, WAIT = 0.3, 1.5, 0.25
+A.marks, A.wait, A.ucMine, A.ucOther = {}, {}, 0, 0
+local function Now() return GetTime and GetTime() or 0 end
+local function InGroup() return IsInGroup and IsInGroup() and true or false end
+function CT.Mark(kind)
+	local now = Now()
+	A.marks[#A.marks + 1] = { t = now, kind = kind }
+	-- (só os recentes)
+	while A.marks[1] and now - A.marks[1].t > 3 do table.remove(A.marks, 1) end
+end
+-- o golpe da hora h é seu? (gasta a marca que bateu)
+local function TakeMark(h)
+	for i, m in ipairs(A.marks) do
+		local dt = h - m.t
+		local ok = (m.kind == "swing" and math.abs(dt) <= SWING_WIN) or (m.kind == "cast" and dt >= -SWING_WIN and dt <= CAST_WIN)
+		if ok then table.remove(A.marks, i) return true end
+	end
+	return false
+end
+function CT.Flush()
+	local now = Now()
+	for i = #A.wait, 1, -1 do
+		local w = A.wait[i]
+		if now - w.t >= WAIT - 0.01 then
+			table.remove(A.wait, i)
+			if TakeMark(w.t) then
+				A.ucMine = A.ucMine + 1
+				CT.Spawn(w.amount, "dmg", w.crit, w.school, nil)
+			else
+				A.ucOther = A.ucOther + 1
+				if D().others then CT.Spawn(w.amount, "dmg", w.crit, w.school, nil, true) end
+			end
+		end
+	end
+end
 function CT.OnUnitCombat(unit, action, flag, amount, school)
 	if not CT.Anim() or A.src == "log" then return end
 	if unit ~= "target" or IsSecret(action) or action ~= "WOUND" or not CT.Shows("dmg") then return end
 	A.ucHits = A.ucHits + 1
 	A.src = A.src or "unit"
 	local crit = not IsSecret(flag) and flag == "CRITICAL"
-	CT.Spawn(amount, "dmg", crit, school, nil)
+	if not InGroup() then
+		CT.Spawn(amount, "dmg", crit, school, nil)
+		return
+	end
+	A.wait[#A.wait + 1] = { t = Now(), amount = amount, crit = crit, school = school }
+	if C_Timer and C_Timer.After then C_Timer.After(WAIT, CT.Flush) else CT.Flush() end
 end
 do
 	local ev = CreateFrame("Frame")
 	A.logOk = CombatLogGetCurrentEventInfo ~= nil and (pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED"))
 	A.ucOk = (pcall(ev.RegisterEvent, ev, "UNIT_COMBAT"))
 	pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
+	-- seus golpes e habilidades (para separar os seus números dos do grupo)
+	pcall(ev.RegisterEvent, ev, "PLAYER_SWING")
+	if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")) then
+		pcall(ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED")
+	end
 	ev:SetScript("OnEvent", function(_, event, ...)
 		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
 			if CT.Anim() then pcall(function() CT.OnLog(CombatLogGetCurrentEventInfo()) end) end
 		elseif event == "UNIT_COMBAT" then
 			pcall(CT.OnUnitCombat, ...)
+		elseif event == "PLAYER_SWING" then
+			if CT.Anim() then CT.Mark("swing") end
+		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+			if CT.Anim() and (...) == "player" then CT.Mark("cast") end
 		else
 			playerGUID = UnitGUID and UnitGUID("player")
 		end
@@ -452,8 +521,8 @@ end
 NS.Slash = NS.Slash or {}
 NS.Slash.numeros = function()
 	NS.Print(L.CT_TAB .. ":")
-	print(string.format("   animados: %s | registro de combate: %s (%d números, %d secretos) | dano no alvo: %s (%d)",
-		tostring(CT.Anim()), tostring(A.logOk), A.logHits, A.logSecret, tostring(A.ucOk), A.ucHits))
+	print(string.format("   animados: %s | registro de combate: %s (%d números, %d secretos) | dano no alvo: %s (%d; seus %d, dos outros %d)",
+		tostring(CT.Anim()), tostring(A.logOk), A.logHits, A.logSecret, tostring(A.ucOk), A.ucHits, A.ucMine, A.ucOther))
 end
 
 ------------------------------------------------------------------------
@@ -580,7 +649,7 @@ NS.AddPage({
 	icon = "Interface\\Icons\\Ability_Warrior_Rampage", desc = L.CT_DESC,
 	build = function(body)
 		-- 1) números sobre o alvo
-		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 352)
+		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 392)
 		-- quem desenha: o jogo (as opções dele) ou a Engenhoca (números animados nossos)
 		local wl = UI.TipLabel(c1, L.CT_WHO, L.CT_WHO_TT)
 		wl:SetPoint("TOPLEFT", 14, -44)
@@ -605,8 +674,24 @@ NS.AddPage({
 			ck:SetPoint("TOPLEFT", 14, y)
 			ck:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 			y = y - 24
-		end
-		local size = UI.Slider(c1, L.CT_SIZE, 0.5, 2.5, 0.1, function()
+			end
+			-- números dos outros (só no estilo Animado; no do jogo só aparecem os seus)
+			local oth = UI.Check(c1, L.CT_OTHERS, function() return CT.Anim() and D().others == true end, function(v)
+				if not CT.Anim() then return end
+				D().others = v and true or false
+				NS.Refresh()
+			end, L.CT_OTHERS_DESC)
+			oth:SetPoint("TOPLEFT", 14, y)
+			oth:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+			UI.track[#UI.track + 1] = {
+				Update = function()
+					local anim = CT.Anim()
+					oth:SetAlpha(anim and 1 or 0.45)
+					if oth.desc then oth.desc:SetText(anim and L.CT_OTHERS_DESC or L.CT_OTHERS_GAME) end
+				end,
+			}
+			y = y - 40
+			local size = UI.Slider(c1, L.CT_SIZE, 0.5, 2.5, 0.1, function()
 			if CT.Anim() then return tonumber(D().animScale) or 1 end
 			return Num("WorldTextScale") or 1
 		end, function(v)
@@ -660,7 +745,7 @@ NS.AddPage({
 		TargetPreview(c1)
 
 		-- 2) texto no meio da tela (sobre você)
-		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -362, 236)
+		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -402, 236)
 		local on = CheckCVar(c2, L.CT_SELF_ON, "enableFloatingCombatText", L.CT_SELF_DESC)
 		on:SetPoint("TOPLEFT", 14, -36)
 		on:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)
