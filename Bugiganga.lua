@@ -2297,35 +2297,50 @@ local function BuildWindow()
 		end
 		return NS.LANG_NAMES[code] or code
 	end
+	-- o idioma escolhido (que vale depois de recarregar) e se falta recarregar
+	local function Chosen()
+		local c = NS.db and NS.db.lang
+		return c or (NS.AutoLang and NS.AutoLang()) or NS.LANG
+	end
+	local function Pending() return Chosen() ~= NS.LANG end
 	local function LangPaint()
-		local cur = NS.db and NS.db.lang or "auto"
 		-- só a sigla (PT / EN / ES): o nome inteiro fica na lista e na dica
-		lang.text:SetText(NS.LANG:upper())
+		lang.text:SetText(Chosen():upper())
+		local c = Pending() and C.white or C.gold
+		lang.text:SetTextColor(c[1], c[2], c[3])
 		lang:SetWidth(math.max(30, lang.text:GetStringWidth() + 5 + 2 + 10 + 4))
 	end
 	LangPaint()
-	-- a lista
+	-- a lista (o próprio quadro, sem a pergunta do jogo: escolher marca a
+	-- opção e mostra "Recarregar agora" embaixo)
+	local ROWS_H = #NS.LANG_ORDER * 22 + 8
 	local menu = CreateFrame("Frame", nil, lang)
 	menu:SetFrameStrata("FULLSCREEN_DIALOG")
 	menu:SetPoint("TOPLEFT", lang, "BOTTOMLEFT", 0, -2)
-	menu:SetSize(160, #NS.LANG_ORDER * 22 + 8)
+	menu:SetSize(176, ROWS_H)
 	Box(menu, C.gold, { 0.05, 0.04, 0.03, 0.98 })
 	menu:EnableMouse(true)
 	menu:Hide()
 	menu.rows = {}
+	menu.note = Label(menu, "", "GameFontHighlightSmall", C.muted)
+	menu.note:SetPoint("TOPLEFT", 10, -ROWS_H - 4)
+	menu.note:SetWidth(156)
+	menu.reload = UI.Button(menu, 160, 24, "", "primary")
+	menu.reload:SetPoint("BOTTOM", 0, 8)
+	menu.reload:SetScript("OnClick", function() if ReloadUI then ReloadUI() end end)
+	local MenuPaint
 	local function Pick(code)
 		if not NS.db then return end
-		menu:Hide()
-		local cur = NS.db.lang or "auto"
-		if code == cur then return end
 		NS.db.lang = code ~= "auto" and code or nil
 		LangPaint()
-		if ReloadUI then NS.Confirm(L.LANG_RELOAD, ReloadUI) end
+		MenuPaint()
+		if not Pending() then menu:Hide() end -- (voltou ao idioma de agora: nada a recarregar)
 	end
 	for i, code in ipairs(NS.LANG_ORDER) do
 		local r = CreateFrame("Button", nil, menu)
-		r:SetSize(152, 22)
+		r:SetSize(168, 22)
 		r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+		if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
 		r.hl = Tex(r, "BACKGROUND", { 1, 0.82, 0, 0.12 })
 		r.hl:SetAllPoints()
 		r.hl:Hide()
@@ -2341,7 +2356,7 @@ local function BuildWindow()
 		r:SetScript("OnClick", function() Pick(code) end)
 		menu.rows[i] = r
 	end
-	local function MenuPaint()
+	MenuPaint = function()
 		local cur = NS.db and NS.db.lang or "auto"
 		for _, r in ipairs(menu.rows) do
 			r.text:SetText(LangName(r.code))
@@ -2349,8 +2364,20 @@ local function BuildWindow()
 			local c = r.code == cur and C.gold or C.text
 			r.text:SetTextColor(c[1], c[2], c[3])
 		end
+		local pend = Pending()
+		menu.note:SetShown(pend)
+		menu.reload:SetShown(pend)
+		if pend then
+			menu.note:SetText(L.LANG_PENDING)
+			menu.reload.text:SetText(L.LANG_RELOAD_NOW)
+			menu:SetHeight(ROWS_H + 4 + (menu.note:GetStringHeight() or 12) + 6 + 24 + 8)
+		else
+			menu:SetHeight(ROWS_H)
+		end
 	end
-	-- clicar fora fecha
+	-- clicar fora fecha (IsMouseOver é do próprio quadro; o MouseIsOver
+	-- global pode faltar, e aí a lista fechava antes do clique contar)
+	local function Over(fr) return fr and fr.IsMouseOver and fr:IsMouseOver() end
 	menu:SetScript("OnShow", function(self)
 		if self.RegisterEvent then pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN") end
 	end)
@@ -2358,7 +2385,8 @@ local function BuildWindow()
 		if self.UnregisterEvent then pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN") end
 	end)
 	menu:SetScript("OnEvent", function(self)
-		if not (MouseIsOver and (MouseIsOver(self) or MouseIsOver(lang))) then self:Hide() end
+		if Over(self) or Over(lang) then return end
+		self:Hide()
 	end)
 	lang:SetScript("OnClick", function()
 		if menu:IsShown() then menu:Hide() return end
