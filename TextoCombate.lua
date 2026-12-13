@@ -1,0 +1,633 @@
+-- Engenhoca - Texto de combate: as opções do PRÓPRIO jogo para os números de
+-- dano / cura (sobre o alvo) e o texto no meio da tela (sobre você), num
+-- lugar só, com exemplo. Tudo são opções do jogo (CVars): o jogo guarda.
+-- O que é nosso: a fonte dos números (o jogo deixa trocar ao entrar).
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local CT = {}
+NS.CText = CT
+NS.DEFAULTS.ctext = { font = "game" } -- "game" | "thin" | "bold" | "old"
+
+local function D() return NS.db.ctext end
+
+------------------------------------------------------------------------
+-- Opções do jogo
+------------------------------------------------------------------------
+local function RawGet(name)
+	local fn = (C_CVar and C_CVar.GetCVar) or rawget(_G, "GetCVar")
+	if not fn then return nil end
+	local ok, v = pcall(fn, name)
+	return ok and v or nil
+end
+-- o nome de verdade: neste cliente quase todas terminam em "_v2"
+-- (floatingCombatTextCombatDamage_v2, WorldTextScale_v2...)
+local real = {}
+local function Real(name)
+	local r = real[name]
+	if r == nil then
+		if RawGet(name) ~= nil then r = name
+		elseif RawGet(name .. "_v2") ~= nil then r = name .. "_v2"
+		else r = false end
+		if r then real[name] = r end -- (não achou: tenta de novo depois)
+	end
+	return r or nil
+end
+CT.Real = Real
+local function Get(name)
+	local r = Real(name)
+	return r and RawGet(r) or nil
+end
+local function Default(name)
+	local fn = C_CVar and C_CVar.GetCVarDefault
+	local r = Real(name)
+	if not (fn and r) then return nil end
+	local ok, v = pcall(fn, r)
+	return ok and v or nil
+end
+local function Set(name, v)
+	local fn = (C_CVar and C_CVar.SetCVar) or rawget(_G, "SetCVar")
+	local r = Real(name)
+	if not (fn and r) then return false end
+	return (pcall(fn, r, tostring(v)))
+end
+local function On(name) return Get(name) == "1" end
+local function Num(name) return tonumber(Get(name)) end
+CT.Get, CT.Set = Get, Set
+
+-- o texto do meio da tela mora num addon do jogo: carrega e avisa da mudança
+local function SelfTextChanged()
+	if On("enableFloatingCombatText") then
+		local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+		if load then pcall(load, "Blizzard_CombatText") end
+	end
+	local upd = rawget(_G, "CombatText_UpdateDisplayedMessages")
+	if upd then pcall(upd) end
+end
+
+-- números sobre o alvo: como se mexem (tudo com as opções do jogo)
+local DIR, RXY, SPR = "floatingCombatTextCombatDamageDirectionalScale", "WorldTextRandomXY", "WorldTextStartPosRandomness"
+local GRAV, RAMP, CRIT = "WorldTextGravity", "WorldTextRampDuration", "WorldTextRampPowCrit"
+local MOVE = { DIR, RXY, SPR, GRAV, RAMP, CRIT }
+local function Def(n) return tonumber(Default(n)) end
+local function AtDefault(n)
+	local v, d = Num(n), Def(n)
+	return v == nil or d == nil or math.abs(v - d) < 0.001
+end
+-- o jeito do jogo já é reto? (aí "Retos" não muda nada e nem aparece)
+function CT.GameIsStraight()
+	return (Def(DIR) or 1) == 0 and (Def(RXY) or 1) == 0 and (Def(SPR) or 1) == 0
+end
+function CT.MoveMode()
+	local all = true
+	for _, n in ipairs(MOVE) do if not AtDefault(n) then all = false break end end
+	if all then return "game" end
+	local g, dg = Num(GRAV), Def(GRAV)
+	if g and dg and g > dg + 0.001 then return "modern" end
+	local ds, def = Num(DIR), Def(DIR)
+	if ds == 0 and (Num(RXY) or 0) == 0 then return "straight" end
+	if ds and def and ds > def + 0.01 then return "side" end
+	return "game"
+end
+function CT.SetMove(mode)
+	-- começa sempre do jeito do jogo e muda só o que o estilo pede
+	for _, n in ipairs(MOVE) do local v = Default(n); if v then Set(n, v) end end
+	if mode == "straight" then
+		-- sobem retos, do mesmo lugar
+		Set(DIR, 0) Set(RXY, 0) Set(SPR, 0)
+	elseif mode == "side" then
+		-- voam mais para o lado
+		Set(DIR, math.max(2, (Def(DIR) or 1) * 2))
+	elseif mode == "modern" then
+		-- "Moderno": saltam para o lado, caem em arco e o crítico estoura maior
+		-- (parte do padrão do jogo e exagera um pouco cada um)
+		Set(DIR, math.max(1, (Def(DIR) or 1) * 1.5))
+		local g = Def(GRAV) or 0
+		Set(GRAV, g > 0 and g * 1.8 or 0.5)
+		local r = Def(RAMP) or 0
+		if r > 0 then Set(RAMP, r * 0.6) end
+		local c = Def(CRIT) or 0
+		Set(CRIT, c > 0 and c * 1.6 or 2)
+	end
+end
+
+------------------------------------------------------------------------
+-- A fonte dos números (o jogo lê ao entrar: vale na próxima entrada)
+------------------------------------------------------------------------
+local FONTS = {
+	thin = "Fonts\\ARIALN.TTF",
+	bold = "Fonts\\skurri.ttf",
+	old = "Fonts\\MORPHEUS.TTF",
+}
+CT.FONTS = FONTS
+function CT.FontPath(key) return FONTS[key or ""] end
+local gameFont -- a fonte do jogo antes da nossa (para o exemplo)
+local function ApplyFont()
+	gameFont = gameFont or rawget(_G, "DAMAGE_TEXT_FONT") or "Fonts\\FRIZQT__.TTF"
+	local path = FONTS[D().font or "game"]
+	if path then DAMAGE_TEXT_FONT = path end
+end
+CT.ApplyFont = ApplyFont
+do
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("ADDON_LOADED")
+	f:SetScript("OnEvent", function(self, _, name)
+		if name ~= "Bugiganga" or not NS.db then return end
+		self:UnregisterEvent("ADDON_LOADED")
+		pcall(ApplyFont)
+	end)
+end
+
+------------------------------------------------------------------------
+-- Números animados da Engenhoca: em vez dos números do jogo, desenhamos
+-- os nossos (código nosso). Saem do alvo em arco (ou subindo), o crítico
+-- estoura grande e encolhe, com o ícone da habilidade e a cor da escola.
+-- De onde vêm: o registro de combate (o que é SEU e do seu mascote); se o
+-- jogo não deixar ler, o dano que o alvo leva (UNIT_COMBAT).
+-- Ligado: os números do jogo sobre o alvo ficam desligados (guardamos como
+-- estavam e devolvemos ao voltar para "O jogo").
+------------------------------------------------------------------------
+NS.DEFAULTS.ctext.anim = false       -- quem desenha: false = o jogo, true = a Engenhoca
+NS.DEFAULTS.ctext.animStyle = "arc"  -- "arc" (em arco) | "up" (sobem) | "pop" (estouram)
+NS.DEFAULTS.ctext.animScale = 1
+local TARGET_CVARS = {
+	dmg = { "floatingCombatTextCombatDamage" },
+	heal = { "floatingCombatTextCombatHealing" },
+	dot = { "floatingCombatTextCombatLogPeriodicSpells" },
+	pet = { "floatingCombatTextPetMeleeDamage", "floatingCombatTextPetSpellDamage" },
+}
+CT.TARGET_CVARS = TARGET_CVARS
+local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+local function Plain(v) if v ~= nil and not IsSecret(v) then return v end end
+function CT.Anim() return NS.db ~= nil and D().anim == true end
+-- o que mostrar no modo animado (as mesmas caixinhas, guardadas por nós)
+function CT.Shows(k)
+	local t = D().show
+	if type(t) ~= "table" then t = {}; D().show = t end
+	if t[k] == nil then return true end
+	return t[k] and true or false
+end
+function CT.SetShows(k, v)
+	if type(D().show) ~= "table" then D().show = {} end
+	D().show[k] = v and true or false
+end
+function CT.SetAnim(on)
+	on = on and true or false
+	if on == CT.Anim() then return end
+	if on then
+		local saved = {}
+		for k, list in pairs(TARGET_CVARS) do
+			CT.SetShows(k, On(list[1]))
+			for _, n in ipairs(list) do
+				saved[n] = Get(n)
+				Set(n, 0)
+			end
+		end
+		D().animSaved = saved
+		D().anim = true
+	else
+		for n, v in pairs(D().animSaved or {}) do Set(n, v) end
+		D().animSaved = nil
+		D().anim = false
+	end
+end
+
+-- cor por escola de magia (física branca, sagrado amarelo, fogo laranja...)
+local SCHOOL = {
+	[1] = { 1, 1, 1 }, [2] = { 1, 0.9, 0.5 }, [4] = { 1, 0.5, 0.15 }, [8] = { 0.45, 1, 0.35 },
+	[16] = { 0.5, 0.85, 1 }, [32] = { 0.7, 0.5, 1 }, [64] = { 1, 0.55, 1 },
+}
+local A = { pool = {}, live = {}, n = 0, src = nil, logHits = 0, ucHits = 0, logSecret = 0 }
+CT.A = A
+local MAXLIVE = 24
+local function FontPath() return FONTS[D().font or "game"] or gameFont or rawget(_G, "DAMAGE_TEXT_FONT") or "Fonts\\FRIZQT__.TTF" end
+local driver
+local function Num1()
+	local f = table.remove(A.pool)
+	if f then return f end
+	f = CreateFrame("Frame", nil, UIParent)
+	f:SetSize(1, 1)
+	f:SetFrameStrata("HIGH")
+	f.text = f:CreateFontString(nil, "OVERLAY")
+	f.text:SetPoint("CENTER")
+	f.icon = f:CreateTexture(nil, "OVERLAY")
+	f.icon:SetSize(16, 16)
+	f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	f.icon:SetPoint("RIGHT", f.text, "LEFT", -3, 0)
+	return f
+end
+local function Free(f)
+	f:Hide()
+	A.pool[#A.pool + 1] = f
+end
+-- de onde sai: a placa do alvo (se estiver na tela) ou um pouco acima do meio
+local function Origin()
+	local NP = C_NamePlate
+	if NP and NP.GetNamePlateForUnit then
+		local ok, plate = pcall(NP.GetNamePlateForUnit, "target")
+		if ok and plate and plate.IsVisible and plate:IsVisible() then
+			local okC, x, y = pcall(plate.GetCenter, plate)
+			if okC and Plain(x) and Plain(y) then
+				local s = (plate:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+				return x * s, y * s + 20
+			end
+		end
+	end
+	local w, h = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
+	return w / 2 + 40, h / 2 + 110
+end
+local function Pos(n, t)
+	local st, d = n.style, n.dir
+	if n.crit then
+		-- estoura grande e encolhe; quase parado, sobe devagar
+		local sc = t < 0.12 and (1 + 1.6 * t / 0.12) or (t < 0.3 and (2.6 - (t - 0.12) / 0.18 * 1.1) or 1.5)
+		return d * 12 * t, 30 * t + 10, sc
+	end
+	if st == "up" then return d * 6, 85 * t, 1 end
+	if st == "pop" then
+		local sc = t < 0.1 and (0.6 + 6 * t) or 1.2 - math.min(0.2, t * 0.3)
+		return d * 70 * math.min(1, t * 3), 40 * math.min(1, t * 3) + 25 * t, sc
+	end
+	-- em arco: salta para o lado e cai
+	return d * 95 * t, 210 * t - 150 * t * t, 1
+end
+CT.AnimPos = Pos
+local function Tick(_, e)
+	local now = GetTime and GetTime() or 0
+	local base = (tonumber(D().animScale) or 1)
+	for i = #A.live, 1, -1 do
+		local n = A.live[i]
+		local t = now - n.born
+		if t >= n.dur then
+			table.remove(A.live, i)
+			Free(n.f)
+		else
+			local x, y, sc = Pos(n, t)
+			n.f:SetScale(math.max(0.2, sc * base))
+			n.f:ClearAllPoints()
+			-- (a escala muda as coordenadas: divide para o ponto ficar no lugar)
+			n.f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (n.x + x) / (sc * base), (n.y + y) / (sc * base))
+			local fade = n.dur * 0.65
+			n.f:SetAlpha(t < fade and 1 or math.max(0, 1 - (t - fade) / (n.dur - fade)))
+		end
+	end
+	if #A.live == 0 and driver then driver:Hide() end
+end
+-- número com separador (plano) ou como o jogo deixar (secreto)
+local function NumText(v)
+	if not IsSecret(v) then
+		v = math.floor((tonumber(v) or 0) + 0.5)
+		if BreakUpLargeNumbers then
+			local ok, s = pcall(BreakUpLargeNumbers, v)
+			if ok and type(s) == "string" then return s end
+		end
+		return tostring(v)
+	end
+	if AbbreviateNumbers then
+		local ok, s = pcall(AbbreviateNumbers, v)
+		if ok then return s end
+	end
+	return v
+end
+-- mostra um número: kind = "dmg" | "heal" | "miss"
+function CT.Spawn(amount, kind, crit, school, icon)
+	if not NS.db then return end
+	local f = Num1()
+	local size = crit and 20 or 16
+	pcall(f.text.SetFont, f.text, FontPath(), size, "OUTLINE")
+	local col
+	if kind == "heal" then col = { 0.35, 1, 0.35 }
+	elseif kind == "miss" then col = { 0.75, 0.75, 0.75 }
+	else col = (Plain(school) and SCHOOL[school]) or SCHOOL[1] end
+	if crit and kind ~= "heal" then col = { 1, 0.85, 0.25 } end
+	f.text:SetTextColor(col[1], col[2], col[3])
+	local txt = kind == "miss" and amount or NumText(amount)
+	local ok = false
+	if kind == "heal" and type(txt) == "string" then ok = pcall(f.text.SetText, f.text, "+" .. txt) end
+	if not ok then pcall(f.text.SetText, f.text, txt) end
+	if icon and Plain(icon) then f.icon:SetTexture(icon); f.icon:Show() else f.icon:Hide() end
+	local x, y = Origin()
+	A.n = A.n + 1
+	local style = D().animStyle or "arc"
+	local n = { f = f, born = GetTime and GetTime() or 0, dur = crit and 1.7 or 1.35, crit = crit and true or false,
+		style = style, dir = (A.n % 2 == 0) and -1 or 1, x = x, y = y + ((A.n % 3) - 1) * 12 }
+	if style == "up" then n.x = x + ((A.n % 3) - 1) * 26 end
+	A.live[#A.live + 1] = n
+	while #A.live > MAXLIVE do
+		local o = table.remove(A.live, 1)
+		Free(o.f)
+	end
+	f:Show()
+	if not driver then
+		driver = CreateFrame("Frame")
+		driver:SetScript("OnUpdate", Tick)
+	end
+	driver:Show()
+	Tick(nil, 0)
+end
+
+-- registro de combate: o que é seu (e do mascote)
+local playerGUID, petGUID
+local SPELLISH = { SPELL_DAMAGE = 1, SPELL_PERIODIC_DAMAGE = 1, RANGE_DAMAGE = 1, DAMAGE_SHIELD = 1, DAMAGE_SPLIT = 1 }
+local function SpellIcon(id)
+	id = Plain(id)
+	if not id then return nil end
+	if C_Spell and C_Spell.GetSpellTexture then
+		local ok, t = pcall(C_Spell.GetSpellTexture, id)
+		if ok then return t end
+	end
+	if GetSpellTexture then
+		local ok, t = pcall(GetSpellTexture, id)
+		if ok then return t end
+	end
+end
+function CT.OnLog(...)
+	if not CT.Anim() then return end
+	local _, sub, _, src = ...
+	if IsSecret(sub) or IsSecret(src) then A.logSecret = A.logSecret + 1 return end
+	playerGUID = UnitGUID and Plain(UnitGUID("player")) or playerGUID
+	petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil
+	local mine, pet = src == playerGUID, petGUID ~= nil and src == petGUID
+	if not (mine or pet) then return end
+	if pet and not CT.Shows("pet") then return end
+	local t = { ... }
+	local periodic = sub == "SPELL_PERIODIC_DAMAGE" or sub == "SPELL_PERIODIC_HEAL"
+	if periodic and not CT.Shows("dot") then return end
+	A.src = "log"
+	if sub == "SWING_DAMAGE" then
+		if not (pet or CT.Shows("dmg")) then return end
+		A.logHits = A.logHits + 1
+		CT.Spawn(t[12], "dmg", Plain(t[18]) == true, t[14], nil)
+	elseif SPELLISH[sub] then
+		if not (pet or periodic or CT.Shows("dmg")) then return end
+		A.logHits = A.logHits + 1
+		CT.Spawn(t[15], "dmg", Plain(t[21]) == true, t[17], SpellIcon(t[12]))
+	elseif sub == "SPELL_HEAL" or sub == "SPELL_PERIODIC_HEAL" then
+		if not CT.Shows("heal") then return end
+		local amt, over = t[15], t[16]
+		if Plain(amt) and Plain(over) then
+			amt = amt - over
+			if amt <= 0 then return end
+		end
+		A.logHits = A.logHits + 1
+		CT.Spawn(amt, "heal", Plain(t[18]) == true, nil, SpellIcon(t[12]))
+	elseif sub == "SWING_MISSED" or sub == "SPELL_MISSED" or sub == "RANGE_MISSED" then
+		if not CT.Shows("dmg") then return end
+		local miss = Plain(sub == "SWING_MISSED" and t[12] or t[15])
+		local txt = miss and rawget(_G, miss) or rawget(_G, "MISS") or "Miss"
+		CT.Spawn(txt, "miss", false, nil, sub ~= "SWING_MISSED" and SpellIcon(t[12]) or nil)
+	end
+end
+-- sem o registro: o dano que o alvo leva (de todos, não só seu)
+function CT.OnUnitCombat(unit, action, flag, amount, school)
+	if not CT.Anim() or A.src == "log" then return end
+	if unit ~= "target" or IsSecret(action) or action ~= "WOUND" or not CT.Shows("dmg") then return end
+	A.ucHits = A.ucHits + 1
+	A.src = A.src or "unit"
+	local crit = not IsSecret(flag) and flag == "CRITICAL"
+	CT.Spawn(amount, "dmg", crit, school, nil)
+end
+do
+	local ev = CreateFrame("Frame")
+	A.logOk = CombatLogGetCurrentEventInfo ~= nil and (pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED"))
+	A.ucOk = (pcall(ev.RegisterEvent, ev, "UNIT_COMBAT"))
+	pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
+	ev:SetScript("OnEvent", function(_, event, ...)
+		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
+			if CT.Anim() then pcall(function() CT.OnLog(CombatLogGetCurrentEventInfo()) end) end
+		elseif event == "UNIT_COMBAT" then
+			pcall(CT.OnUnitCombat, ...)
+		else
+			playerGUID = UnitGUID and UnitGUID("player")
+		end
+	end)
+end
+-- /engenhoca numeros: de onde os números animados estão vindo
+NS.Slash = NS.Slash or {}
+NS.Slash.numeros = function()
+	NS.Print(L.CT_TAB .. ":")
+	print(string.format("   animados: %s | registro de combate: %s (%d números, %d secretos) | dano no alvo: %s (%d)",
+		tostring(CT.Anim()), tostring(A.logOk), A.logHits, A.logSecret, tostring(A.ucOk), A.ucHits))
+end
+
+------------------------------------------------------------------------
+-- Exemplos
+------------------------------------------------------------------------
+-- 1: o alvo e os números saindo dele, como estão escolhidos
+local function TargetPreview(card)
+	local p = UI.Preview(card)
+	local name = UI.Label(p, L.CT_PV_MOB, "GameFontHighlightSmall", C.white)
+	name:SetPoint("TOP", 0, -112)
+	local bar = CreateFrame("Frame", nil, p)
+	bar:SetSize(110, 8)
+	bar:SetPoint("TOP", name, "BOTTOM", 0, -3)
+	UI.Box(bar, { 0, 0, 0, 1 }, { 0.75, 0.10, 0.10, 1 })
+	local nums = {}
+	for i = 1, 3 do
+		local fs = p:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		fs:Hide()
+		nums[i] = fs
+	end
+	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	info:SetPoint("BOTTOM", 0, 8)
+	info:SetWidth(NS.PREV_W - 16)
+	local kinds = {
+		{ cvar = "floatingCombatTextCombatDamage", key = "dmg", text = "1.234", col = { 1, 1, 1 } },
+		{ cvar = "floatingCombatTextCombatHealing", key = "heal", text = "+856", col = { 0.3, 1, 0.3 } },
+		{ cvar = "floatingCombatTextCombatLogPeriodicSpells", key = "dot", text = "312", col = { 1, 0.9, 0.3 } },
+	}
+	local t, side = 0, 1
+	p:SetScript("OnUpdate", function(_, e)
+		t = t + e
+		local anim = CT.Anim()
+		local scale = anim and (tonumber(D().animScale) or 1) or Num("WorldTextScale") or 1
+		local mode = CT.MoveMode()
+		local path = FONTS[D().font or "game"] or gameFont or "Fonts\\FRIZQT__.TTF"
+		local any = false
+		for i, k in ipairs(kinds) do
+			local fs = nums[i]
+			local on
+			if anim then on = CT.Shows(k.key) else on = On(k.cvar) end
+			any = any or on
+			-- cada um sai num momento (a cada 0,6 s, um ciclo de 1,8 s)
+			local age = (t - (i - 1) * 0.6) % 1.8
+			fs:SetShown(on and age < 1.2)
+			if on then
+				pcall(fs.SetFont, fs, path, math.max(8, 15 * scale), "OUTLINE")
+				fs:SetText(k.text)
+				fs:SetTextColor(k.col[1], k.col[2], k.col[3])
+				local dx, dy = 0, age * 55
+				if anim then
+					-- o mesmo movimento dos números de verdade (o 1º é crítico)
+					local x, y, sc = CT.AnimPos({ style = D().animStyle or "arc", dir = (i % 2 == 0) and -1 or 1, crit = i == 1 }, age)
+					dx, dy = x * 0.6, y * 0.6 + 10
+					pcall(fs.SetFont, fs, path, math.max(8, 15 * scale * sc), "OUTLINE")
+					if i == 1 then fs:SetTextColor(1, 0.85, 0.25) end
+				elseif mode == "side" then dx = (i % 2 == 0 and -1 or 1) * age * 45
+				elseif mode == "modern" then
+					-- salta para o lado e cai; o 1º (crítico) estoura maior no começo
+					dx = (i % 2 == 0 and -1 or 1) * age * 50
+					dy = age * 95 - age * age * 70
+					if i == 1 and age < 0.25 then
+						pcall(fs.SetFont, fs, path, math.max(8, 15 * scale * (1.7 - age * 2.8)), "OUTLINE")
+					end
+				elseif mode == "game" and not CT.GameIsStraight() then dx = (i - 2) * 10 end
+				fs:ClearAllPoints()
+				fs:SetPoint("BOTTOM", p, "TOP", dx, -105 + dy)
+				fs:SetAlpha(age < 0.9 and 1 or (1.2 - age) / 0.3)
+			end
+		end
+		info:SetText(any and anim and L["CT_PV_ANIM_" .. (D().animStyle or "arc")] or any and (mode == "straight" and L.CT_PV_STRAIGHT or mode == "side" and L.CT_PV_SIDE
+			or mode == "modern" and L.CT_PV_MODERN or L.CT_PV_GAME) or L.CT_PV_NONE)
+	end)
+end
+
+-- 2: o texto no meio da tela (dano e cura que você recebe)
+local function SelfPreview(card)
+	local p = UI.Preview(card)
+	local me = UI.Label(p, L.CT_PV_YOU, "GameFontHighlightSmall", C.muted)
+	me:SetPoint("CENTER", 0, -6)
+	local a = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local b = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	a:SetTextColor(1, 0.25, 0.2)
+	b:SetTextColor(0.3, 1, 0.3)
+	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	info:SetPoint("BOTTOM", 0, 8)
+	info:SetWidth(NS.PREV_W - 16)
+	local off = UI.PreviewOff(p)
+	local t = 0
+	p:SetScript("OnUpdate", function(_, e)
+		t = (t + e) % 2.4
+		local on = On("enableFloatingCombatText")
+		off:SetShown(not on)
+		local mode = Num("floatingCombatTextFloatMode") or 1
+		for i, fs in ipairs({ a, b }) do
+			local age = (t - (i - 1) * 1.2) % 2.4
+			fs:SetShown(on and age < 1.6)
+			fs:SetText(i == 1 and "-350" or "+120")
+			local dy = (mode == 2 and -1 or 1) * age * 30
+			local dx = mode == 3 and ((i == 1 and -1 or 1) * math.sin(age * 1.6) * 40) or 0
+			fs:ClearAllPoints()
+			fs:SetPoint("CENTER", p, "CENTER", dx, 10 + dy)
+			fs:SetAlpha(age < 1.2 and 1 or (1.6 - age) / 0.4)
+		end
+		info:SetText(mode == 2 and L.CT_PV_DOWN or mode == 3 and L.CT_PV_ARC or L.CT_PV_UP)
+	end)
+end
+
+------------------------------------------------------------------------
+-- A página
+------------------------------------------------------------------------
+local function CheckCVar(card, text, cvars, desc)
+	local list = type(cvars) == "table" and cvars or { cvars }
+	return UI.Check(card, text, function() return On(list[1]) end, function(v)
+		for _, n in ipairs(list) do Set(n, v and 1 or 0) end
+		SelfTextChanged()
+		NS.Refresh()
+	end, desc)
+end
+
+NS.AddPage({
+	key = "ctext", order = 49.5, title = L.CT_TAB, sub = L.CT_SUB, group = "combat", short = L.CT_SHORT,
+	icon = "Interface\\Icons\\Ability_Warrior_Rampage", desc = L.CT_DESC,
+	build = function(body)
+		-- 1) números sobre o alvo
+		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 320)
+		-- quem desenha: o jogo (as opções dele) ou a Engenhoca (números animados nossos)
+		local wl = UI.TipLabel(c1, L.CT_WHO, L.CT_WHO_TT)
+		wl:SetPoint("TOPLEFT", 14, -44)
+		UI.Chips(c1, 90, -36, 130, { { "game", L.CT_WHO_GAME }, { "anim", L.CT_WHO_ANIM } },
+			function() return CT.Anim() and "anim" or "game" end, function(v)
+				CT.SetAnim(v == "anim")
+				NS.Refresh()
+			end)
+		local y = -70
+		for _, o in ipairs({
+			{ L.CT_DMG, "dmg" }, { L.CT_HEAL, "heal" }, { L.CT_DOT, "dot" }, { L.CT_PET, "pet" },
+		}) do
+			local k, cv = o[2], TARGET_CVARS[o[2]]
+			local ck = UI.Check(c1, o[1], function()
+				if CT.Anim() then return CT.Shows(k) end
+				return On(cv[1])
+			end, function(v)
+				if CT.Anim() then CT.SetShows(k, v)
+				else for _, n in ipairs(cv) do Set(n, v and 1 or 0) end end
+				NS.Refresh()
+			end)
+			ck:SetPoint("TOPLEFT", 14, y)
+			ck:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+			y = y - 24
+		end
+		local size = UI.Slider(c1, L.CT_SIZE, 0.5, 2.5, 0.1, function()
+			if CT.Anim() then return tonumber(D().animScale) or 1 end
+			return Num("WorldTextScale") or 1
+		end, function(v)
+			if CT.Anim() then D().animScale = v else Set("WorldTextScale", v) end
+		end, function(v) return (string.format("%.1f", v):gsub("%.", L.DECIMAL or ".")) end)
+		size:SetPoint("TOPLEFT", 14, y - 8)
+		size:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+		y = y - 56
+		local ml = UI.TipLabel(c1, L.CT_MOVE, L.CT_MOVE_TT)
+		ml:SetPoint("TOPLEFT", 14, y - 8)
+		-- (se o jeito do jogo já é reto, "Retos" seria igual a "Do jogo": não aparece)
+		local moves = { { "game", L.CT_MOVE_GAME } }
+		if not CT.GameIsStraight() then moves[#moves + 1] = { "straight", L.CT_MOVE_STRAIGHT } end
+		moves[#moves + 1] = { "side", L.CT_MOVE_SIDE }
+		moves[#moves + 1] = { "modern", L.CT_MOVE_MODERN }
+		local gameMoves = UI.Chips(c1, 90, y, 80, moves, function() return CT.MoveMode() end, function(v) CT.SetMove(v) NS.Refresh() end)
+		-- no modo animado: o nosso movimento
+		local animMoves = UI.Chips(c1, 90, y, 80, { { "arc", L.CT_ANIM_ARC }, { "up", L.CT_ANIM_UP }, { "pop", L.CT_ANIM_POP } },
+			function() return D().animStyle or "arc" end, function(v) D().animStyle = v NS.Refresh() end)
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local anim = CT.Anim()
+				for _, b in ipairs(gameMoves) do b:SetShown(not anim) end
+				for _, b in ipairs(animMoves) do b:SetShown(anim) end
+				ml.tipText = anim and L.CT_ANIM_TT or L.CT_MOVE_TT
+			end,
+		}
+		y = y - 34
+		local fl = UI.TipLabel(c1, L.CT_FONT, L.CT_FONT_TT)
+		fl:SetPoint("TOPLEFT", 14, y - 8)
+		UI.Chips(c1, 90, y, 70, { { "game", L.CT_FONT_GAME }, { "thin", L.CT_FONT_THIN }, { "bold", L.CT_FONT_BOLD }, { "old", L.CT_FONT_OLD } },
+			function() return D().font or "game" end, function(v)
+				D().font = v
+				-- (os animados trocam na hora; os do jogo só ao entrar de novo)
+				if not CT.Anim() then NS.Print(L.CT_FONT_LATER) end
+				NS.Refresh()
+			end)
+		local n1 = UI.Label(c1, L.CT_NOTE, "GameFontHighlightSmall", C.muted)
+		n1:SetPoint("BOTTOMLEFT", 14, 12)
+		n1:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+		TargetPreview(c1)
+
+		-- 2) texto no meio da tela (sobre você)
+		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -330, 236)
+		local on = CheckCVar(c2, L.CT_SELF_ON, "enableFloatingCombatText", L.CT_SELF_DESC)
+		on:SetPoint("TOPLEFT", 14, -36)
+		on:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)
+		y = -84
+		for _, o in ipairs({
+			{ L.CT_SELF_MISS, "floatingCombatTextDodgeParryMiss" },
+			{ L.CT_SELF_COMBAT, "floatingCombatTextCombatState" },
+			{ L.CT_SELF_AURAS, { "floatingCombatTextAuras", "floatingCombatTextAuraFade" } },
+			{ L.CT_SELF_HEALERS, "floatingCombatTextFriendlyHealers" },
+		}) do
+			local ck = CheckCVar(c2, o[1], o[2])
+			ck:SetPoint("TOPLEFT", 14, y)
+			ck:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)
+			y = y - 24
+		end
+		local dl = UI.TipLabel(c2, L.CT_DIR, L.CT_DIR_TT)
+		dl:SetPoint("TOPLEFT", 14, y - 12)
+		UI.Chips(c2, 90, y - 4, 80, { { 1, L.CT_DIR_UP }, { 2, L.CT_DIR_DOWN }, { 3, L.CT_DIR_ARC } },
+			function() return Num("floatingCombatTextFloatMode") or 1 end, function(v)
+				Set("floatingCombatTextFloatMode", v)
+				SelfTextChanged()
+				NS.Refresh()
+			end)
+		SelfPreview(c2)
+	end,
+})

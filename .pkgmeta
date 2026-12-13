@@ -1,0 +1,11 @@
+package-as: Bugiganga
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - README.md
+  - PUBLICAR.md
+  - ferramentas
+  - .github

@@ -1,0 +1,44 @@
+## Interface: 16001
+## Title: Engenhoca
+## Notes: All-in-one helper: click-casting, character outline, cooldowns, world map icons, travel arrow, professions, auction house, bags and automation. Simple.
+## Notes-ptBR: Cliques de cura, contorno, recargas, ícones no mapa, seta de viagem, profissões, leilão, bolsas e automação. Simples.
+## Notes-esES: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
+## Notes-esMX: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
+## Author: Tio Ed
+## Version: 1.0.0
+## X-License: GPL-3.0
+## IconTexture: Interface\Icons\Trade_Engineering
+## SavedVariables: BugigangaDB
+## AddonCompartmentFunc: Bugiganga_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: Bugiganga_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: Bugiganga_OnAddonCompartmentLeave
+
+Locale.lua
+Bugiganga.lua
+Clicks.lua
+Macros.lua
+Auto.lua
+Frames.lua
+Placas.lua
+Missoes.lua
+Grupo.lua
+Cooldowns.lua
+Desenhos.lua
+TextoCombate.lua
+IdiomasDados.lua
+IdiomasGrande.lua
+Idiomas.lua
+Chat.lua
+Historico.lua
+Medidor.lua
+HistoricoJanela.lua
+MapData.lua
+RoadData.lua
+Map.lua
+Viagem.lua
+Leilao.lua
+Melhorias.lua
+Lucro.lua
+Bolsas.lua
+ProfissoesDados.lua
+Profissoes.lua

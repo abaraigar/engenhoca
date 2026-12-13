@@ -1,0 +1,23 @@
+# Ao criar uma tag (ex.: v1.0.0), empacota a pasta Bugiganga e publica no
+# CurseForge (e cria a Release no GitHub). Precisa do segredo CF_API_KEY.
+name: Publicar versão
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: BigWigsMods/packager@v2

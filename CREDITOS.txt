@@ -1,0 +1,64 @@
+Engenhoca - licença e créditos
+==============================
+
+Licença
+-------
+A Engenhoca (código, textos e o dicionário feito à mão) é do Tio Ed e é
+distribuída sob a GNU General Public License versão 3 (GPL-3.0). O texto
+completo está em LICENSE.md. Exceção: IdiomasGrande.lua, ver abaixo (CC BY-SA 4.0).
+
+Código-fonte, ferramentas que geram os dados e histórico:
+https://github.com/ (endereço do repositório da Engenhoca)
+
+Dicionário grande (IdiomasGrande.lua)
+-------------------------------------
+Gerado a partir de:
+
+* Wiktionary (https://www.wiktionary.org), extraído por kaikki.org / wiktextract
+  (https://kaikki.org). Conteúdo sob licença Creative Commons Atribuição-
+  CompartilhaIgual 4.0 (CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/
+
+* FrequencyWords, de Hermit Dave (https://github.com/hermitdave/FrequencyWords),
+  listas de frequência de palavras (OpenSubtitles 2018). Conteúdo sob licença
+  CC BY-SA 4.0.
+
+O arquivo IdiomasGrande.lua é uma adaptação desses dados (palavras mais usadas,
+sentidos resumidos e conjugações) e é distribuído sob a mesma licença CC BY-SA 4.0.
+
+Profissões (ProfissoesDados.lua)
+--------------------------------
+* Receitas, itens e ferramentas: tabelas do próprio cliente do WoW Forever
+  (wago.tools, product=wowf).
+* Níveis do instrutor (nível de profissão pedido, preço e nível do personagem de
+  cada receita e de cada grau), do Classic 1.12: banco de dados aberto do CMaNGOS
+  (https://github.com/cmangos/classic-db, tabelas npc_trainer,
+  npc_trainer_template e creature_template). O instrutor do Forever, quando você
+  o abre, passa na frente desses números.
+* Esfolar (ferramentas/esfolar_classic.csv): que bicho dá cada couro/escama e a
+  chance, do mesmo banco do CMaNGOS (creature_template, skinning_loot_template e
+  reference_loot_template). A perícia de cada erva e minério foi conferida com a
+  tabela Lock do próprio cliente do Forever (wago.tools).
+* Coleta no mapa da zona (ferramentas/coleta_classic.csv): posições dos cardumes
+  de peixe, ervas e minérios, do mesmo banco do CMaNGOS (gameobject,
+  gameobject_spawn_entry, gameobject_template, gameobject_loot_template),
+  convertidas para o mapa pela UiMapAssignment do cliente do Forever.
+* Onde pescar (ferramentas/pesca_pontos.csv): pontos na beira de lagos, rios e
+  mar, tirados do terreno do próprio cliente do Forever (ADT: água MH2O e área de
+  cada pedaço; LiquidType), via wago.tools.
+
+O banco do CMaNGOS (classic-db) é distribuído sob a GPL-3.0; a licença dele é a
+mesma de LICENSE.md. Só os números foram usados; nenhum código.
+
+Mapa (MapData.lua)
+------------------
+Posições de entradas de masmorra, saídas de zona, pontos de voo, barcos, portais
+e curandeiros espirituais com base na lista de pontos do addon Leatrix Maps, de
+Leatrix (https://www.curseforge.com/wow/addons/leatrix-maps). Os desenhos dos
+ícones são do próprio jogo; o código que desenha é da Engenhoca.
+
+Outros addons
+-------------
+A Engenhoca não traz código de outros addons. Quando estão instalados, ela usa o
+que eles oferecem enquanto o jogo roda: Questie (vendedores e NPCs), Forever
+Dungeon Journal (de onde cai cada item), Shortest Path Forever (rotas),
+Auctionator, Syndicator e Baganator.

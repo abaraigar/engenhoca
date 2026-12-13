@@ -1,0 +1,1086 @@
+-- Engenhoca - outras línguas no chat (sem internet: tudo com os dados do
+-- IdiomasDados.lua)
+--   Adivinhar a língua de uma mensagem (inglês / espanhol / português)
+--   Sentido palavra por palavra (passar o mouse na etiqueta [EN] / [ES])
+--   Palavras que o dicionário ainda não tem: anota só a palavra e quantas
+--   vezes apareceu (sem a conversa, sem quem disse) para o dicionário crescer
+--   Frases prontas: escolhe uma e ela entra escrita na caixa do chat
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local LG = {}
+NS.Lang = LG
+local previews = {} -- caixa de digitar -> faixa da prévia (montada mais abaixo)
+local LD = NS.LangData or {}
+
+local function Plain(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+
+------------------------------------------------------------------------
+-- Dados: texto "palavra=sentido;..." vira tabela
+------------------------------------------------------------------------
+local function Parse(s)
+	local t = {}
+	for pair in (s or ""):gmatch("[^;\n]+") do
+		local k, v = pair:match("^[ \t\r\n]*(.-)[ \t\r\n]*=[ \t\r\n]*(.-)[ \t\r\n]*$")
+		if k and k ~= "" and v and v ~= "" then t[k] = v end
+	end
+	return t
+end
+local function Set(s)
+	local t = {}
+	for w in (s or ""):gmatch("[^ \t\r\n]+") do t[w] = true end
+	return t
+end
+local DICT = { en = Parse(LD.EN), es = Parse(LD.ES) }
+local MULTI = { en = Parse(LD.EN2), es = Parse(LD.ES2) }
+local CONTRACT = Parse(LD.EN_CONTRACT)
+for k, v in pairs(CONTRACT) do DICT.en[k] = DICT.en[k] or v end
+local MARK = { en = Set(LD.MARK_EN), es = Set(LD.MARK_ES), pt = Set(LD.MARK_PT) }
+LG.DICT, LG.MARK = DICT, MARK
+
+-- minúsculas (inclusive as letras com acento mais comuns)
+local UPPER = { ["Á"] = "á", ["É"] = "é", ["Í"] = "í", ["Ó"] = "ó", ["Ú"] = "ú", ["Ñ"] = "ñ", ["Ã"] = "ã", ["Õ"] = "õ",
+	["Â"] = "â", ["Ê"] = "ê", ["Ô"] = "ô", ["Ç"] = "ç", ["À"] = "à", ["Ü"] = "ü" }
+local function Lower(s)
+	-- só A-Z (string.lower pode estragar os bytes das letras com acento)
+	s = s:gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end)
+	for u, l in pairs(UPPER) do s = s:gsub(u, l) end
+	return s
+end
+
+-- texto limpo: sem cores, links (fica o nome do item), ícones
+local function Clean(msg)
+	return (msg:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""))
+end
+
+-- palavras (letras, acentos e apóstrofo), na ordem
+local function Words(msg)
+	local out = {}
+	local text = Clean(msg):gsub("%[.-%]", " ") -- (nome de item entre colchetes não conta)
+	-- ¡ ¿ « » do espanhol não são letras (senão "¡tengo" vira palavra desconhecida)
+	text = text:gsub("\194[\161\191\171\187]", " ")
+	for raw in text:gmatch("[%w\128-\255'%%]+") do
+		local w = Lower(raw):gsub("^'+", ""):gsub("'+$", "")
+		if w ~= "" then out[#out + 1] = w end
+	end
+	return out
+end
+LG.Words = Words
+
+------------------------------------------------------------------------
+-- Qual língua? (nil = português, ou sem certeza)
+------------------------------------------------------------------------
+-- palavras que não dizem a língua (servem em todas)
+local NEUTRAL = { ok = 1, okay = 1, gg = 1, lol = 1, xd = 1, k = 1, kk = 1, no = 1, a = 1, o = 1, e = 1, y = 1, de = 1,
+	la = 1, si = 1, sim = 1 }
+-- sozinhas (uma palavra só) também não: as siglas já têm a explicação de termo
+local NEUTRAL1 = { np = 1, ty = 1, thx = 1, brb = 1, afk = 1, omw = 1, idk = 1, gtg = 1 }
+function LG.Detect(msg)
+	if type(msg) ~= "string" or not Plain(msg) then return nil end
+	local words = Words(msg)
+	if #words == 0 then return nil end
+	-- uma palavra só: só se for claramente de outra língua ("gracias", "hola",
+	-- "thanks") e não existir em português; siglas ("ty", "lol") ficam com a explicação de termo
+	if #words == 1 then
+		local w = words[1]
+		if NEUTRAL[w] or NEUTRAL1[w] or MARK.pt[w] or (LG.IsPTWord and LG.IsPTWord(w)) then return nil end
+		local terms = NS.Chat and NS.Chat.TERMS
+		if terms and terms[w:upper()] then return nil end
+		local es = MARK.es[w] or (DICT.es[w] and not DICT.en[w])
+		local en = MARK.en[w] or (DICT.en[w] and not DICT.es[w])
+		if es and not en then return "es" end
+		if en and not es then return "en" end
+		-- dicionário grande (palavra comprida: as curtas se confundem)
+		if #w >= 4 and LG.Big then
+			local bes, ben = LG.Big("es_pt", w), LG.Big("en_pt", w)
+			if bes and not ben then return "es" end
+			if ben and not bes then return "en" end
+		end
+		return nil
+	end
+	local sc = { en = 0, es = 0, pt = 0 }
+	for _, w in ipairs(words) do
+		-- palavra de mais de uma língua ("no", "a"): não conta para nenhuma
+		local n = (MARK.en[w] and 1 or 0) + (MARK.es[w] and 1 or 0) + (MARK.pt[w] and 1 or 0)
+		for _, k in ipairs({ "en", "es", "pt" }) do
+			if MARK[k][w] and n == 1 and not NEUTRAL[w] then sc[k] = sc[k] + 1 end
+		end
+		if not MARK.pt[w] and LG.IsLaugh and LG.IsLaugh(w) then sc.pt = sc.pt + 1 end
+		-- palavra do dicionário que NÃO é também português conta meio ponto
+		if not MARK.pt[w] then
+			if DICT.en[w] and not DICT.es[w] then sc.en = sc.en + 0.5 end
+			if DICT.es[w] and not DICT.en[w] then sc.es = sc.es + 0.5 end
+			-- dicionário grande: palavra que não é do português ("nueva", "puedes")
+			if not DICT.en[w] and not DICT.es[w] and #w >= 4 and LG.Big and not (LG.IsPTWord and LG.IsPTWord(w)) then
+				local bes, ben = LG.Big("es_pt", w), LG.Big("en_pt", w)
+				if bes and not ben then sc.es = sc.es + 0.5 end
+				if ben and not bes then sc.en = sc.en + 0.5 end
+			end
+		end
+	end
+	for n = 2, 4 do
+		for i = 1, #words - n + 1 do
+			local key = table.concat(words, " ", i, i + n - 1)
+			if MULTI.en[key] then sc.en = sc.en + 2 end
+			if MULTI.es[key] then sc.es = sc.es + 2 end
+		end
+	end
+	local best, second = "en", "es"
+	if sc.es > sc.en then best, second = "es", "en" end
+	if sc.pt >= sc[best] then return nil end
+	if sc[best] < 1.5 or sc[best] < sc[second] + 0.5 or sc[best] < sc.pt + 1 then return nil end
+	return best
+end
+
+------------------------------------------------------------------------
+-- Sentido palavra por palavra
+------------------------------------------------------------------------
+local function First(g) return (g:match("^([^/]+)") or g) end
+
+-- Dicionário grande (IdiomasGrande.lua, gerado do Wiktionary): só é lido na
+-- primeira vez que a tradução precisa dele; o feito à mão vem sempre antes.
+-- Direções: pt_en, pt_es (o que você escreve), en_pt, es_pt (o que chega).
+local BIG = {}
+local function Big(dir, key)
+	if not key or key == "" then return nil end
+	local t = BIG[dir]
+	if not t then
+		local src = NS.LangBig and NS.LangBig[dir]
+		t = type(src) == "string" and Parse(src) or {}
+		BIG[dir] = t
+		if NS.LangBig then NS.LangBig[dir] = nil end -- (o texto já virou tabela)
+	end
+	return t[key]
+end
+LG.Big = Big
+
+-- a palavra no dicionário (com plural, -ing, -ed... do inglês)
+-- plural em português ("ano" -> "anos", "jogador" -> "jogadores"); só a 1ª palavra de "grupo de monstros"
+local function PluralPT(g)
+	local f = g:match("^([^/]+)") or g
+	local head, tail = f:match("^([^ \t\r\n]+)(.*)$")
+	if not head or (tail ~= "" and not tail:find("^ d[aoe]s? ")) then return g end
+	local p
+	if head:find("ão$") then p = head:sub(1, -5) .. "ões"
+	elseif head:find("al$") then p = head:sub(1, -3) .. "ais"
+	elseif head:find("el$") then p = head:sub(1, -3) .. "éis"
+	elseif head:find("ol$") then p = head:sub(1, -3) .. "óis"
+	elseif head:find("m$") then p = head:sub(1, -2) .. "ns"
+	elseif head:find("[rz]$") then p = head .. "es"
+	elseif head:find("s$") then p = head
+	else p = head .. "s" end
+	return p .. tail
+end
+LG.PluralPT = PluralPT
+
+local BOTH = {}
+local function Lookup(lang, w)
+	local hand = DICT[lang]
+	local d = BOTH[lang]
+	if not d then
+		d = setmetatable({}, { __index = function(_, k) return hand[k] or Big(lang .. "_pt", k) end })
+		BOTH[lang] = d
+	end
+	if hand[w] then return hand[w] end
+	local bw = Big(lang .. "_pt", w)
+	if bw then return bw end
+	if lang == "en" then
+		local n = w:match("^lf(%d+)m$")
+		if n then return "procurando +" .. n end
+		local tries = {}
+		if w:sub(-3) == "ies" then tries[#tries + 1] = w:sub(1, -4) .. "y" end
+		if w:sub(-2) == "es" then tries[#tries + 1] = w:sub(1, -3) end
+		if w:sub(-1) == "s" then tries[#tries + 1] = w:sub(1, -2) end
+		if w:sub(-3) == "ing" then
+			local base = w:sub(1, -4)
+			for _, t in ipairs({ base, base .. "e", base:sub(1, -2) }) do
+				local g = d[t]
+				if g then
+					local f = g:match("^([^/]+)") or g
+					-- (verbo em português termina em -r: beber -> bebendo, puxar -> puxando)
+					if f:find("^[^ \t\r\n]+r$") then return f:sub(1, -2) .. "ndo" end
+					return g
+				end
+			end
+		end
+		if w:sub(-2) == "ed" then
+			tries[#tries + 1] = w:sub(1, -3)
+			tries[#tries + 1] = w:sub(1, -2)
+		end
+		if w:sub(-2) == "ly" then tries[#tries + 1] = w:sub(1, -3) end
+		for n, t in ipairs(tries) do
+			local g = d[t]
+			if g then
+				-- "years" = anos (plural de nome; verbo em -r fica: "sells" = vender)
+				local f = g:match("^([^/]+)") or g
+				if w:sub(-1) == "s" and not w:find("ss$") and t ~= w:sub(1, -3) .. "" and not f:find("^[^ \t\r\n]+[aei]r$")
+					and not f:find("^[^ \t\r\n]+[aei]r ") and not (w:sub(-2) == "ly") then
+					return PluralPT(g)
+				end
+				return g
+			end
+		end
+	else
+		if w:sub(-2) == "es" and d[w:sub(1, -3)] then return d[w:sub(1, -3)] end
+		if w:sub(-1) == "s" and d[w:sub(1, -2)] then return d[w:sub(1, -2)] end
+		-- diminutivo: "monedita" = moedinha, "poquito" = pouquinho
+		local stem, g2, pl = w:match("^(..+)it([ao])(s?)$")
+		if stem then
+			local base = d[stem .. g2]
+			if base then
+				local f = First(base)
+				local root = f:match("^([^ \t\r\n]+)[ao]$")
+				if root then return root .. (g2 == "a" and "inha" or "inho") .. pl end
+				return f
+			end
+		end
+		-- b e v têm o mesmo som em espanhol: "bagabunda" = vagabunda, "boy" = voy
+		local swap = (w:sub(1, 1) == "b" and ("v" .. w:sub(2))) or (w:sub(1, 1) == "v" and ("b" .. w:sub(2))) or nil
+		if swap and d[swap] then return d[swap] end
+		if w:sub(-5) == "iendo" and #w > 6 then return w:sub(1, -6) .. "endo" end -- bebiendo -> bebendo
+		if w:sub(-4) == "ando" and #w > 5 then return w end -- tirando, matando
+	end
+	return nil
+end
+LG.Lookup = Lookup
+
+-- Gramática mínima do português na frase montada (inglês):
+--   verbo no começo vira ordem/presente ("pull more" = "puxa mais")
+--   depois de "anyone/who/he..." o verbo vai para "ele" ("anyone need" = "alguém precisa")
+--   "me" depois do verbo vai para antes ("heal me" = "me cura", "can you res me" = "pode me ressuscitar")
+--   artigo antes de palavra feminina ("the quest" = "a missão", "my mana" = "minha mana")
+local SER, ESTAR, ESTAR_NEXT
+local AUX_THAT = { ["do"] = 1, does = 1, did = 1, are = 1, is = 1, was = 1, were = 1, have = 1, has = 1, can = 1, will = 1 }
+local NOUN_R = { lugar = 1, mar = 1, bar = 1, altar = 1, par = 1, lar = 1, jantar = 1, colar = 1, militar = 1, familiar = 1,
+	particular = 1, popular = 1, similar = 1, celular = 1, solar = 1, pilar = 1, radar = 1, escolar = 1, mulher = 1, colher = 1,
+	prazer = 1, poder = nil, dever = nil, talher = 1, ar = 1, elixir = 1, emir = 1, nadir = 1, faquir = 1, zafir = 1 }
+local function IsVerb(s)
+	if type(s) ~= "string" or s:find("[ \t|]") or NOUN_R[s] then return false end
+	return s == "ir" or s:find(".[aei]r$") ~= nil
+end
+local IRREG = { ter = "tem", ir = "vai", ser = "é", estar = "está", fazer = "faz", querer = "quer", poder = "pode", ver = "vê",
+	dar = "dá", vir = "vem", trazer = "traz", dizer = "diz", sair = "sai", cair = "cai", ler = "lê", saber = "sabe" }
+local function Third(v)
+	if IRREG[v] then return IRREG[v] end
+	if v:find("ir$") then return v:sub(1, -3) .. "e" end
+	return v:sub(1, -2)
+end
+LG.Third = Third
+local MODAL = { can = 1, could = 1, will = 1, would = 1, should = 1, ["do"] = 1, does = 1, did = 1, may = 1, might = 1,
+	must = 1, let = 1, to = 1, shall = 1, gonna = 1, wanna = 1, gotta = 1, ["not"] = 1, dont = 1, ["don't"] = 1, cant = 1,
+	["can't"] = 1, wont = 1, ["won't"] = 1, lets = 1, ["let's"] = 1 }
+local PERS = { i = 2, we = 3, they = 4, he = 1, she = 1, it = 1, you = 1, u = 1, ya = 1, yall = 4, ["y'all"] = 4 }
+-- 1 = ele/você, 2 = eu, 3 = nós, 4 = eles
+local IRR_P = { ter = { "tem", "tenho", "temos", "têm" }, ir = { "vai", "vou", "vamos", "vão" }, ser = { "é", "sou", "somos", "são" },
+	estar = { "está", "estou", "estamos", "estão" }, fazer = { "faz", "faço", "fazemos", "fazem" }, poder = { "pode", "posso", "podemos", "podem" },
+	querer = { "quer", "quero", "queremos", "querem" }, dar = { "dá", "dou", "damos", "dão" }, vir = { "vem", "venho", "vimos", "vêm" },
+	ver = { "vê", "vejo", "vemos", "veem" }, dizer = { "diz", "digo", "dizemos", "dizem" }, saber = { "sabe", "sei", "sabemos", "sabem" } }
+local function ConjPT(f, idx)
+	idx = idx or 1
+	if IRR_P[f] then return IRR_P[f][idx] end
+	local stem, v = f:match("^(.-)([aei])r$")
+	if not stem then return f end
+	if idx == 2 then return stem .. "o" end
+	if idx == 3 then return stem .. v .. "mos" end
+	if idx == 4 then return stem .. (v == "a" and "am" or "em") end
+	return stem .. (v == "a" and "a" or "e")
+end
+LG.ConjPT = ConjPT
+local function Pick(s, idx)
+	local parts = {}
+	for x in s:gmatch("[^|]+") do parts[#parts + 1] = x end
+	return parts[idx or 1] or parts[1]
+end
+local SUBJ3 = { anyone = 1, someone = 1, somebody = 1, anybody = 1, who = 1, he = 1, she = 1, everyone = 1, everybody = 1,
+	nobody = 1, boss = 1, tank = 1, healer = 1 }
+local ARTICLE = { the = 1, a = 1, an = 1, my = 1, your = 1, this = 1, that = 1, his = 1, her = 1, our = 1 }
+local FEM_OF = { o = "a", os = "as", um = "uma", meu = "minha", seu = "sua", este = "esta", esse = "essa", nosso = "nossa",
+	dele = "dele", dela = "dela", ["do"] = "da", no = "na", pelo = "pela", ao = "à", num = "numa", dum = "duma",
+	meus = "minhas", seus = "suas", teu = "tua" }
+local ARTICLE_ES = { el = 1, un = 1, mi = 1, tu = 1, su = 1, este = 1, ese = 1, del = 1, al = 1, nuestro = 1, mis = 1, tus = 1, sus = 1 }
+local MASC_A = { dia = 1, mapa = 1, problema = 1, sistema = 1, tema = 1, clima = 1, idioma = 1, programa = 1, planeta = 1,
+	cara = 1, guia = 1, aggro = 1 }
+local function Feminine(w)
+	if MASC_A[w] then return false end
+	return (w:find("a$") or w:find("as$") or w:find("ção$") or w:find("ções$") or w:find("dade$") or w:find("gem$")) and true or false
+end
+-- "we are" depois do pronome: ser (somos) ou estar (estamos: lugar, estado, pronto...)
+SER = { i = "sou", we = "somos", you = "é", they = "são", he = "é", she = "é", it = "é", u = "é", guys = "são" }
+ESTAR = { i = "estou", we = "estamos", you = "está", they = "estão", he = "está", she = "está", it = "está", u = "está", guys = "estão" }
+ESTAR_NEXT = { here = 1, there = 1, ready = 1, done = 1, ok = 1, okay = 1, fine = 1, good = 1, late = 1, back = 1, dead = 1,
+	almost = 1, at = 1, ["in"] = 1, on = 1, busy = 1, afk = 1, oom = 1, full = 1, close = 1, near = 1, lost = 1, tired = 1,
+	sick = 1, home = 1, alive = 1, inside = 1, outside = 1, sorry = 1, still = 1, already = 1, so = 1, very = 1, too = 1 }
+-- adjetivos do inglês que vão para depois do nome em português
+local EN_ADJ = {}
+for w in ("new old good bad big small little great nice beautiful pretty strong weak fast slow rare epic legendary blue red " ..
+	"green black white golden full empty easy hard cheap expensive cool awesome huge tiny better worse dark bright"):gmatch("[^ \t\r\n]+") do
+	EN_ADJ[w] = 1
+end
+-- palavras que não são nome de coisa (depois de "this/that": "that is" = "isso é", não "esse é")
+local NOT_NOUN = { is = 1, was = 1, are = 1, will = 1, can = 1, could = 1, should = 1, would = 1, one = 1, too = 1, also = 1,
+	["and"] = 1, ["or"] = 1, ["for"] = 1, to = 1, ["in"] = 1, on = 1, at = 1, with = 1, please = 1, pls = 1, plz = 1, so = 1,
+	["if"] = 1, but = 1, lol = 1, guy = 1, guys = 1, ok = 1, now = 1, again = 1, ["?"] = 1 }
+
+-- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
+function LG.Gloss(msg, lang)
+	local words = Words(msg)
+	local parts, list, unknown = {}, {}, {}
+	local srcs, verbs = {}, {}
+	local i = 1
+	while i <= #words do
+		local w = words[i]
+		local hit, used
+		for n = 4, 2, -1 do
+			if i + n - 1 <= #words then
+				local key = table.concat(words, " ", i, i + n - 1)
+				if MULTI[lang][key] then hit, used = MULTI[lang][key], n break end
+			end
+		end
+		if hit then
+			parts[#parts + 1] = hit
+			-- expressão que termina em verbo ("vou ressuscitar") conta como verbo
+			verbs[#parts] = IsVerb(hit:match("([^ \t\r\n]+)$")) or nil
+			list[#list + 1] = { table.concat(words, " ", i, i + used - 1), hit }
+			i = i + used
+		elseif lang == "en" and w == "me" and verbs[#parts] then
+			-- "heal me" = "me cura"; "can you res me" = "pode me ressuscitar"
+			parts[#parts] = "me " .. parts[#parts]
+			verbs[#parts] = nil
+			i = i + 1
+		else
+			local g, pastVerb
+			local nx = words[i + 1]
+			-- passado do inglês na pessoa certa ("i bought" = "eu comprei", "we arrived" = "nós chegamos")
+			if lang == "en" and not DICT.en[w] then
+				local past = Big("en_pt", "~p:" .. w)
+				if past then g, pastVerb = Pick(past, PERS[words[i - 1] or ""]), true end
+			end
+			g = g or Lookup(lang, w)
+			if lang == "en" then
+				-- "is/are/am + -ing" = está/estão/estou + gerúndio ("the healer is drinking")
+				if nx and nx:sub(-3) == "ing" and (w == "is" or w == "are" or w == "am" or w == "r") then
+					g = (ESTAR[words[i - 1] or ""]) or (w == "am" and "estou") or ((w == "are" or w == "r") and "estão") or "está"
+				end
+				-- "mobs that do" = "monstros que fazem" ("that" antes de verbo = "que")
+				-- (só depois de um nome: "the mobs that", "the healer that"; não em "ngl that was")
+				local p1, p2 = words[i - 1], words[i - 2]
+				local afterNoun = p1 and ((p1:sub(-1) == "s" and #p1 > 3 and not p1:find("ss$")) or (p2 and ARTICLE[p2]))
+				if w == "that" and afterNoun and nx and (AUX_THAT[nx] or IsVerb(First(Lookup("en", nx) or ""))) then g = "que" end
+				-- "we are" = "nós somos/estamos" (antes saía "nós são")
+				local pv = words[i - 1]
+				if (w == "are" or w == "is" or w == "am" or w == "r") and pv and SER[pv] and not (nx and nx:sub(-3) == "ing") then
+					local est = nx and ESTAR_NEXT[nx]
+					g = (est and ESTAR or SER)[pv]
+				end
+				-- "the" antes de plural = "os"
+				if w == "the" and nx and #nx > 3 and nx:sub(-1) == "s" and not nx:find("ss$") then g = "os" end
+			elseif lang == "es" then
+				-- "esta" sem acento: verbo (está) antes de artigo, lugar, estado ou -ndo
+				if w == "esta" and nx and (nx:find("ndo$") or ({ el = 1, la = 1, los = 1, las = 1, un = 1, una = 1, en = 1,
+					aqui = 1, alli = 1, ahi = 1, bien = 1, mal = 1, listo = 1, lista = 1, muerto = 1, aca = 1 })[nx]) then g = "está" end
+				if w == "esta" and not nx then g = "está" end
+			end
+			-- pergunta que começa com "xq"/"porque"/"why" = "por que"
+			if i == 1 and (w == "xq" or w == "porque" or w == "porq" or w == "pq") and msg:find("%?[ \t\r\n]*$") then g = "por que" end
+			if g then
+				local f = First(g)
+				local verb = pastVerb or false
+				if lang == "en" and IsVerb(f) then
+					verb = true
+					local prev = words[i - 1]
+					-- (em "can you share" o verbo fica no infinitivo: "você pode compartilhar")
+					local subj = prev and PERS[prev] and not MODAL[words[i - 2] or ""]
+					local pres = subj and Big("en_pt", "~v:" .. w)
+					if pres then
+						f = Pick(pres, PERS[prev]) -- "we arrive" = "nós chegamos"
+					elseif subj then
+						f = ConjPT(f, PERS[prev]) -- "they alarm" = "eles alarmam"
+					elseif i == 1 or (prev and SUBJ3[prev]) or nx == "please" or nx == "pls" or nx == "plz"
+						or (i == #words and verbs[#parts] and not MODAL[prev or ""]) then -- "ress, wait" = "espera"
+						f = Third(f) -- ordem: "wait please" = "espera, por favor"
+					end
+				end
+				parts[#parts + 1] = f
+				srcs[#parts] = w
+				verbs[#parts] = verb or nil
+				list[#list + 1] = { w, g }
+			elseif tonumber(w) or w:find("^%d+[%%smhk]?$") then
+				parts[#parts + 1] = w
+			else
+				parts[#parts + 1] = "|cff9a9a9a" .. w .. "|r"
+				if #w > 1 then unknown[#unknown + 1] = w end
+			end
+			i = i + 1
+		end
+	end
+	-- inglês: adjetivo vem antes do nome; em português, depois e concordando ("a new sword" = "uma espada nova")
+	if lang == "en" then
+		local j = 1
+		while j < #parts do
+			local a, n = parts[j], parts[j + 1]
+			local swapped = false
+			if EN_ADJ[srcs[j] or ""] and srcs[j + 1] and not verbs[j + 1] and not ARTICLE[srcs[j + 1]]
+				and not NOT_NOUN[srcs[j + 1]] and not EN_ADJ[srcs[j + 1]] and not a:find("[ \t|]") and not n:find("[ \t|]") then
+				if Feminine(n) and a:find("o$") then a = a:sub(1, -2) .. "a" end
+				if n:find("s$") and not a:find("s$") then a = a .. "s" end
+				parts[j], parts[j + 1] = n, a
+				srcs[j], srcs[j + 1] = srcs[j + 1], srcs[j]
+				swapped = true
+			end
+			j = j + (swapped and 2 or 1)
+		end
+	end
+	-- artigo concorda com a palavra seguinte ("the quest" = "a missão", "mi casa" = "minha casa")
+	do
+		local ART = lang == "en" and ARTICLE or ARTICLE_ES
+		for j = 1, #parts - 1 do
+			local s = srcs[j]
+			local nx = parts[j + 1]
+			local nw = ART[s or ""] and not verbs[j + 1] and not nx:find("|", 1, true) and nx:match("^([^ \t\r\n]+)")
+			if nw then
+				local base = parts[j]
+				if s == "this" or s == "that" then
+					if not NOT_NOUN[srcs[j + 1] or "?"] and srcs[j + 1] then base = (s == "this") and "este" or "esse" end
+				end
+				if Feminine(nw) and FEM_OF[base] then base = FEM_OF[base] end
+				parts[j] = base
+			end
+		end
+	end
+	local sentence = table.concat(parts, " ")
+	if msg:find("%?[ \t\r\n]*$") then sentence = sentence .. "?" end
+	return sentence, list, unknown
+end
+
+------------------------------------------------------------------------
+-- Palavras que o dicionário ainda não tem (só a palavra e a contagem)
+------------------------------------------------------------------------
+local MAX_UNKNOWN = 1500
+function LG.NoteUnknown(lang, words)
+	if not (NS.db and NS.db.chat and NS.db.chat.learn) then return end
+	local d = NS.db.chat
+	d.unknown = type(d.unknown) == "table" and d.unknown or {}
+	local t = d.unknown[lang] or {}
+	d.unknown[lang] = t
+	local n = 0
+	for _ in pairs(t) do n = n + 1 end
+	for _, w in ipairs(words) do
+		if t[w] then t[w] = t[w] + 1
+		elseif n < MAX_UNKNOWN and #w <= 20 then t[w] = 1; n = n + 1 end
+	end
+end
+function LG.UnknownCount()
+	local u = NS.db and NS.db.chat and NS.db.chat.unknown
+	local n = 0
+	for _, t in pairs(type(u) == "table" and u or {}) do for _ in pairs(t) do n = n + 1 end end
+	return n
+end
+
+------------------------------------------------------------------------
+-- Caderno do chat: guarda as mensagens das pessoas (sem o nome de quem
+-- escreveu) para estudar como se escreve no servidor e lapidar a tradução.
+-- Só no seu computador (arquivo de dados da Engenhoca); as últimas 5000.
+-- { d = quando, c = canal, l = língua achada ("en"/"es" ou "?"), m = texto,
+--   g = sentido mostrado (outra língua), o = o que foi enviado (Usar) }
+------------------------------------------------------------------------
+local LOG_MAX = 5000
+local logged, loggedN = {}, 0
+local KIND = { CHAT_MSG_SAY = "dizer", CHAT_MSG_YELL = "gritar", CHAT_MSG_PARTY = "grupo", CHAT_MSG_PARTY_LEADER = "grupo",
+	CHAT_MSG_RAID = "raide", CHAT_MSG_RAID_LEADER = "raide", CHAT_MSG_RAID_WARNING = "raide", CHAT_MSG_INSTANCE_CHAT = "instância",
+	CHAT_MSG_INSTANCE_CHAT_LEADER = "instância", CHAT_MSG_GUILD = "guilda", CHAT_MSG_OFFICER = "oficiais",
+	CHAT_MSG_WHISPER = "sussurro", CHAT_MSG_WHISPER_INFORM = "eu (sussurro)", CHAT_MSG_BN_WHISPER = "sussurro",
+	CHAT_MSG_CHANNEL = "canal" }
+local function Log()
+	local d = NS.db and NS.db.chat
+	if not d then return nil end
+	if type(d.log) ~= "table" then d.log = {} end
+	return d.log
+end
+local function Push(e)
+	local log = Log()
+	if not log then return end
+	log[#log + 1] = e
+	while #log > LOG_MAX do table.remove(log, 1) end
+end
+-- uma mensagem que chegou (o filtro roda uma vez por janela de chat: guarda uma vez)
+function LG.Record(event, msg, lineID, isMe, channel)
+	local d = NS.db and NS.db.chat
+	if not (d and d.notebook) or type(msg) ~= "string" or not Plain(msg) then return end
+	local id = (Plain(lineID) and type(lineID) == "number") and lineID or nil
+	if id then
+		if logged[id] then return end
+		logged[id] = true
+		loggedN = loggedN + 1
+		if loggedN > 800 then logged, loggedN = { [id] = true }, 1 end
+	end
+	local text = Clean(msg)
+	if text:gsub("[ \t\r\n]", "") == "" then return end
+	local kind = KIND[event] or event
+	if event == "CHAT_MSG_CHANNEL" and type(channel) == "string" and Plain(channel) then
+		kind = (channel:match("^%d+%.[ \t\r\n]*(.-)[ \t\r\n]+%-") or channel:match("^%d+%.[ \t\r\n]*(.+)$") or channel)
+	end
+	if isMe then kind = "eu (" .. kind .. ")" end
+	local lang = LG.Detect(text)
+	local e = { d = time and time() or 0, c = kind, l = lang or "?", m = text }
+	if lang then
+		local ok, sentence = pcall(LG.Gloss, text, lang)
+		if ok and sentence then e.g = (sentence:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+	end
+	Push(e)
+end
+-- você clicou em "Usar": guarda o que escreveu e o que foi enviado
+function LG.RecordSent(original, sent, lang)
+	local d = NS.db and NS.db.chat
+	if not (d and d.notebook) then return end
+	Push({ d = time and time() or 0, c = "eu (Usar)", l = lang or "?", m = Clean(original or ""), o = sent })
+end
+function LG.LogCount() local log = NS.db and NS.db.chat and NS.db.chat.log; return type(log) == "table" and #log or 0 end
+function LG.LogClear() if NS.db and NS.db.chat then NS.db.chat.log = {} end; logged, loggedN = {}, 0 end
+
+------------------------------------------------------------------------
+-- Mensagens em outra língua: etiqueta [EN] / [ES] no fim (passar o mouse
+-- mostra o sentido). As mensagens ficam só na memória (as últimas 200).
+------------------------------------------------------------------------
+local store, order = {}, {}
+local seq = 0
+function LG.Tag(msg, lineID)
+	if not (NS.db and NS.db.chat and NS.db.chat.gloss) then return nil end
+	local lang = LG.Detect(msg)
+	if not lang then return nil end
+	local id = (Plain(lineID) and type(lineID) == "number") and lineID or nil
+	if not id then seq = seq + 1; id = "s" .. seq end
+	if not store[id] then
+		store[id] = { m = msg, l = lang }
+		order[#order + 1] = id
+		if #order > 200 then store[table.remove(order, 1)] = nil end
+		local _, _, unknown = LG.Gloss(msg, lang)
+		pcall(LG.NoteUnknown, lang, unknown)
+	end
+	return " |cff7fb2ff|Haddon:engenhoca:tr:" .. id .. "|h[" .. lang:upper() .. "]|h|r"
+end
+
+local NAMES = { en = "HW_LANG_EN", es = "HW_LANG_ES" }
+-- a dica colada no mouse (um pouco acima e à direita), feita à mão: o
+-- "seguir o mouse" do jogo abriu a dica longe, no alto da tela
+function LG.TipAtCursor(owner)
+	GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+	GameTooltip:ClearAllPoints()
+	local ok, x, y = pcall(GetCursorPosition)
+	local s = UIParent:GetEffectiveScale() or 1
+	if ok and type(x) == "number" and type(y) == "number" and s > 0 then
+		GameTooltip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 14, y / s + 14)
+	else
+		GameTooltip:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", 0, 34)
+	end
+	if GameTooltip.SetClampedToScreen then GameTooltip:SetClampedToScreen(true) end
+end
+function LG.Tip(owner, link)
+	local id = type(link) == "string" and link:match("^addon:engenhoca:tr:(.+)$")
+	if not id then return false end
+	local e = store[tonumber(id) or id]
+	if not e then return false end
+	-- simples: a frase traduzida e, embaixo, de que língua (palavra que o
+	-- dicionário não conhece fica cinza na frase)
+	local sentence = LG.Gloss(e.m, e.l)
+	sentence = sentence:gsub("^%l", string.upper)
+	LG.TipAtCursor(owner)
+	GameTooltip:SetText(sentence, 1, 1, 1, 1, true)
+	GameTooltip:AddLine(string.format(L.LG_TIP_FROM, L[NAMES[e.l]]), 0.5, 0.62, 0.8)
+	GameTooltip:Show()
+	return true
+end
+function LG.Store() return store end
+
+------------------------------------------------------------------------
+-- Língua do que você escreve: botão na caixa de digitar (Nada · EN · ES · PT)
+-- As frases prontas (IdiomasDados) servem de tradução certa quando o texto
+-- é uma delas.
+------------------------------------------------------------------------
+
+local function PLang() return (NS.db and NS.db.chat and NS.db.chat.phraseLang) or "en" end
+LG.PLang = PLang
+local LANG_LABEL = { off = "LG_OFF", en = "LG_EN", es = "LG_ES", pt = "LG_PT" }
+local LANG_SHORT = { off = "—", en = "EN", es = "ES", pt = "PT" }
+function LG.PhraseText(p, lang) return (lang or PLang()) == "es" and p[4] or p[3] end
+
+-- abre a caixa do chat com o texto (no canal que estava: grupo, dizer...)
+function LG.Send(text)
+	local U = rawget(_G, "ChatFrameUtil")
+	if U and U.OpenChat and pcall(U.OpenChat, text) then return true end
+	local open = rawget(_G, "ChatFrame_OpenChat")
+	if open and pcall(open, text) then return true end
+	return false
+end
+
+-- o botão da língua dentro da caixa de digitar do chat (abre no "apertar":
+-- a caixa some quando perde o foco, e o clique viria tarde)
+local buttons = {}
+function LG.PaintButtons()
+	local on = NS.db and NS.db.chat and NS.db.chat.phrases
+	for _, b in ipairs(buttons) do
+		local l = PLang()
+		b.text:SetText(LANG_SHORT[l] or l:upper())
+		local c = l == "off" and C.muted or C.gold
+		b.text:SetTextColor(c[1], c[2], c[3])
+		b:SetShown(on and true or false)
+	end
+	for eb in pairs(previews) do pcall(LG.UpdatePreview, eb) end
+end
+function LG.HookEditBoxes()
+	local list = {}
+	if type(rawget(_G, "CHAT_FRAMES")) == "table" then
+		for _, n in ipairs(CHAT_FRAMES) do list[#list + 1] = _G[n .. "EditBox"] end
+	end
+	if #list == 0 then list[1] = rawget(_G, "ChatFrame1EditBox") end
+	for _, eb in ipairs(list) do
+		if eb and not eb.bugPhrases then
+			local b = CreateFrame("Button", nil, eb)
+			b:SetSize(26, 18)
+			b:SetPoint("RIGHT", eb, "RIGHT", -8, 0)
+			b:SetFrameLevel((eb:GetFrameLevel() or 1) + 5)
+			UI.Box(b, C.dim, { 0.08, 0.07, 0.05, 0.95 })
+			b.text = UI.Label(b, "EN", "GameFontNormalSmall", C.gold)
+			b.text:SetPoint("CENTER", 0, 0)
+			b:SetScript("OnMouseDown", function(self) LG.TogglePicker(self) end)
+			b:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(L.LG_PICK, 1, 0.82, 0.2)
+				GameTooltip:AddLine(L.LG_BTN_TT, 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			eb.bugPhrases = b
+			buttons[#buttons + 1] = b
+			LG.HookPreview(eb)
+		end
+	end
+	LG.PaintButtons()
+end
+
+------------------------------------------------------------------------
+-- Você digita em português: prévia em inglês/espanhol acima da caixa,
+-- com "Usar" para trocar o texto. Ordem: frase pronta igual (tradução feita
+-- à mão) > expressões > palavra por palavra (desconhecidas ficam em cinza).
+------------------------------------------------------------------------
+local PT2 = { en = Parse(LD.PT_EN2), es = Parse(LD.PT_ES2) }
+local PT1 = { en = Parse(LD.PT_EN), es = Parse(LD.PT_ES) }
+local PTACC = { en = Parse(LD.PT_EN_ACC), es = Parse(LD.PT_ES_ACC) }
+local DEACC = { ["á"] = "a", ["à"] = "a", ["â"] = "a", ["ã"] = "a", ["é"] = "e", ["ê"] = "e", ["í"] = "i", ["ó"] = "o",
+	["ô"] = "o", ["õ"] = "o", ["ú"] = "u", ["ü"] = "u", ["ç"] = "c", ["ñ"] = "n" }
+local function Norm(s)
+	s = Lower(s)
+	for k, v in pairs(DEACC) do s = s:gsub(k, v) end
+	return s
+end
+-- pontuação só do teclado comum (o "%p" pode pegar bytes das letras com acento)
+local PUNCT = "[%!%\"#%$%%&'%(%)%*%+,%-%./:;<=>%?@%[\\%]%^_`{|}~]"
+LG.PUNCT = PUNCT
+local function Bare(s) return (Norm(s):gsub(PUNCT, ""):gsub("[ \t\r\n]+", " "):gsub("^ ", ""):gsub(" $", "")) end
+-- a palavra existe em português? (dicionários à mão e o grande; sem acento)
+function LG.IsPTWord(w)
+	local n = Norm(w or "")
+	if n == "" then return false end
+	if PT1.en[n] or PT1.es[n] or PTACC.en[w] or MARK.pt[w] then return true end
+	return Big("pt_en", n) ~= nil
+end
+
+-- o texto é uma das frases prontas? (sem ligar para acento e pontuação)
+local function PhraseFor(text, lang)
+	local n = Bare(text)
+	if n == "" then return nil end
+	for _, p in ipairs(LD.PHRASES or {}) do
+		if Bare(p[2]) == n then return lang == "es" and p[4] or p[3] end
+	end
+	return nil
+end
+
+-- risada em português, de qualquer tamanho: kkk, kkkkkkkk, kkkj, rsrs,
+-- ksksks, huehue -> "lol" / "jaja"
+local LAUGH = { en = "lol", es = "jaja" }
+local ACC_UP = { ["á"] = "Á", ["é"] = "É", ["í"] = "Í", ["ó"] = "Ó", ["ú"] = "Ú", ["ñ"] = "Ñ" }
+-- quem é o sujeito (para o verbo do dicionário grande)
+local YOU_PT = { voce = 1, vc = 1, ce = 1, tu = 1 }
+local SUBJ_PT = { eu = 1, nos = 1, voce = 1, vc = 1, ce = 1, tu = 1, voces = 1, vcs = 1, ele = 1, ela = 1, eles = 1, elas = 1 }
+local PRON_OUT = { i = 1, we = 1, you = 1, they = 1, he = 1, she = 1 }
+-- verbo inglês que pede "to" antes do próximo ("want to go")
+local TO_BEFORE = { want = 1, wants = 1, wanted = 1, need = 1, needs = 1, needed = 1, like = 1, likes = 1, liked = 1, try = 1,
+	tries = 1, tried = 1, going = 1, forgot = 1, started = 1, learned = 1, decided = 1, hope = 1, plan = 1, love = 1, hate = 1 }
+local IR_A = { vamos = 1, voy = 1, vas = 1, va = 1, van = 1, vais = 1, iba = 1, ibas = 1, ibamos = 1 }
+-- adjetivos que em inglês vêm antes do nome
+local PT_ADJ = {}
+for w in ("novo nova novos novas velho velha velhos velhas bom boa bons boas ruim ruins grande grandes pequeno pequena pequenos " ..
+	"pequenas bonito bonita bonitos bonitas lindo linda lindos lindas forte fortes fraco fraca fracos fracas rapido rapida lento " ..
+	"lenta raro rara raros raras epico epica epicos epicas lendario lendaria azul azuis vermelho vermelha verde verdes preto preta " ..
+	"branco branca dourado dourada cheio cheia vazio vazia melhor pior facil dificil barato barata otimo otima incrivel"):gmatch("[^ \t\r\n]+") do
+	PT_ADJ[w] = 1
+end
+local NO_SWAP = {}
+for w in ("o a os as um uma uns umas meu minha meus minhas seu sua seus suas teu tua nosso nossa esse essa este esta isso isto " ..
+	"muito muita mais menos tao bem e ou mas que de do da dos das no na nos nas em com para pra por ser estar ta fica ficou sou " ..
+	"somos sao foi era eh tem ter nao ja so mto mt eu voce vc ele ela nos eles elas gente quem qual mesmo"):gmatch("[^ \t\r\n]+") do
+	NO_SWAP[w] = 1
+end
+function LG.IsLaugh(w)
+	w = Norm(w or "")
+	if #w < 2 then return false end
+	if w:match("^k+j*$") and w:find("kk") then return true end -- kk, kkkkk, kkkj
+	if w:match("^[ks]+$") and w:find("ks") and #w >= 4 then return true end -- ksks, ksksks
+	if w:match("^r[rs]+$") and w:find("rs") then return true end -- rs, rsrs, rsrsrs
+	if w:match("^h[hue]+$") and w:find("hue") then return true end -- huehue, huehuehue
+	return false
+end
+
+-- devolve: texto para mandar, texto da prévia (desconhecidas em cinza),
+-- quantas palavras conhecidas, se veio de frase pronta
+function LG.Translate(text, lang)
+	if type(text) ~= "string" or not Plain(text) then return nil end
+	local trimmed = text:gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", "")
+	if trimmed == "" or trimmed:sub(1, 1) == "/" then return nil end
+	local ph = PhraseFor(trimmed, lang)
+	if ph then LG.lastUnknown = {}; return ph, ph, 99, true end
+	-- links (itens, missões) ficam como estão
+	local links = {}
+	local t = trimmed:gsub("|c%x%x%x%x%x%x%x%x|H.-|h.-|h|r", function(l) links[#links + 1] = l; return " \1" .. #links .. "\1 " end)
+	t = t:gsub("|H.-|h.-|h", function(l) links[#links + 1] = l; return " \1" .. #links .. "\1 " end)
+	local toks = {}
+	for tok in t:gmatch("[^ \t\r\n]+") do
+		local n = tok:match("^\1(%d+)\1$")
+		if n then
+			toks[#toks + 1] = { link = links[tonumber(n)] }
+		else
+			local lead, core, trail = tok:match("^(" .. PUNCT .. "*)(.-)(" .. PUNCT .. "*)$")
+			toks[#toks + 1] = { lead = lead or "", core = core or tok, trail = trail or "" }
+		end
+	end
+	local out, prev, known, unknown = {}, {}, 0, {}
+	local i = 1
+	-- "Bicho, ..." / "Mano, ...": chamamento (não é o monstro)
+	local voc = LD.VOCATIVE and LD.VOCATIVE[lang]
+	local first = toks[1]
+	if voc and first and not first.link and first.trail:find(",", 1, true) and voc[Norm(first.core)] then
+		local w = first.lead .. voc[Norm(first.core)] .. first.trail
+		out[1], prev[1] = w, w
+		known, i = 1, 2
+	end
+	while i <= #toks do
+		local tk = toks[i]
+		local done = false
+		if tk.link then
+			out[#out + 1], prev[#prev + 1] = tk.link, tk.link
+			i, done = i + 1, true
+		else
+			-- expressão de n palavras começando em j (pontuação no meio corta)
+			local function Match(j, n)
+				if j + n - 1 > #toks then return nil end
+				local parts = {}
+				for k = j, j + n - 1 do
+					local x = toks[k]
+					if x.link or (k < j + n - 1 and x.trail ~= "") or (k > j and x.lead ~= "") then return nil end
+					parts[#parts + 1] = Norm(x.core)
+				end
+				return PT2[lang][table.concat(parts, " ")]
+			end
+			local function Longest(j)
+				for n = 5, 2, -1 do if Match(j, n) then return n end end
+				return 0
+			end
+			for n = 5, 2, -1 do
+				if not done and i + n - 1 <= #toks then
+					local hit = Match(i, n)
+					-- não rouba a palavra de uma expressão maior que começa dentro desta
+					-- ("por aí | não vale a pena")
+					if hit then
+						for k = i + 1, i + n - 1 do
+							local m = Longest(k)
+							if m > n and k + m - 1 > i + n - 1 then hit = nil break end
+						end
+					end
+					if hit then
+						local w = tk.lead .. hit .. toks[i + n - 1].trail
+						out[#out + 1], prev[#prev + 1] = w, w
+						known = known + n
+						i, done = i + n, true
+					end
+				end
+			end
+		end
+		if not done then
+			local low = Lower(tk.core)
+			local nk = Norm(tk.core)
+			local g = PTACC[lang][low] or PT1[lang][nk] or PT2[lang][nk] or (LG.IsLaugh(tk.core) and LAUGH[lang]) or nil
+			-- "para entrar" = "to join" (para + verbo no infinitivo)
+			local nxt = toks[i + 1]
+			if lang == "en" and nk == "para" and tk.trail == "" and nxt and not nxt.link and Norm(nxt.core):find("..[aei]r$") then
+				g = "to"
+			end
+			-- depois de "você/tu": o verbo na pessoa de "tú" (tú tomaste, não "tú tomó")
+			if lang == "es" and tk.core ~= "" then
+				local pv0 = toks[i - 1]
+				local pn0 = pv0 and not pv0.link and Norm(pv0.core) or nil
+				local tu = pn0 and YOU_PT[pn0] and Big("pt_es", "~" .. nk)
+				if tu then g = tu end
+			end
+			-- dicionário grande: o que o feito à mão não tem
+			if not g and tk.core ~= "" then
+				local pv = toks[i - 1]
+				local pn = pv and not pv.link and Norm(pv.core) or nil
+				-- "você tem" = you have / tú tienes (o verbo é de "você", não de "ele")
+				if pn and YOU_PT[pn] then g = Big("pt_" .. lang, "~" .. nk) end
+				g = g or Big("pt_" .. lang, nk)
+			end
+			-- pronome repetido: "nós somos" não vira "we we are"
+			if g and tk.core ~= "" then
+				local pv = toks[i - 1]
+				local pn = pv and not pv.link and Norm(pv.core) or nil
+				if pn and (SUBJ_PT[pn] or (pn == "gente" and i > 2)) then
+					local first, rest = (g:match("^([^/]+)") or g):match("^([^ \t\r\n]+) (.+)$")
+					if first and PRON_OUT[first:lower()] then g = rest end
+				end
+			end
+			-- "ficar" + verbo em -ndo = continuar (keep rolling / seguir tirando)
+			local nx = toks[i + 1]
+			if (nk == "ficar" or nk == "fica" or nk == "ficou" or nk == "ficam" or nk == "fico") and tk.trail == ""
+				and nx and not nx.link and Norm(nx.core):find("ndo$") then
+				g = lang == "es" and "seguir" or "keep"
+			end
+			-- "mesmo" no fim da frase/pergunta = "really?" (no meio = "same")
+			if nk == "mesmo" and (i == #toks or tk.trail:find("[%?!%.]")) then g = lang == "es" and "de verdad" or "really" end
+			-- "sério?" (sozinho, perguntando) = "seriously?" / "¿en serio?"; "ele é sério" = serious / serio
+			if nk == "serio" and (i == #toks or tk.trail:find("[%?!]")) then
+				local pvk = toks[i - 1] and not toks[i - 1].link and Norm(toks[i - 1].core) or ""
+				if not ({ muito = 1, mto = 1, mt = 1, tao = 1, bem = 1, meio = 1, super = 1 })[pvk] then
+					g = lang == "es" and "en serio" or "seriously"
+				end
+			end
+			-- pergunta que começa com "pq"/"porque" = "por quê" (why / por qué)
+			if i == 1 and (nk == "pq" or nk == "porque") and trimmed:find("%?[ \t\r\n]*$") then g = lang == "es" and "¿por qué" or "why" end
+			if g and tk.core ~= "" then
+				local gw = g:match("^([^/]+)") or g
+				local pt = toks[i - 1]
+				local pnk = pt and not pt.link and Norm(pt.core) or nil
+				-- "quer fazer" = "wants to do" (verbo + infinitivo)
+				if lang == "en" and nk:find("..[aei]r$") and #out > 0 and TO_BEFORE[(out[#out]:match("(%a+)%W*$") or ""):lower()] then
+					gw = "to " .. gw
+				end
+				-- "vamos jogar" = "vamos a jugar" (ir + infinitivo leva "a" no espanhol)
+				if lang == "es" and nk:find("..[aei]r$") and #out > 0 and IR_A[(out[#out]:match("([%a]+)%W*$") or ""):lower()] then
+					gw = "a " .. gw
+				end
+				local swap = lang == "en" and PT_ADJ[nk] and pt and pt.trail == "" and tk.lead == "" and pnk
+					and not NO_SWAP[pnk] and not tonumber(pt.core) and #out > 0 and not out[#out]:find("[ \t|]")
+					and PT1.en[pnk] ~= nil
+				if swap then
+					local pw, pp = out[#out], prev[#prev]
+					out[#out], prev[#prev] = gw, gw
+					out[#out + 1], prev[#prev + 1] = pw .. tk.trail, pp .. tk.trail
+				else
+					local w = tk.lead .. gw .. tk.trail
+					out[#out + 1], prev[#prev + 1] = w, w
+				end
+				known = known + 1
+			else
+				local w = tk.lead .. tk.core .. tk.trail
+				out[#out + 1] = w
+				prev[#prev + 1] = tk.core ~= "" and ("|cff8a8a8a" .. w .. "|r") or w
+				if #tk.core > 1 and not tonumber(tk.core) then unknown[#unknown + 1] = Norm(tk.core) end
+			end
+			i = i + 1
+		end
+	end
+	local res, pv = table.concat(out, " "), table.concat(prev, " ")
+	-- pergunta em espanhol abre com "¿" ("vamos jugar o no?" = "¿vamos jugar o no?")
+	if lang == "es" then
+		local function Open(x)
+			return (x:gsub("([^%.!%?]+%?)", function(q)
+				if q:find("¿", 1, true) then return q end
+				-- "Hola amigo, ¿vamos?": abre depois da última vírgula (chamamento fica fora)
+				local before, after = q:match("^(.*,[ \t\r\n]+)(.-)$")
+				if before and after ~= "" then return before .. "¿" .. after end
+				local lead, body = q:match("^([ \t\r\n]*)(.*)$")
+				return lead .. "¿" .. body
+			end))
+		end
+		res, pv = Open(res), Open(pv)
+	end
+	-- pergunta em espanhol começa com "¿": fecha com "?"
+	if lang == "es" and res:find("¿", 1, true) and not res:find("%?") then
+		local function Close(x)
+			local y, n = x:gsub("(¿[^!%.]-)([!%.])", "%1?%2", 1)
+			if n == 0 then y = y .. "?" end
+			return y
+		end
+		res, pv = Close(res), Close(pv)
+	end
+	-- primeira letra maiúscula
+	-- primeira letra maiúscula (também depois do "¿" / "¡" do espanhol)
+	local function Cap(x)
+		local pre = ""
+		for _, mark in ipairs({ "¿", "¡" }) do
+			if x:sub(1, #mark) == mark then pre, x = mark, x:sub(#mark + 1) break end
+		end
+		-- (letra com acento também: "él" = "Él")
+		for low, up in pairs(ACC_UP) do
+			if x:sub(1, #low) == low then return pre .. up .. x:sub(#low + 1) end
+		end
+		return pre .. (x:gsub("^([a-z])", function(c) return string.char(c:byte() - 32) end))
+	end
+	res, pv = Cap(res), Cap(pv)
+	-- maiúscula também depois de "?" e "!" (a frase seguinte)
+	local function After(x)
+		-- (depois do "¿" também: "? ¿vas" = "? ¿Vas")
+		x = x:gsub("([%?!][ \t\r\n]+\194\191)([a-z])", function(p, c) return p .. c:upper() end)
+		return (x:gsub("([%?!][ \t\r\n]+)([a-z]+)", function(p, w)
+			if w == "lol" or w == "jaja" or w == "haha" then return p .. w end -- (risada fica minúscula)
+			return p .. string.char(w:byte(1) - 32) .. w:sub(2)
+		end))
+	end
+	res, pv = After(res), After(pv)
+	LG.lastUnknown = unknown
+	return res, pv, known, false
+end
+
+local function PreviewFor(eb)
+	if previews[eb] then return previews[eb] end
+	local pv = CreateFrame("Frame", nil, UIParent)
+	pv:SetHeight(24)
+	pv:SetPoint("BOTTOMLEFT", eb, "TOPLEFT", 4, 2)
+	pv:SetPoint("BOTTOMRIGHT", eb, "TOPRIGHT", -4, 2)
+	pv:SetFrameStrata("DIALOG")
+	UI.Box(pv, C.dim, { 0.04, 0.035, 0.03, 0.95 })
+	pv.lang = UI.Label(pv, "", "GameFontNormalSmall", C.gold)
+	pv.lang:SetPoint("TOPLEFT", 8, -6)
+	pv.use = UI.Button(pv, 54, 18, L.LG_USE, "primary")
+	pv.use.text:SetFontObject("GameFontHighlightSmall")
+	pv.use:SetPoint("TOPRIGHT", -4, -3)
+	-- no "apertar": a caixa do chat perde o foco no clique
+	pv.use:SetScript("OnMouseDown", function()
+		local out = pv.out
+		pv:Hide()
+		-- (caderno do chat: o que você escreveu e o que foi enviado)
+		local okT, typed = pcall(eb.GetText, eb)
+		if out then pcall(LG.RecordSent, okT and typed or "", out, PLang()) end
+		-- as palavras que ficaram sem tradução (só a palavra) para o dicionário crescer
+		if pv.unknown and #pv.unknown > 0 then pcall(LG.NoteUnknown, "pt", pv.unknown) end
+		if out then LG.Send(out) end
+	end)
+	pv.use:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.LG_USE, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.LG_USE_TT, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	pv.use:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- frase longa: quebra em até 3 linhas (a faixa cresce para cima)
+	pv.text = UI.Label(pv, "", "GameFontHighlightSmall", C.white)
+	pv.text:SetPoint("TOPLEFT", pv.lang, "TOPRIGHT", 6, 0)
+	pv.text:SetPoint("RIGHT", pv.use, "LEFT", -6, 0)
+	pv.text:SetWordWrap(true)
+	if pv.text.SetMaxLines then pv.text:SetMaxLines(3) end
+	pv:Hide()
+	previews[eb] = pv
+	return pv
+end
+
+-- você escreveu em inglês/espanhol: como fica em português (palavra por palavra)
+function LG.ToPortuguese(text)
+	if type(text) ~= "string" or not Plain(text) or text:sub(1, 1) == "/" then return nil end
+	local from = LG.Detect(text)
+	if not from then return nil end
+	local sentence, list = LG.Gloss(text, from)
+	local plain = sentence:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	local function Cap(x) return (x:gsub("^([a-z])", function(c) return string.char(c:byte() - 32) end)) end
+	return Cap(plain), Cap(sentence), #list
+end
+
+function LG.UpdatePreview(eb)
+	local pv = PreviewFor(eb)
+	local d = NS.db and NS.db.chat
+	local lang = PLang()
+	if not (d and lang ~= "off" and eb:IsShown()) then pv:Hide() return end
+	local ok, text = pcall(eb.GetText, eb)
+	local res, view, known, fromPhrase
+	if ok and type(text) == "string" then
+		if lang == "pt" then res, view, known = LG.ToPortuguese(text)
+		else res, view, known, fromPhrase = LG.Translate(text, lang) end
+	end
+	-- nada conhecido (ou já está na outra língua): sem prévia
+	if not res or (known or 0) == 0 or Bare(res) == Bare(text) then pv:Hide() return end
+	pv.out = res
+	pv.unknown = LG.lastUnknown
+	pv.lang:SetText(lang:upper() .. (fromPhrase and " |TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12:12|t" or "") .. "  ›")
+	pv.text:SetText(view)
+	local h = pv.text:GetStringHeight()
+	if not (type(h) == "number" and h > 0) then h = 12 end
+	pv:SetHeight(math.max(24, math.min(h, 40) + 12))
+	pv:Show()
+end
+
+local hookedPv = setmetatable({}, { __mode = "k" })
+function LG.HookPreview(eb)
+	if not eb or hookedPv[eb] or not eb.HookScript then return end
+	hookedPv[eb] = true
+	eb:HookScript("OnTextChanged", function(self) pcall(LG.UpdatePreview, self) end)
+	local function Later()
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.25, function() local pv = previews[eb]; if pv and not eb:HasFocus() then pv:Hide() end end)
+		end
+	end
+	eb:HookScript("OnEditFocusLost", Later)
+	eb:HookScript("OnHide", Later)
+end
+
+-- a escolha da língua (do botão da caixa): Nada · English · Español · Português
+local picker
+function LG.SetLang(l)
+	if not (NS.db and NS.db.chat) then return end
+	NS.db.chat.phraseLang = l
+	LG.PaintButtons()
+	if NS.Refresh then NS.Refresh() end
+end
+local function BuildPicker()
+	if picker then return picker end
+	picker = CreateFrame("Frame", "BugigangaLangPicker", UIParent)
+	picker:SetSize(150, 4 * 24 + 30)
+	picker:SetFrameStrata("DIALOG")
+	picker:SetClampedToScreen(true)
+	picker:EnableMouse(true)
+	UI.Box(picker, C.line, { 0.05, 0.045, 0.04, 0.97 })
+	UI.Shadow(picker)
+	if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "BugigangaLangPicker") end
+	local t = UI.Label(picker, L.LG_PICK, "GameFontNormalSmall", C.gold)
+	t:SetPoint("TOPLEFT", 10, -8)
+	picker.rows = {}
+	for i, l in ipairs({ "off", "en", "es", "pt" }) do
+		local r = CreateFrame("Button", nil, picker)
+		r:SetSize(138, 22)
+		r:SetPoint("TOPLEFT", 6, -24 - (i - 1) * 24)
+		r.sel = r:CreateTexture(nil, "BACKGROUND")
+		r.sel:SetAllPoints()
+		r.sel:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.14)
+		local hl = r:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(1, 1, 1, 0.06)
+		r.text = UI.Label(r, L[LANG_LABEL[l]], "GameFontHighlight", C.text)
+		r.text:SetPoint("LEFT", 8, 0)
+		r.key = l
+		r:SetScript("OnClick", function() picker:Hide(); LG.SetLang(l) end)
+		picker.rows[i] = r
+	end
+	picker:Hide()
+	return picker
+end
+function LG.TogglePicker(anchor)
+	BuildPicker()
+	if picker:IsShown() then picker:Hide() return end
+	picker:ClearAllPoints()
+	if anchor then picker:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, 6) else picker:SetPoint("CENTER") end
+	for _, r in ipairs(picker.rows) do
+		local on = r.key == PLang()
+		r.sel:SetShown(on)
+		local c = on and C.gold or C.text
+		r.text:SetTextColor(c[1], c[2], c[3])
+	end
+	picker:Show()
+end

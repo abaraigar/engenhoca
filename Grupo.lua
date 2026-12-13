@@ -1,0 +1,1509 @@
+-- Bugiganga - Quadros de grupo da Bugiganga (só grupo de 5: você + 4)
+-- Opção da aba Quadros > Grupo: "Quadros de grupo: do jogo / da Bugiganga".
+-- Da Bugiganga: os quadros de grupo do jogo saem (só fora de combate) e
+-- aparecem os nossos, no estilo HealBot/HealForever: barras lado a lado no
+-- meio da tela, embaixo, com nome, vida (%), mana só de quem usa mana,
+-- apagado fora de alcance, morto/desconectado e borda no seu alvo. Os
+-- cliques de cura da aba Cliques valem neles. Raide fica com o jogo.
+-- Quando aparecem: sempre em grupo, ou só quando a sua especialização é de
+-- cura. Quem decide é o próprio jogo (condição de macro no quadro seguro),
+-- então vale em combate; a condição só muda fora de combate.
+-- Valores secretos (vida, nome, alcance): vão direto para a barra/texto,
+-- nunca testados num "if" (mesmo jeito dos quadros do TioUI, código nosso).
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local G = {}
+NS.Grupo = G
+
+NS.DEFAULTS.party = {
+	kind = "game",  -- "game" = quadros do jogo | "tio" = quadros da Bugiganga
+	when = "group", -- "group" = sempre em grupo | "heal" = só com especialização de cura
+	width = 110,
+	height = 42,
+	gap = 4,        -- espaço entre os quadros
+	color = "class", -- cor da barra de vida: "class" (da classe) | "green" | "custom" (a escolhida)
+	custom = { r = 0.2, g = 0.6, b = 1 },
+	aggro = true,   -- contorno vermelho em quem está com a ameaça dos monstros
+	gameCombat = false, -- quadros de grupo do jogo (e o painel do grupo na borda) somem em combate
+	nameMode = "full",  -- nome: "full" (as duas partes: "Tio Parobeh") | "short" (só a 1ª)
+	hpMode = "pct",     -- vida: "pct" (72%) | "num" (2,2 mil) | "both"
+	showLevel = true,   -- nível antes do nome, só quando é diferente do seu
+	debuffIcon = true,  -- ícone do debuff que você tira (canto de baixo da barra)
+	-- pos = { x, y } depois de arrastar; sem pos = lugar padrão (no meio,
+	-- logo abaixo dos quadros do jogador e do alvo)
+}
+
+local UNITS = { "player", "party1", "party2", "party3", "party4" }
+local GAP = 4 -- (padrão; o valor em uso vem de Gap())
+local BAR_TEX = "Interface\\TargetingFrame\\UI-StatusBar"
+local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+local GOLD = { 1, 0.82, 0.25 }
+local AGGRO = { 1, 0.12, 0.08 }
+local DEAD = { 0.35, 0.35, 0.35 }
+local GREEN = { 0.15, 0.80, 0.25 }
+local MANA = { 0.20, 0.45, 0.95 }
+local RANGE_ALPHA = 0.4
+local INC_MINE = { 0.45, 1, 0.55, 0.85 } -- a sua cura chegando
+local INC_ALL = { 0.20, 0.65, 0.30, 0.55 } -- a dos outros
+-- cores dos tipos de debuff (as mesmas do jogo)
+local DISPEL = { Magic = { 0.20, 0.60, 1.00 }, Curse = { 0.60, 0.00, 1.00 }, Poison = { 0.00, 0.60, 0.00 }, Disease = { 0.60, 0.40, 0.00 } }
+local DISPEL_ORDER = { "Magic", "Curse", "Poison", "Disease" }
+
+-- especializações de cura (números padrão do jogo), se o jogo não disser o papel
+local HEAL_SPECS = { [65] = true, [105] = true, [256] = true, [257] = true, [264] = true, [270] = true }
+
+local function D() return NS.db.party end
+local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+local function Bool(v, default)
+	if v == nil or IsSecret(v) then return default end
+	return v and true or false
+end
+local function Locked() return InCombatLockdown and InCombatLockdown() or false end
+local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, tonumber(v) or lo)) end
+
+local anchor, mover
+local buttons = {}
+local demo = {}
+G.demo = demo
+local pending = false
+local hider
+
+------------------------------------------------------------------------
+-- Visual de um quadro (o mesmo nos de verdade e nos "de mentira")
+------------------------------------------------------------------------
+local function BuildVisual(b)
+	-- tudo que se vê fica aqui (sem mouse: o clique é do botão)
+	local c = CreateFrame("Frame", nil, b)
+	c:SetAllPoints()
+	if c.EnableMouse then c:EnableMouse(false) end
+	b.content = c
+	local bg = c:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0.05, 0.05, 0.05, 0.85)
+	UI.Border(c, { 0, 0, 0, 1 }, 0, "BORDER")
+	local hp = CreateFrame("StatusBar", nil, c)
+	hp:SetStatusBarTexture(BAR_TEX)
+	hp:SetMinMaxValues(0, 1)
+	hp:SetValue(1)
+	hp.bg = hp:CreateTexture(nil, "BACKGROUND")
+	hp.bg:SetAllPoints()
+	hp.bg:SetColorTexture(0.12, 0.02, 0.02, 0.9)
+	b.health = hp
+	-- cura chegando: começa onde a vida termina. "Todas" (mais fraca, inclui as
+	-- dos outros) e por cima a SUA. O jogo diz os números (mesmo secretos).
+	if hp.SetClipsChildren then hp:SetClipsChildren(true) end
+	local function IncBar(color, level)
+		local s = CreateFrame("StatusBar", nil, hp)
+		s:SetStatusBarTexture(BAR_TEX)
+		s:SetStatusBarColor(color[1], color[2], color[3], color[4])
+		s:SetMinMaxValues(0, 1)
+		s:SetValue(0)
+		s:SetFrameLevel(hp:GetFrameLevel() + level)
+		s:SetPoint("TOPLEFT", hp:GetStatusBarTexture(), "TOPRIGHT", 0, 0)
+		s:SetPoint("BOTTOMLEFT", hp:GetStatusBarTexture(), "BOTTOMRIGHT", 0, 0)
+		return s
+	end
+	b.incAll = IncBar(INC_ALL, 1)
+	b.incMine = IncBar(INC_MINE, 2)
+	local function IncWidth()
+		local w = hp:GetWidth()
+		if type(w) == "number" and w > 0 then
+			b.incAll:SetWidth(w)
+			b.incMine:SetWidth(w)
+		end
+	end
+	hp:HookScript("OnSizeChanged", IncWidth)
+	IncWidth()
+	-- destaque de debuff (no exemplo; nos de verdade quem acende é o jogo)
+	local fd = CreateFrame("Frame", nil, hp)
+	fd:SetAllPoints()
+	fd:SetFrameLevel(hp:GetFrameLevel() + 3)
+	fd.tint = fd:CreateTexture(nil, "ARTWORK")
+	fd.tint:SetAllPoints()
+	fd:Hide()
+	b.fakeDispel = fd
+	-- ícone do debuff que você tira (no exemplo; nos de verdade quem põe é o jogo).
+	-- Num quadro próprio ACIMA da barra (textura do fundo ficava escondida por ela)
+	local dbf = CreateFrame("Frame", nil, c)
+	dbf:SetAllPoints(hp)
+	dbf:SetFrameLevel(hp:GetFrameLevel() + 6)
+	if dbf.EnableMouse then dbf:EnableMouse(false) end
+	b.fakeDebuff = dbf:CreateTexture(nil, "OVERLAY")
+	b.fakeDebuffLayer = dbf
+	b.fakeDebuff:SetSize(14, 14)
+	b.fakeDebuff:SetPoint("BOTTOMLEFT", hp, "BOTTOMLEFT", 2, 2)
+	b.fakeDebuff:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.fakeDebuff:Hide()
+	local pw = CreateFrame("StatusBar", nil, c)
+	pw:SetStatusBarTexture(BAR_TEX)
+	pw:SetMinMaxValues(0, 1)
+	pw:SetValue(1)
+	pw:SetStatusBarColor(MANA[1], MANA[2], MANA[3])
+	pw:SetPoint("BOTTOMLEFT", 1, 1)
+	pw:SetPoint("BOTTOMRIGHT", -1, 1)
+	pw:SetHeight(5)
+	b.power = pw
+	local over = CreateFrame("Frame", nil, c)
+	over:SetAllPoints()
+	over:SetFrameLevel(hp:GetFrameLevel() + 3)
+	-- símbolo da classe no canto, o nome logo depois
+	b.classIcon = over:CreateTexture(nil, "OVERLAY")
+	b.classIcon:SetSize(14, 14)
+	b.classIcon:SetPoint("TOPLEFT", 3, -3)
+	b.classIcon:Hide()
+	-- símbolo da função (tank / cura / dano) no outro canto
+	b.roleIcon = over:CreateTexture(nil, "OVERLAY")
+	b.roleIcon:SetSize(14, 14)
+	b.roleIcon:SetPoint("TOPRIGHT", -3, -3)
+	b.roleIcon:Hide()
+	b.name = over:CreateFontString(nil, "OVERLAY")
+	b.name:SetFont(FONT, 11, "OUTLINE")
+	b.name:SetPoint("TOPLEFT", 4, -3)
+	b.name:SetPoint("TOPRIGHT", -4, -3)
+	b.name:SetJustifyH("LEFT")
+	b.name:SetJustifyV("MIDDLE")
+	b.name:SetHeight(14)
+	b.name:SetWordWrap(false)
+	-- % da vida no meio da barra
+	b.hpText = over:CreateFontString(nil, "OVERLAY")
+	b.hpText:SetFont(FONT, 12, "OUTLINE")
+	b.hpText:SetPoint("CENTER", hp, "CENTER", 0, -2)
+	b.hpText:SetJustifyH("CENTER")
+	-- quanto a SUA cura vai curar (quando o jogo deixa ler o número)
+	b.incText = over:CreateFontString(nil, "OVERLAY")
+	b.incText:SetFont(FONT, 10, "OUTLINE")
+	b.incText:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -3, 2)
+	b.incText:SetJustifyH("RIGHT")
+	b.incText:SetTextColor(INC_MINE[1], INC_MINE[2], INC_MINE[3])
+	-- borda dourada no seu alvo (duas linhas: 2 px)
+	local tb = CreateFrame("Frame", nil, b)
+	tb:SetAllPoints()
+	tb:SetFrameLevel(over:GetFrameLevel() + 1)
+	UI.Border(tb, GOLD, 0, "OVERLAY")
+	UI.Border(tb, GOLD, 1, "OVERLAY")
+	tb:Hide()
+	b.targetFrame = tb
+	-- contorno vermelho de ameaça (aggro): por fora da borda do alvo (2 px)
+	local ag = CreateFrame("Frame", nil, b)
+	ag:SetAllPoints()
+	ag:SetFrameLevel(over:GetFrameLevel() + 2)
+	UI.Border(ag, AGGRO, 2, "OVERLAY")
+	UI.Border(ag, AGGRO, 3, "OVERLAY")
+	ag:Hide()
+	b.aggroFrame = ag
+	b.hasMana = true
+	return b
+end
+
+-- símbolo da classe (o do jogo; sem ele, o recorte da imagem antiga)
+-- função de cada um: a marcada no grupo; a sua, se não marcou, vem da
+-- sua especialização / árvore de talentos
+local ROLE_RANK = { TANK = 1, HEALER = 2, DAMAGER = 3 }
+local function RoleOf(u)
+	local ok, r = pcall(UnitGroupRolesAssigned, u)
+	if ok and type(r) == "string" and not IsSecret(r) and ROLE_RANK[r] then return r end
+	if u == "player" then
+		local up = NS.Upgrades
+		local okR, mine = pcall(function() return up and up.Role and (up.Role()) end)
+		if okR then
+			if mine == "tank" then return "TANK" end
+			if mine == "healer" then return "HEALER" end
+			if mine then return "DAMAGER" end
+		end
+	end
+	return nil
+end
+G.RoleOf = RoleOf
+
+-- o nome fica entre os dois símbolos (presos pelo topo)
+local function PlaceName(b)
+	local ci, ri = b.classIcon, b.roleIcon
+	b.name:ClearAllPoints()
+	if ci and ci:IsShown() then
+		b.name:SetPoint("TOPLEFT", ci, "TOPRIGHT", 3, 0)
+	else
+		b.name:SetPoint("TOPLEFT", 4, -3)
+	end
+	if ri and ri:IsShown() then
+		b.name:SetPoint("TOPRIGHT", ri, "TOPLEFT", -2, 0)
+	else
+		b.name:SetPoint("TOPRIGHT", -4, -3)
+	end
+end
+
+-- escudo / cruz / espadas (o do jogo; sem ele, o recorte da imagem do localizador)
+local ROLE_ATLAS = { TANK = "roleicon-tiny-tank", HEALER = "roleicon-tiny-healer", DAMAGER = "roleicon-tiny-dps" }
+local ROLE_SHEET = "Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES"
+local ROLE_TC = { TANK = { 0, 19 / 64, 22 / 64, 41 / 64 }, HEALER = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 },
+	DAMAGER = { 20 / 64, 39 / 64, 22 / 64, 41 / 64 } }
+local function SetRoleIcon(b, role)
+	local t = b.roleIcon
+	if not t then return end
+	if not ROLE_ATLAS[role] then
+		t:Hide()
+	else
+		local ok = t.SetAtlas and pcall(t.SetAtlas, t, ROLE_ATLAS[role])
+		if ok and t.GetAtlas and t:GetAtlas() then
+			t:SetTexCoord(0, 1, 0, 1)
+		else
+			t:SetTexture(ROLE_SHEET)
+			local tc = ROLE_TC[role]
+			if GetTexCoordsForRoleSmallCircle then
+				local okT, a, b2, c, d = pcall(GetTexCoordsForRoleSmallCircle, role)
+				if okT and d then tc = { a, b2, c, d } end
+			end
+			t:SetTexCoord(tc[1], tc[2], tc[3], tc[4])
+		end
+		t:Show()
+	end
+	PlaceName(b)
+end
+G.SetRoleIcon = SetRoleIcon
+
+local CLASS_SHEET = "Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES"
+local function SetClassIcon(b, cls)
+	local t = b.classIcon
+	if not t then return end
+	if type(cls) ~= "string" or IsSecret(cls) or cls == "" then
+		t:Hide()
+	else
+		local ok = t.SetAtlas and pcall(t.SetAtlas, t, "classicon-" .. cls:lower())
+		if ok and t.GetAtlas and t:GetAtlas() then
+			t:SetTexCoord(0, 1, 0, 1)
+		else
+			local tc = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[cls]
+			t:SetTexture(CLASS_SHEET)
+			if tc then t:SetTexCoord(tc[1], tc[2], tc[3], tc[4]) end
+		end
+		t:Show()
+	end
+	PlaceName(b)
+end
+G.SetClassIcon = SetClassIcon
+
+-- tamanho do símbolo, do nome e da % pela altura do quadro
+local function Fonts(b, h)
+	local fs = math.max(8, math.min(13, math.floor(h * 0.27)))
+	b.name:SetFont(FONT, fs, "OUTLINE")
+	b.hpText:SetFont(FONT, math.max(9, math.min(16, math.floor(h * 0.32))), "OUTLINE")
+	b.classIcon:SetSize(fs + 3, fs + 3)
+	b.roleIcon:SetSize(fs + 3, fs + 3)
+	b.name:SetHeight(fs + 3)
+	if b.fakeDebuff then b.fakeDebuff:SetSize(fs + 4, fs + 4) end
+	if b.debuffBox then b.debuffBox:SetSize(fs + 4, fs + 4) end
+end
+
+-- vida em cima, mana embaixo; sem mana a vida ocupa o quadro todo
+local function LayoutBars(b, mana)
+	b.hasMana = mana
+	b.health:ClearAllPoints()
+	b.health:SetPoint("TOPLEFT", 1, -1)
+	if mana then
+		b.health:SetPoint("BOTTOMRIGHT", b.power, "TOPRIGHT", 0, 1)
+		b.power:Show()
+	else
+		b.health:SetPoint("BOTTOMRIGHT", -1, 1)
+		b.power:Hide()
+	end
+end
+
+------------------------------------------------------------------------
+-- Atualizações (podem em combate: nada aqui é seguro)
+------------------------------------------------------------------------
+local pctCurve
+local function PercentCurve()
+	if CurveConstants and CurveConstants.ScaleTo100 then return CurveConstants.ScaleTo100 end
+	if pctCurve ~= nil then return pctCurve or nil end
+	pctCurve = false
+	if C_CurveUtil and C_CurveUtil.CreateCurve then
+		local ok, cv = pcall(function()
+			local c = C_CurveUtil.CreateCurve()
+			c:AddPoint(0, 0)
+			c:AddPoint(1, 100)
+			return c
+		end)
+		if ok then pctCurve = cv end
+	end
+	return pctCurve or nil
+end
+
+local function ClassColor(u)
+	local ok, _, cls = pcall(UnitClass, u)
+	if ok and cls and not IsSecret(cls) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls] then
+		local cc = RAID_CLASS_COLORS[cls]
+		return cc.r, cc.g, cc.b
+	end
+end
+
+-- cor da barra de vida (a opção "Cor" da aba)
+local function HealthColor(u, cls)
+	local d = D()
+	if d.color == "green" then return GREEN[1], GREEN[2], GREEN[3] end
+	if d.color == "custom" and type(d.custom) == "table" then
+		return tonumber(d.custom.r) or 0.2, tonumber(d.custom.g) or 0.6, tonumber(d.custom.b) or 1
+	end
+	local r, g, b
+	if cls then
+		local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+		if cc then r, g, b = cc.r, cc.g, cc.b end
+	elseif u then
+		r, g, b = ClassColor(u)
+	end
+	if not r then return GREEN[1], GREEN[2], GREEN[3] end
+	return r, g, b
+end
+G.HealthColor = HealthColor
+
+-- nível na frente do nome (dourado), só quando é diferente do seu
+local function LevelTag(lvl)
+	if not D().showLevel then return "" end
+	local mine = UnitLevel and UnitLevel("player")
+	if type(lvl) ~= "number" or IsSecret(lvl) or lvl <= 0 or lvl == mine then return "" end
+	return "|cffffd100" .. lvl .. "|r "
+end
+G.LevelTag = LevelTag
+
+-- o nome como escolhido: "Tio Parobeh" (completo) ou "Tio" (curto)
+local function NameText(full)
+	if type(full) ~= "string" then return full end
+	if D().nameMode == "short" then return full:match("^(%S+)") or full end
+	return full
+end
+G.NameText = NameText
+
+local function UpdateName(b)
+	local ok, name = pcall(UnitName, b.unit)
+	if not ok or name == nil then
+		b.name:SetText("")
+		SetClassIcon(b, nil)
+		SetRoleIcon(b, nil)
+		return
+	end
+	local okL, lvl = pcall(UnitLevel, b.unit)
+	local tag = LevelTag(okL and lvl or nil)
+	local full = NS.FullName and NS.FullName(b.unit)
+	if full then
+		b.name:SetText(tag .. NameText(full))
+	elseif not pcall(b.name.SetFormattedText, b.name, "%s%s", tag, name) then
+		b.name:SetText(name) -- (pode ser secreto: vai direto)
+	end
+	b.name:SetTextColor(1, 1, 1)
+	local okC, _, cls = pcall(UnitClass, b.unit)
+	SetClassIcon(b, okC and cls or nil)
+	SetRoleIcon(b, RoleOf(b.unit))
+end
+
+local function UpdateHealth(b)
+	local u = b.unit
+	local okH, cur = pcall(UnitHealth, u)
+	local okM, max = pcall(UnitHealthMax, u)
+	if okH and okM then
+		pcall(b.health.SetMinMaxValues, b.health, 0, max)
+		pcall(b.health.SetValue, b.health, cur)
+	end
+	local offline = not Bool(select(2, pcall(UnitIsConnected, u)), true)
+	local okD, dead = pcall(UnitIsDeadOrGhost, u)
+	dead = okD and Bool(dead, false)
+	if offline or dead then
+		b.health:SetStatusBarColor(DEAD[1], DEAD[2], DEAD[3])
+		b.hpText:SetText(offline and L.PARTY_OFFLINE or L.PARTY_DEAD)
+		b.hpText:SetTextColor(0.8, 0.8, 0.8)
+		return
+	end
+	local r, g, bl = HealthColor(u)
+	b.health:SetStatusBarColor(r, g, bl)
+	b.hpText:SetTextColor(1, 1, 1)
+	-- % da vida e/ou quanto tem: o jogo faz a conta mesmo com o valor secreto
+	local mode = D().hpMode or "pct"
+	local curve = UnitHealthPercent and PercentCurve()
+	local abbr = rawget(_G, "AbbreviateNumbers")
+	local done
+	if mode == "num" then
+		done = okH and abbr and pcall(function() b.hpText:SetText(abbr(cur)) end)
+	elseif mode == "both" then
+		done = okH and abbr and curve and pcall(function()
+			b.hpText:SetFormattedText("%.0f%%  ·  %s", UnitHealthPercent(u, true, curve), abbr(cur))
+		end)
+	else
+		done = curve and pcall(function()
+			b.hpText:SetFormattedText("%.0f%%", UnitHealthPercent(u, true, curve))
+		end)
+	end
+	if not done then
+		if okH and okM and type(cur) == "number" and type(max) == "number" and not IsSecret(cur) and not IsSecret(max) and max > 0 then
+			local pct = math.floor(cur / max * 100 + 0.5)
+			if mode == "num" then b.hpText:SetText(G.Short(cur))
+			elseif mode == "both" then b.hpText:SetFormattedText("%d%%  ·  %s", pct, G.Short(cur))
+			else b.hpText:SetFormattedText("%d%%", pct) end
+		else
+			b.hpText:SetText("")
+		end
+	end
+end
+
+-- cura chegando (a sua e a de todos); o jogo diz o número, mesmo secreto
+local function Short(n)
+	if n >= 10000 then return string.format("%.0fk", n / 1000) end
+	if n >= 1000 then return string.format("%.1fk", n / 1000) end
+	return tostring(math.floor(n + 0.5))
+end
+G.Short = Short
+local function UpdateHeal(b)
+	local u = b.unit
+	local fn = rawget(_G, "UnitGetIncomingHeals")
+	local okD, dead = pcall(UnitIsDeadOrGhost, u)
+	if not fn or (okD and Bool(dead, false)) then
+		b.incAll:SetValue(0)
+		b.incMine:SetValue(0)
+		b.incText:SetText("")
+		return
+	end
+	local okM, max = pcall(UnitHealthMax, u)
+	local okA, all = pcall(fn, u)
+	local okP, mine = pcall(fn, u, "player")
+	for _, s in ipairs({ b.incAll, b.incMine }) do
+		if okM then pcall(s.SetMinMaxValues, s, 0, max) end
+	end
+	if not pcall(b.incAll.SetValue, b.incAll, okA and all or 0) then b.incAll:SetValue(0) end
+	if not pcall(b.incMine.SetValue, b.incMine, okP and mine or 0) then b.incMine:SetValue(0) end
+	if okP and type(mine) == "number" and not IsSecret(mine) and mine > 0 then
+		b.incText:SetText("+" .. Short(mine))
+	else
+		b.incText:SetText("")
+	end
+end
+G.UpdateHeal = UpdateHeal
+
+-- Debuff que a SUA classe tira: a barra ganha a cor do tipo (magia,
+-- maldição, veneno, doença). Quem diz é o próprio jogo (filtro "HARMFUL|RAID"
+-- = os que você consegue tirar), por um quadro de efeitos dele para cada
+-- tipo: funciona em combate. Montado uma vez, fora de combate.
+local function DispelWatch(b)
+	if b.dispel or Locked() then return end
+	b.dispel = {}
+	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+	if load then pcall(load, "Blizzard_AuraContainer") end
+	local holder = CreateFrame("Frame", nil, b.content)
+	holder:SetAllPoints(b.health)
+	holder:SetFrameLevel(b.health:GetFrameLevel() + 3)
+	if holder.EnableMouse then holder:EnableMouse(false) end
+	for _, dtype in ipairs(DISPEL_ORDER) do
+		local col = DISPEL[dtype]
+		local okC, c = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
+		if okC and c then
+			local ok = pcall(function()
+				c:SetAllPoints(holder)
+				if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
+				c:SetUnit(b.unit)
+				local f = c:AddAuraSlot("d", "HARMFUL|RAID", { candidateFilters = { includeDispelTypes = { [dtype] = true } } })
+				f:SetAllPoints(c)
+				local bar = CreateFrame("StatusBar", nil, f)
+				bar:SetAllPoints(f)
+				f:SetApplicationBar(bar, { minApplications = 0, maxApplications = 1 })
+				if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+				if f.EnableMouse then pcall(f.EnableMouse, f, false) end
+				local tint = bar:CreateTexture(nil, "ARTWORK")
+				tint:SetAllPoints()
+				tint:SetColorTexture(col[1], col[2], col[3], 0.55)
+				UI.Border(bar, { col[1], col[2], col[3], 1 }, 0, "OVERLAY")
+				UI.Border(bar, { col[1], col[2], col[3], 1 }, 1, "OVERLAY")
+				b.dispel[dtype] = c
+			end)
+			if not ok then pcall(c.Hide, c) end
+		end
+	end
+end
+G.DispelWatch = DispelWatch
+
+-- ícone do debuff que você tira: um espaço de efeito do jogo (filtro
+-- "HARMFUL|RAID") com uma textura onde o próprio jogo põe o ícone
+local function DebuffIcon(b)
+	if b.debuffBox or Locked() then return end
+	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+	if load then pcall(load, "Blizzard_AuraContainer") end
+	local okC, c = pcall(CreateFrame, "AuraContainer", nil, b.content, "CustomAuraContainerTemplate")
+	if not (okC and c) then return end
+	local ok = pcall(function()
+		c:SetSize(14, 14)
+		c:SetPoint("BOTTOMLEFT", b.health, "BOTTOMLEFT", 2, 2)
+		c:SetFrameLevel(b.health:GetFrameLevel() + 6)
+		if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
+		c:SetUnit(b.unit)
+		local f = c:AddAuraSlot("icon", "HARMFUL|RAID",
+			{ candidateFilters = { includeDispelTypes = { Magic = true, Curse = true, Poison = true, Disease = true } } })
+		f:SetAllPoints(c)
+		local tex = f:CreateTexture(nil, "ARTWORK")
+		tex:SetAllPoints()
+		tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		f:SetIcon(tex)
+		if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+		if f.EnableMouse then pcall(f.EnableMouse, f, false) end
+	end)
+	if not ok then pcall(c.Hide, c) return end
+	b.debuffBox = c
+	c:SetShown(D().debuffIcon ~= false)
+end
+G.DebuffIcon = DebuffIcon
+
+-- mana só de quem usa mana (tipo secreto ou desconhecido = mostra)
+local function UpdatePower(b)
+	local u = b.unit
+	local ok, pt = pcall(UnitPowerType, u)
+	local known = ok and type(pt) == "number" and not IsSecret(pt)
+	local mana = not (known and pt ~= 0)
+	if mana ~= b.hasMana then LayoutBars(b, mana) end
+	if not mana then return end
+	local ok1, cur = pcall(UnitPower, u)
+	local ok2, max = pcall(UnitPowerMax, u)
+	if ok1 and ok2 then
+		pcall(b.power.SetMinMaxValues, b.power, 0, max)
+		pcall(b.power.SetValue, b.power, cur)
+	end
+end
+
+local function UpdateTarget(b)
+	local ok, v = pcall(UnitIsUnit, b.unit, "target")
+	local f = b.targetFrame
+	if not ok then f:Hide() return end
+	if IsSecret(v) then
+		if f.SetAlphaFromBoolean and pcall(f.SetAlphaFromBoolean, f, v, 1, 0) then f:Show() else f:Hide() end
+	else
+		f:SetAlpha(1)
+		f:SetShown(v and true or false)
+	end
+end
+
+-- quem está com a ameaça dos monstros (2 = puxando, 3 = segurando).
+-- Se o jogo esconder o número, usa o "está segurando o SEU alvo?" (o jogo
+-- deixa acender por sim/não secreto, sem a Engenhoca saber a resposta)
+local function UpdateThreat(b)
+	local f = b.aggroFrame
+	if not f then return end
+	if not D().aggro then f:Hide() return end
+	local ok, st = pcall(UnitThreatSituation, b.unit)
+	if ok and st ~= nil and not IsSecret(st) then
+		f:SetAlpha(1)
+		f:SetShown(type(st) == "number" and st >= 2)
+		return
+	end
+	if ok and st ~= nil then
+		local ok2, tanking = pcall(UnitDetailedThreatSituation, b.unit, "target")
+		if ok2 and tanking ~= nil and f.SetAlphaFromBoolean and pcall(f.SetAlphaFromBoolean, f, tanking, 1, 0) then
+			f:Show()
+			return
+		end
+	end
+	f:Hide()
+end
+G.UpdateThreat = UpdateThreat
+
+local function UpdateRange(b)
+	local c = b.content
+	local u = b.unit
+	if u == "player" then c:SetAlpha(1) return end
+	local ok, inRange, checked = pcall(UnitInRange, u)
+	if not ok then c:SetAlpha(1) return end
+	-- "checked" falso = o jogo não sabe (outra zona): não apaga
+	if not IsSecret(checked) and checked == false then c:SetAlpha(1) return end
+	if IsSecret(inRange) then
+		if not (c.SetAlphaFromBoolean and pcall(c.SetAlphaFromBoolean, c, inRange, 1, RANGE_ALPHA)) then c:SetAlpha(1) end
+	else
+		c:SetAlpha(inRange and 1 or RANGE_ALPHA)
+	end
+end
+G.UpdateRange = UpdateRange
+
+local function UpdateButton(b)
+	if not b.unit then return end
+	pcall(UpdateName, b)
+	pcall(UpdateHealth, b)
+	pcall(UpdatePower, b)
+	pcall(UpdateTarget, b)
+	pcall(UpdateRange, b)
+	pcall(UpdateHeal, b)
+	pcall(UpdateThreat, b)
+end
+G.UpdateButton = UpdateButton
+
+------------------------------------------------------------------------
+-- Quadros seguros (cliques); só mudam fora de combate
+------------------------------------------------------------------------
+local function Size()
+	local d = D()
+	return Clamp(d.width, 70, 200), Clamp(d.height, 24, 70)
+end
+
+-- espaço entre os quadros (0 a 20)
+local function Gap() return Clamp(D().gap == nil and 4 or D().gap, 0, 20) end
+G.Gap = Gap
+
+-- lugar padrão: no meio, logo abaixo dos quadros do jogador e do alvo
+-- (com o ajuste de posição dos quadros ligado, 70 px abaixo da altura
+-- deles; senão -265, a faixa que o usuário mostrou no print)
+function G.DefaultPos()
+	local f = NS.db and NS.db.frames
+	if f and f.pos and f.pos.on and type(f.pos.y) == "number" then return 0, f.pos.y - 70 end
+	return 0, -265
+end
+
+local function Pos()
+	local p = D().pos
+	if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then return p.x, p.y end
+	return G.DefaultPos()
+end
+
+local function NewButton(i)
+	local b = CreateFrame("Button", "BugigangaPartyButton" .. i, anchor, "SecureUnitButtonTemplate")
+	b:RegisterForClicks("AnyUp")
+	b:SetAttribute("useOnKeyDown", false) -- (o cliente age no "apertar"; sem isto o clique não faz nada)
+	b:SetAttribute("unit", UNITS[i])
+	b:SetAttribute("*type1", "target")
+	b:SetAttribute("*type2", "togglemenu")
+	b.unit = UNITS[i]
+	BuildVisual(b)
+	LayoutBars(b, true)
+	pcall(DispelWatch, b)
+	pcall(DebuffIcon, b)
+	b:SetScript("OnEnter", function(self)
+		if not GameTooltip_SetDefaultAnchor then return end
+		GameTooltip_SetDefaultAnchor(GameTooltip, self)
+		pcall(GameTooltip.SetUnit, GameTooltip, self.unit)
+		-- nível dos itens (o que a inspeção do Histórico viu)
+		local il = G.IlvlOf(self.unit)
+		if il then GameTooltip:AddLine(string.format(L.PARTY_ILVL, il), 1, 0.82, 0.3) end
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- só aparece quando a pessoa existe (o jogo decide, também em combate)
+	if RegisterUnitWatch then pcall(RegisterUnitWatch, b) end
+	return b
+end
+
+
+-- nível dos itens de alguém do grupo: o seu, o do jogo; dos outros, o que a
+-- inspeção do Histórico guardou (masmorra de agora ou a mais recente com ele)
+function G.IlvlOf(unit)
+	if unit == "player" and GetAverageItemLevel then
+		local ok, _, eq = pcall(GetAverageItemLevel)
+		if ok and type(eq) == "number" and not IsSecret(eq) and eq > 0 then return math.floor(eq + 0.5) end
+	end
+	local key = NS.FullName and NS.FullName(unit)
+	local H = NS.Historico
+	if not (key and H) then return nil end
+	local runs = {}
+	if H.Current and H.Current() then runs[1] = H.Current() end
+	for _, r in ipairs(H.Runs and H.Runs() or {}) do runs[#runs + 1] = r end
+	for i = 1, math.min(#runs, 6) do
+		local p = runs[i].players and runs[i].players[key]
+		if p and tonumber(p.ilvl) and p.ilvl > 0 then return math.floor(p.ilvl + 0.5) end
+	end
+	return nil
+end
+
+-- a ordem dos quadros: tank, cura, dano, sem função; empate = ordem do grupo
+-- (você primeiro). Quem não está no grupo vai para o fim.
+local function Order(roleOf, exists)
+	local list = {}
+	for i = 1, #UNITS do
+		local here = exists(i)
+		local r = here and roleOf(i) or nil
+		list[#list + 1] = { i = i, here = here, rank = here and (ROLE_RANK[r] or 4) or 9 }
+	end
+	table.sort(list, function(a, b)
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		return a.i < b.i
+	end)
+	local slot = {}
+	for pos, e in ipairs(list) do slot[e.i] = pos end
+	return slot
+end
+G.Order = Order
+
+local function Build()
+	if anchor or Locked() then return anchor ~= nil end
+	anchor = CreateFrame("Frame", "BugigangaPartyFrame", UIParent, "SecureHandlerStateTemplate")
+	anchor:SetFrameStrata("MEDIUM")
+	for i = 1, #UNITS do buttons[i] = NewButton(i) end
+	-- os cliques da aba Cliques valem nos nossos botões também
+	if NS.Clicks then
+		NS.Clicks.extraFrames = buttons
+		if NS.Clicks.Apply then NS.Clicks.Apply() end
+	end
+	return true
+end
+
+-- especialização atual é de cura? (true / false / nil = não dá para saber)
+local function HealSpecIndexes()
+	if not (GetNumSpecializations and GetSpecializationInfo) then return nil end
+	local okN, n = pcall(GetNumSpecializations)
+	if not (okN and type(n) == "number" and n > 0) then return nil end
+	local list = {}
+	for i = 1, n do
+		local role
+		if GetSpecializationRole then
+			local okR, r = pcall(GetSpecializationRole, i)
+			if okR and type(r) == "string" then role = r end
+		end
+		local okI, id = pcall(GetSpecializationInfo, i)
+		if role == "HEALER" or (role == nil and okI and HEAL_SPECS[id]) then list[#list + 1] = i end
+	end
+	return list
+end
+G.HealSpecIndexes = HealSpecIndexes
+
+-- condição de macro dos nossos quadros (o jogo decide sozinho em combate)
+function G.Condition()
+	local d = D()
+	if d.kind ~= "tio" then return "hide" end
+	-- sempre: até sozinho (em raide ficam os do jogo)
+	if d.when == "always" then return "[group:raid] hide; show" end
+	if d.when == "heal" then
+		-- (a árvore de talentos não muda em combate: decide aqui, fora dele)
+		if not G.IsHealerNow() then return "hide" end
+		return "[group:party,nogroup:raid] show; hide"
+	end
+	return "[group:party,nogroup:raid] show; hide"
+end
+
+-- você está de cura agora? No Forever as especializações são as três árvores
+-- clássicas: vale a árvore com mais pontos (a mesma conta do "Auto" das
+-- Melhorias); sem ela, a especialização que o jogo diz
+function G.IsHealerNow()
+	local up = NS.Upgrades
+	if up and up.AutoRole then
+		local ok, r = pcall(up.AutoRole)
+		if ok and type(r) == "string" then return r == "healer" end
+	end
+	local list = HealSpecIndexes()
+	if not list then return true end
+	local okS, cur = pcall(GetSpecialization)
+	if not (okS and type(cur) == "number") then return true end
+	for _, i in ipairs(list) do
+		if i == cur then return true end
+	end
+	return false
+end
+
+-- "caixa" que o próprio jogo esconde em combate (condição de macro: vale
+-- na luta, quando addon nenhum pode mexer em quadro)
+local combatBox
+local function CombatBox()
+	if combatBox then return combatBox end
+	combatBox = CreateFrame("Frame", "BugigangaGamePartyBox", UIParent, "SecureHandlerStateTemplate")
+	combatBox:SetAllPoints(UIParent)
+	if RegisterStateDriver then RegisterStateDriver(combatBox, "visibility", "[combat] hide; show") end
+	return combatBox
+end
+G.CombatBox = CombatBox
+
+-- quadros de grupo do jogo: "hide" (saem: pai escondido), "combat" (dentro da
+-- caixa que some em combate) ou nil (voltam ao pai de antes); só fora de combate
+local function Stash(f, mode)
+	if not f then return end
+	local want = (mode == "hide" and hider) or (mode == "combat" and CombatBox()) or nil
+	local cur = f:GetParent()
+	if want then
+		if cur == want then return end
+		if cur ~= hider and cur ~= combatBox then f.bugigangaParent = cur end
+		pcall(f.SetParent, f, want)
+	elseif (cur == hider or (combatBox and cur == combatBox)) and f.bugigangaParent then
+		pcall(f.SetParent, f, f.bugigangaParent)
+		f.bugigangaParent = nil
+	end
+end
+G.Stash = Stash
+
+local function GameFrames(hide)
+	if not hider then
+		hider = CreateFrame("Frame")
+		hider:Hide()
+	end
+	local combat = D().gameCombat and "combat" or nil
+	local mode = hide and "hide" or combat
+	Stash(_G.PartyFrame, mode)
+	Stash(_G.CompactPartyFrame, mode)
+	for i = 1, 4 do Stash(_G["PartyMemberFrame" .. i], mode) end
+	-- o painel do grupo na borda esquerda (marcadores, conferir prontidão): só some em combate
+	Stash(_G.CompactRaidFrameManager, combat)
+end
+
+function G.Layout()
+	if not NS.db then return end
+	if Locked() then
+		pending = true
+		return
+	end
+	pending = false
+	local d = D()
+	local ours = d.kind == "tio"
+	-- os do jogo só saem quando os nossos podem aparecer
+	GameFrames(ours and (d.when ~= "heal" or G.IsHealerNow()))
+	if not ours and not anchor then return end
+	if not Build() then return end
+	local w, h = Size()
+	anchor:SetSize(#UNITS * w + (#UNITS - 1) * Gap(), h)
+	local x, y = Pos()
+	anchor:ClearAllPoints()
+	anchor:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	local slot = Order(function(i) return RoleOf(UNITS[i]) end, function(i)
+		if i == 1 then return true end
+		local ok, e = pcall(UnitExists, UNITS[i])
+		return ok and Bool(e, true)
+	end)
+	for i, b in ipairs(buttons) do
+		b:SetSize(w, h)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", anchor, "TOPLEFT", ((slot[i] or i) - 1) * (w + Gap()), 0)
+		Fonts(b, h)
+	end
+	if RegisterStateDriver then RegisterStateDriver(anchor, "visibility", G.Condition()) end
+	for _, b in ipairs(buttons) do
+		pcall(DebuffIcon, b)
+		if b.debuffBox then b.debuffBox:SetShown(D().debuffIcon ~= false) end
+		UpdateButton(b)
+	end
+	if G.PlaceMover then G.PlaceMover() end
+end
+G.IsPending = function() return pending end
+
+------------------------------------------------------------------------
+-- Eventos
+------------------------------------------------------------------------
+local byUnit = {}
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+	"UNIT_NAME_UPDATE", "UNIT_CONNECTION", "UNIT_FLAGS", "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE",
+	"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_SPECIALIZATION_CHANGED", "UNIT_IN_RANGE_UPDATE",
+	"UNIT_HEAL_PREDICTION", "PLAYER_ROLES_ASSIGNED", "ROLE_CHANGED_INFORM",
+	"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "PLAYER_REGEN_DISABLED",
+	"TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+	pcall(ev.RegisterEvent, ev, e)
+end
+ev:SetScript("OnEvent", function(_, event, unit)
+	-- talentos mudaram: a árvore com mais pontos pode ter mudado ("só curando")
+	if event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED"
+		or event == "ACTIVE_TALENT_GROUP_CHANGED" then
+		if NS.Upgrades and NS.Upgrades.ResetTree then NS.Upgrades.ResetTree() end
+		if NS.db then G.Layout() end
+		return
+	end
+	if not (NS.db and anchor) then
+		if NS.db and event == "PLAYER_REGEN_ENABLED" and pending then G.Layout() end
+		return
+	end
+	if event == "PLAYER_REGEN_ENABLED" then
+		if pending then G.Layout() end
+		return
+	end
+	if event == "PLAYER_SPECIALIZATION_CHANGED" then
+		G.Layout() -- (a condição "só curando" muda; em combate espera)
+		return
+	end
+	if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ROLES_ASSIGNED" or event == "ROLE_CHANGED_INFORM"
+		or event == "PLAYER_ENTERING_WORLD" then
+		G.Layout() -- (reordena: tank, cura, dano; em combate espera)
+		return
+	end
+	if event == "PLAYER_TARGET_CHANGED" then
+		for _, b in ipairs(buttons) do UpdateButton(b) end
+		return
+	end
+	-- ameaça mudou (o aviso pode vir do monstro, não da pessoa): confere todos
+	if event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" or event == "PLAYER_REGEN_DISABLED" then
+		for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
+		return
+	end
+	if type(unit) ~= "string" then return end
+	for _, b in ipairs(buttons) do
+		if b.unit == unit then
+			if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b) else UpdateButton(b) end
+		end
+	end
+end)
+
+-- alcance: o jogo não avisa sempre; confere duas vezes por segundo
+local acc = 0
+ev:SetScript("OnUpdate", function(_, e)
+	acc = acc + e
+	if acc < 0.5 then return end
+	acc = 0
+	if not anchor or not anchor:IsShown() then return end
+	for _, b in ipairs(buttons) do
+		if b:IsShown() then
+			pcall(UpdateRange, b)
+			pcall(UpdateThreat, b)
+		end
+	end
+end)
+
+------------------------------------------------------------------------
+-- Arrastar (com "Travar posição" desligado e a aba aberta) e "de mentira"
+------------------------------------------------------------------------
+local pageOpen = false
+local function DemoShown()
+	return demo[1] ~= nil and demo[1]:IsShown()
+end
+
+function G.PlaceMover()
+	if not mover then return end
+	local w, h = Size()
+	local x, y = Pos()
+	mover:ClearAllPoints()
+	mover:SetSize(#UNITS * w + (#UNITS - 1) * Gap() + 8, h + 8)
+	mover:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	-- (mover agora é pelo modo de edição: a moldura antiga não aparece)
+	local show = false
+	mover:SetShown(show and true or false)
+end
+
+local function BuildMover()
+	if mover then return end
+	mover = CreateFrame("Frame", "BugigangaPartyMover", UIParent)
+	mover:SetFrameStrata("HIGH")
+	mover:SetMovable(true)
+	mover:EnableMouse(true)
+	mover:RegisterForDrag("LeftButton")
+	mover:SetClampedToScreen(true)
+	UI.Box(mover, C.gold, { 0, 0, 0, 0.15 })
+	local tip = UI.Label(mover, L.PARTY_DRAG, "GameFontHighlightSmall", C.gold)
+	tip:SetPoint("BOTTOM", mover, "TOP", 0, 3)
+	mover:SetScript("OnDragStart", function(self)
+		if Locked() or NS.db.button.locked then return end
+		self:StartMoving()
+	end)
+	mover:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local cx, cy = self:GetCenter()
+		local ux, uy = UIParent:GetCenter()
+		if cx and ux then
+			D().pos = { x = math.floor(cx - ux + 0.5), y = math.floor(cy - uy + 0.5) }
+		end
+		G.Layout()
+		for i, f in ipairs(demo) do
+			if f:IsShown() then G.PlaceDemo() break end
+		end
+	end)
+	mover:Hide()
+end
+
+-- quadros "de mentira" (não seguros): mostram como fica, mesmo fora de grupo
+local FAKE = {
+	{ hp = 1.00, cls = nil, mana = true },
+	{ hp = 0.72, cls = "WARRIOR", mana = false, name = "Grommash Brado", dispel = "Magic", role = "TANK", max = 4120,
+		debuff = "Interface\\Icons\\Spell_Frost_FrostNova" },
+	{ hp = 0.38, cls = "PRIEST", mana = true, name = "Liria Luz", inc = 0.22, incAll = 0.32, role = "HEALER", max = 2680, lvl = -3 },
+	{ hp = 0.90, cls = "ROGUE", mana = false, name = "Vexis Sombra", far = true, role = "DAMAGER", max = 3010 },
+	{ hp = 0, cls = "MAGE", mana = true, name = "Aldren Gelo", dead = true, role = "DAMAGER", max = 2450 },
+}
+-- lugar de cada um dos de mentira (você entra pela sua função)
+local function FakeSlots()
+	return Order(function(i) return i == 1 and RoleOf("player") or FAKE[i].role end, function() return true end)
+end
+
+-- Um quadro de mentira no jeito escolhido:
+--   do jogo    = estilo raide do jogo: verde, só o nome (sem %), sem mana;
+--   da Bugiganga = cor da classe, % de vida, mana só de quem usa.
+local GAME_GREEN = { 0.0, 0.78, 0.0 }
+local function PaintFake(f, fk, i, game)
+	LayoutBars(f, (not game) and fk.mana)
+	f.health:SetValue(fk.hp)
+	f.power:SetValue(0.6)
+	local cls = fk.cls
+	if i == 1 then
+		local ok, _, c = pcall(UnitClass, "player")
+		cls = ok and c or "SHAMAN"
+	end
+	local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+	SetClassIcon(f, (not game) and cls or nil)
+	SetRoleIcon(f, (not game) and (i == 1 and RoleOf("player") or fk.role) or nil)
+	f.hpText:ClearAllPoints()
+	if fk.dead then
+		f.health:SetStatusBarColor(DEAD[1], DEAD[2], DEAD[3])
+		f.hpText:SetText(L.PARTY_DEAD)
+	elseif game then
+		f.health:SetStatusBarColor(GAME_GREEN[1], GAME_GREEN[2], GAME_GREEN[3])
+		f.hpText:SetText("")
+	else
+		local r, g, b = HealthColor(nil, cls)
+		f.health:SetStatusBarColor(r, g, b)
+		local pct = math.floor(fk.hp * 100 + 0.5)
+		local max = fk.max or (UnitHealthMax and UnitHealthMax("player")) or 3000
+		if type(max) ~= "number" or IsSecret(max) then max = 3000 end
+		local num = Short(max * fk.hp)
+		local mode = D().hpMode or "pct"
+		f.hpText:SetText(mode == "num" and num or (mode == "both" and (pct .. "%  ·  " .. num) or (pct .. "%")))
+	end
+	f.hpText:SetPoint("CENTER", f.health, "CENTER", 0, -2)
+	f.content:SetAlpha(fk.far and RANGE_ALPHA or 1)
+	f.targetFrame:SetShown(i == 3)
+	-- o tanque do exemplo está com a ameaça (contorno vermelho)
+	if f.aggroFrame then f.aggroFrame:SetShown(not game and D().aggro and fk.role == "TANK" and not fk.dead) end
+	-- cura chegando e debuff que você tira (só no jeito da Bugiganga)
+	local ours = not game and not fk.dead
+	f.incMine:SetValue(ours and fk.inc or 0)
+	f.incAll:SetValue(ours and (fk.incAll or fk.inc) or 0)
+	f.incText:SetText((ours and fk.inc) and ("+" .. math.floor(fk.inc * 100 + 0.5) .. "%") or "")
+	if f.fakeDebuff then
+		local show = ours and fk.debuff and D().debuffIcon ~= false
+		if show then f.fakeDebuff:SetTexture(fk.debuff) end
+		f.fakeDebuff:SetShown(show and true or false)
+	end
+	local dc = ours and fk.dispel and DISPEL[fk.dispel]
+	if dc then
+		f.fakeDispel.tint:SetColorTexture(dc[1], dc[2], dc[3], 0.55)
+		f.fakeDispel:Show()
+	else
+		f.fakeDispel:Hide()
+	end
+end
+
+-- onde o jogo põe os quadros de grupo dele (se der para saber)
+local function GameSpot()
+	local f = _G.CompactPartyFrame or _G.PartyFrame
+	if f and f.GetLeft then
+		local ok, l, t = pcall(function() return f:GetLeft(), f:GetTop() end)
+		if ok and type(l) == "number" and type(t) == "number" and not IsSecret(l) then
+			return "BOTTOMLEFT", l, t
+		end
+	end
+	return "LEFT", 30, 120
+end
+
+function G.PlaceDemo()
+	if demo.game then
+		-- do jogo: um embaixo do outro, no lugar e no tamanho padrão do jogo
+		local rel, x, y = GameSpot()
+		for i, f in ipairs(demo) do
+			f:SetSize(72, 36)
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", UIParent, rel, x, y - (i - 1) * 38)
+		end
+		return
+	end
+	local w, h = Size()
+	local x, y = Pos()
+	local total = #UNITS * w + (#UNITS - 1) * Gap()
+	local slot = FakeSlots()
+	for i, f in ipairs(demo) do
+		f:SetSize(w, h)
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", UIParent, "CENTER", x - total / 2 + ((slot[i] or i) - 1) * (w + Gap()), y + h / 2)
+		Fonts(f, h)
+	end
+end
+
+function G.ShowDemo()
+	if not NS.db then return end
+	demo.game = D().kind ~= "tio"
+	for i, fk in ipairs(FAKE) do
+		local f = demo[i]
+		if not f then
+			f = CreateFrame("Frame", nil, UIParent)
+			f:SetFrameStrata("DIALOG")
+			BuildVisual(f)
+			demo[i] = f
+		end
+		local game = D().kind ~= "tio"
+		PaintFake(f, fk, i, game)
+		local mine = (UnitLevel and UnitLevel("player")) or 50
+		local lvlTag = game and "" or LevelTag(fk.lvl and (mine + fk.lvl) or mine)
+		local nm = i == 1 and ((NS.FullName and NS.FullName("player")) or UnitName("player") or "") or fk.name
+		f.name:SetText(lvlTag .. (game and (nm:match("^(%S+)") or nm) or NameText(nm)))
+		if game then f.name:SetFont(FONT, 10, "OUTLINE") end
+		f:Show()
+	end
+	G.PlaceDemo()
+	BuildMover()
+	G.PlaceMover()
+	local untilT = GetTime() + 8
+	demo.untilT = untilT
+	if C_Timer and C_Timer.After then
+		C_Timer.After(8, function()
+			if demo.untilT ~= untilT then return end
+			for _, f in ipairs(demo) do f:Hide() end
+			G.PlaceMover()
+		end)
+	end
+end
+
+function G.ResetPos()
+	D().pos = nil
+	D().gap = 4
+	G.Layout()
+	if DemoShown() then G.PlaceDemo() end
+end
+
+-- peça do modo de edição: a fileira dos 5 quadros
+if NS.Movers then
+	NS.Movers.Register({
+		key = "party", name = L.MV_PARTY, order = 60,
+		active = function() return D().kind == "tio" end,
+		size = function()
+			local w, h = Size()
+			return #UNITS * w + (#UNITS - 1) * Gap(), h
+		end,
+		get = function() return Pos() end,
+		set = function(x, y)
+			D().pos = { x = x, y = y }
+			G.Layout()
+			if DemoShown() then G.PlaceDemo() end
+		end,
+		reset = function()
+			D().pos = nil
+			G.Layout()
+			if DemoShown() then G.PlaceDemo() end
+		end,
+	})
+end
+
+------------------------------------------------------------------------
+-- Página Grupo (dentro de Quadros)
+------------------------------------------------------------------------
+-- Exemplo 1: os 5 quadrinhos (vida, mana só de quem usa, um longe, um
+-- morto, borda no alvo) e o "Mostrar de mentira" na tela
+local function PartyPreview(card)
+	local p = UI.Preview(card)
+	local cells = {}
+	for i, fk in ipairs(FAKE) do
+		local f = CreateFrame("Frame", nil, p)
+		BuildVisual(f)
+		f:SetSize(34, 26)
+		f.name:SetFont(FONT, 7, "OUTLINE")
+		f.hpText:SetFont(FONT, 7, "OUTLINE")
+		LayoutBars(f, fk.mana)
+		f.power:SetHeight(3)
+		cells[i] = f
+	end
+	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	info:SetPoint("TOP", 0, -84)
+	info:SetWidth(NS.PREV_W - 16)
+	UI.track[#UI.track + 1] = {
+		Update = function()
+			local game = D().kind ~= "tio"
+			for i, fk in ipairs(FAKE) do
+				local f = cells[i]
+				PaintFake(f, fk, i, game)
+				SetClassIcon(f, nil)
+				SetRoleIcon(f, nil)
+				if fk.dead then f.hpText:SetText("") end
+				f.incText:SetText("") -- (no quadrinho pequeno não cabe: a barra verde-clara já mostra)
+				f:ClearAllPoints()
+				if game then
+					-- do jogo: quadradinhos um embaixo do outro, só o nome
+					f:SetSize(46, 16)
+					f:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -24 - (i - 1) * 18)
+				else
+					f:SetSize(34, 26)
+					f:SetPoint("TOPLEFT", p, "TOPLEFT", 6 + ((FakeSlots()[i] or i) - 1) * 38, -48)
+					if f.power then f.power:SetHeight(3) end
+				end
+				f.name:SetText(game and (i == 1 and (UnitName("player") or "") or fk.name or "") or "")
+			end
+			info:ClearAllPoints()
+			info:SetPoint("TOP", 0, game and -120 or -84)
+			local d = D()
+			info:SetText(d.kind ~= "tio" and L.PARTY_PV_GAME or (d.when == "heal" and L.PARTY_PV_HEAL
+				or (d.when == "always" and L.PARTY_PV_ALWAYS or L.PARTY_PV_GROUP)))
+		end,
+	}
+	UI.PreviewButton(p, L.PARTY_DEMO, G.ShowDemo)
+	-- o que é o verde-claro e a barra colorida: na dica do exemplo
+	p:EnableMouse(true)
+	p:SetScript("OnEnter", function(self)
+		if D().kind ~= "tio" then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(L.PARTY_TAB, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.PARTY_HEAL_NOTE, 0.8, 0.8, 0.8, true)
+		GameTooltip:Show()
+	end)
+	p:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- Exemplo 2: a tela em miniatura com o seu quadro, o do alvo e a faixa do grupo
+local function PosPreview(card)
+	local p = UI.Preview(card)
+	local scr = CreateFrame("Frame", nil, p)
+	local sw = NS.PREV_W - 40
+	local sh = math.floor(sw * 9 / 16)
+	scr:SetSize(sw, sh)
+	scr:SetPoint("TOP", 0, -20)
+	UI.Box(scr, C.dim, { 0.10, 0.12, 0.10, 1 })
+	local me = UI.Tex(scr, "ARTWORK", { 0.2, 0.6, 0.25, 1 })
+	local tg = UI.Tex(scr, "ARTWORK", { 0.75, 0.15, 0.12, 1 })
+	local row = CreateFrame("Frame", nil, scr)
+	UI.Box(row, C.gold, { 0.15, 0.7, 0.3, 0.8 })
+	UI.track[#UI.track + 1] = {
+		Update = function()
+			local W, H = UIParent:GetWidth() or 1366, UIParent:GetHeight() or 768
+			local k = sw / W
+			local w, h = Size()
+			local x, y = Pos()
+			local fy = sh / 2 + 200 * k
+			local fp = NS.db.frames.pos
+			if fp and fp.on and type(fp.y) == "number" then fy = sh / 2 - fp.y * sh / H end
+			me:ClearAllPoints()
+			me:SetSize(26, 6)
+			me:SetPoint("CENTER", scr, "TOPLEFT", sw / 2 - 34, -fy)
+			tg:ClearAllPoints()
+			tg:SetSize(26, 6)
+			tg:SetPoint("CENTER", scr, "TOPLEFT", sw / 2 + 34, -fy)
+			local rw = math.max(20, (#UNITS * w + (#UNITS - 1) * Gap()) * k)
+			row:SetSize(rw, math.max(3, h * k))
+			row:ClearAllPoints()
+			row:SetPoint("CENTER", scr, "TOPLEFT", sw / 2 + x * k, -(sh / 2 - y * sh / H))
+		end,
+	}
+end
+
+NS.AddPage({
+	key = "party", order = 22, title = L.PARTY_TAB, sub = L.PARTY_SUB, group = "frames", short = L.PARTY_SHORT,
+	icon = "Interface\\Icons\\Spell_Holy_PrayerOfHealing", desc = L.PARTY_DESC,
+	build = function(body, f)
+		local function Changed()
+			if Locked() then NS.Print(L.PARTY_NOCOMBAT) end
+			G.Layout()
+			NS.Refresh()
+			if DemoShown() then G.ShowDemo() end -- (os de mentira mostram a escolha na hora)
+		end
+		local function ChipRow(card, y, label, w, options, key)
+			UI.Label(card, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
+			UI.Chips(card, 90, y, w, options,
+				function() return D()[key] end,
+				function(v)
+					D()[key] = v
+					Changed()
+				end)
+		end
+		local card = NS.CardAt(body, L.SEC_PARTY, 0, 296)
+		ChipRow(card, -36, L.PARTY_KIND, 130, { { "game", L.PARTY_KIND_GAME }, { "tio", L.PARTY_KIND_TIO } }, "kind")
+		ChipRow(card, -68, L.PARTY_WHEN, 108, { { "always", L.PARTY_WHEN_ALWAYS }, { "group", L.PARTY_WHEN_GROUP },
+			{ "heal", L.PARTY_WHEN_HEAL } }, "when")
+		-- cor da barra de vida (só nos quadros da Bugiganga)
+		local colorLabel = UI.Label(card, L.PARTY_COLOR, "GameFontHighlightSmall", C.muted)
+		colorLabel:SetPoint("TOPLEFT", 14, -108)
+		local function Picker()
+			local d = D()
+			local c = type(d.custom) == "table" and d.custom or { r = 0.2, g = 0.6, b = 1 }
+			local old = { r = c.r, g = c.g, b = c.b }
+			local function Set(r, g, b)
+				d.custom = { r = r, g = g, b = b }
+				d.color = "custom"
+				Changed()
+			end
+			local function Now()
+				local r, g, b = ColorPickerFrame:GetColorRGB()
+				Set(r, g, b)
+			end
+			local function Cancel() Set(old.r, old.g, old.b) end
+			if not ColorPickerFrame then return end
+			if ColorPickerFrame.SetupColorPickerAndShow then
+				ColorPickerFrame:SetupColorPickerAndShow({ r = c.r, g = c.g, b = c.b, hasOpacity = false,
+					swatchFunc = Now, cancelFunc = Cancel })
+			else
+				ColorPickerFrame.hasOpacity = false
+				ColorPickerFrame.func, ColorPickerFrame.cancelFunc = Now, Cancel
+				ColorPickerFrame.previousValues = old
+				if ColorPickerFrame.SetColorRGB then ColorPickerFrame:SetColorRGB(c.r, c.g, c.b) end
+				ColorPickerFrame:Hide()
+				ColorPickerFrame:Show()
+			end
+		end
+		local chips = UI.Chips(card, 90, -100, 92, { { "class", L.PARTY_COLOR_CLASS }, { "green", L.PARTY_COLOR_GREEN },
+			{ "custom", L.PARTY_COLOR_PICK } },
+			function() return D().color or "class" end,
+			function(v)
+				D().color = v
+				Changed()
+				if v == "custom" then Picker() end
+			end)
+		local swatch = CreateFrame("Button", nil, card)
+		swatch:SetSize(22, 22)
+		swatch:SetPoint("LEFT", chips[#chips], "RIGHT", 8, 0)
+		UI.Box(swatch, C.line, { 0, 0, 0, 1 })
+		swatch.c = swatch:CreateTexture(nil, "ARTWORK")
+		swatch.c:SetPoint("TOPLEFT", 2, -2)
+		swatch.c:SetPoint("BOTTOMRIGHT", -2, 2)
+		swatch.c:SetColorTexture(1, 1, 1, 1)
+		swatch:SetScript("OnClick", Picker)
+		swatch:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.PARTY_COLOR_PICK, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.PARTY_COLOR_TT, 0.8, 0.8, 0.8, true)
+			GameTooltip:Show()
+		end)
+		swatch:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local tio = D().kind == "tio"
+				colorLabel:SetShown(tio)
+				for _, ch in ipairs(chips) do ch:SetShown(tio) end
+				local custom = tio and D().color == "custom"
+				swatch:SetShown(custom)
+				if custom then
+					local c = D().custom or {}
+					swatch.c:SetColorTexture(tonumber(c.r) or 0.2, tonumber(c.g) or 0.6, tonumber(c.b) or 1, 1)
+				end
+			end,
+		}
+		local gc = UI.Check(card, L.PARTY_GAMECOMBAT, function() return D().gameCombat == true end, function(v)
+			D().gameCombat = v and true or false
+			Changed()
+		end)
+		gc:SetPoint("TOPLEFT", 14, -136)
+		gc:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		gc:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.PARTY_GAMECOMBAT, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.PARTY_GAMECOMBAT_TT, 0.85, 0.85, 0.85, true)
+			GameTooltip:Show()
+		end)
+		gc:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		local how = UI.Label(card, L.PARTY_HOW, "GameFontHighlightSmall", C.muted)
+		how:SetPoint("TOPLEFT", 14, -170)
+		how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		how:SetSpacing(2)
+		local ag = UI.Check(card, L.PARTY_AGGRO, function() return D().aggro end, function(v)
+			D().aggro = v and true or false
+			for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
+			if DemoShown() then G.ShowDemo() end
+			NS.Refresh()
+		end)
+		ag:SetPoint("TOPLEFT", 14, -260)
+		ag:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		ag:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.PARTY_AGGRO, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.PARTY_AGGRO_TT, 0.85, 0.85, 0.85, true)
+			GameTooltip:Show()
+		end)
+		ag:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		UI.track[#UI.track + 1] = { Update = function() ag:SetShown(D().kind == "tio") end }
+		PartyPreview(card)
+
+		-- o que aparece em cada quadro (só nos da Engenhoca)
+		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -306, 182)
+		ChipRow(show, -36, L.PARTY_NAME, 100, { { "full", L.PARTY_NAME_FULL }, { "short", L.PARTY_NAME_SHORT } }, "nameMode")
+		ChipRow(show, -68, L.PARTY_HP, 100, { { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "both", L.PARTY_HP_BOTH } }, "hpMode")
+		local lv = UI.Check(show, L.PARTY_LEVEL, function() return D().showLevel ~= false end, function(v)
+			D().showLevel = v and true or false
+			Changed()
+			if DemoShown() then G.ShowDemo() end
+		end)
+		lv:SetPoint("TOPLEFT", 14, -104)
+		lv:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
+		local di = UI.Check(show, L.PARTY_DEBUFF, function() return D().debuffIcon ~= false end, function(v)
+			D().debuffIcon = v and true or false
+			Changed()
+			if DemoShown() then G.ShowDemo() end
+		end)
+		di:SetPoint("TOPLEFT", 14, -132)
+		di:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
+		local tip = UI.Label(show, L.PARTY_SHOW_TIP, "GameFontHighlightSmall", C.muted)
+		tip:SetPoint("TOPLEFT", 14, -158)
+		tip:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
+		local off = UI.Label(show, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
+		off:SetPoint("TOPLEFT", 14, -40)
+		off:SetPoint("RIGHT", show, "RIGHT", -14, 0)
+		UI.track[#UI.track + 1] = { Update = function()
+			local tio = D().kind == "tio"
+			lv:SetShown(tio); di:SetShown(tio); tip:SetShown(tio); off:SetShown(not tio)
+		end }
+		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -498, 224)
+		local function Dim(label, key, min, max, x)
+			local s = UI.Slider(pos, label, min, max, 2,
+				function() return D()[key] end,
+				function(v)
+					D()[key] = v
+					Changed()
+					if DemoShown() then G.ShowDemo() end
+				end,
+				function(v) return v .. " px" end)
+			if x == 0 then
+				s:SetPoint("TOPLEFT", 14, -36)
+				s:SetPoint("RIGHT", pos, "LEFT", 14 + 200, 0)
+			else
+				s:SetPoint("TOPLEFT", 14 + 220, -36)
+				s:SetPoint("RIGHT", pos, "RIGHT", NS.PREV_R, 0)
+			end
+		end
+		Dim(L.PARTY_WIDTH, "width", 70, 200, 0)
+		Dim(L.PARTY_HEIGHT, "height", 24, 70, 1)
+		-- lugar: centro da fileira em relação ao centro da tela (o mesmo que o
+		-- modo de edição grava ao arrastar)
+		local function PosSlider(label, which, min, max, col, y)
+			local s2 = UI.Slider(pos, label, min, max, 2,
+				function()
+					local x0, y0 = Pos()
+					return math.floor((which == "x" and x0 or y0) + 0.5)
+				end,
+				function(v)
+					local x0, y0 = Pos()
+					if which == "x" then x0 = v else y0 = v end
+					D().pos = { x = x0, y = y0 }
+					if Locked() then NS.Print(L.PARTY_NOCOMBAT) end
+					G.Layout()
+					if DemoShown() then G.PlaceDemo() end
+				end,
+				function(v) return v .. " px" end)
+			if col == 0 then
+				s2:SetPoint("TOPLEFT", 14, y)
+				s2:SetPoint("RIGHT", pos, "LEFT", 14 + 200, 0)
+			else
+				s2:SetPoint("TOPLEFT", 14 + 220, y)
+				s2:SetPoint("RIGHT", pos, "RIGHT", NS.PREV_R, 0)
+			end
+			G.sliders = G.sliders or {}
+			G.sliders[which] = s2 -- (para o teste)
+		end
+		PosSlider(L.PARTY_X, "x", -700, 700, 0, -80)
+		PosSlider(L.PARTY_Y, "y", -500, 400, 1, -80)
+		local gapS = UI.Slider(pos, L.PARTY_GAP, 0, 20, 1,
+			function() return Gap() end,
+			function(v)
+				D().gap = v
+				Changed()
+				if DemoShown() then G.ShowDemo() end
+			end,
+			function(v) return v .. " px" end)
+		gapS:SetPoint("TOPLEFT", 14, -124)
+		G.sliders = G.sliders or {}
+		G.sliders.gap = gapS
+		gapS:SetPoint("RIGHT", pos, "LEFT", 14 + 200, 0)
+		-- (mover arrastando: botão "Mover peças na tela" do menu da esquerda)
+		local back = UI.Button(pos, 170, 24, L.PARTY_RESET)
+		back:SetPoint("TOPLEFT", 14, -180)
+		back:SetScript("OnClick", function()
+			if Locked() then NS.Print(L.PARTY_NOCOMBAT) end
+			G.ResetPos()
+			NS.Refresh()
+		end)
+		PosPreview(pos)
+
+		-- a moldura de arrastar aparece com a aba aberta
+		f:HookScript("OnShow", function()
+			pageOpen = true
+			BuildMover()
+			G.PlaceMover()
+		end)
+		f:HookScript("OnHide", function()
+			pageOpen = false
+			if mover then G.PlaceMover() end
+		end)
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				pageOpen = f:IsVisible() and true or false
+				if pageOpen then BuildMover() end
+				G.PlaceMover()
+			end,
+		}
+	end,
+})
+
+local prevLogin = NS.OnLogin
+NS.OnLogin = function()
+	if prevLogin then prevLogin() end
+	G.Layout()
+end

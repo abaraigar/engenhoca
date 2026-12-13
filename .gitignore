@@ -1,0 +1,8 @@
+# backups e arquivos de trabalho
+*.bak*
+*.bakloc
+*.orig
+*.tmp
+Thumbs.db
+.DS_Store
+/.release/

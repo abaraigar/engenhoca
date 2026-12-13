@@ -1,0 +1,3031 @@
+-- Bugiganga - Habilidades
+-- Nas habilidades que você escolher (das suas barras de ação):
+--   * o número da recarga em cima do botão (o contador do próprio jogo);
+--   * um brilho dourado quando ela está pronta (sempre ou só em combate).
+-- E, na aba "Brilho por buff": regras "buff (com N cargas) -> habilidade",
+-- que acendem a habilidade em azul enquanto o buff estiver ativo.
+-- Em combate o Forever esconde os tempos de recarga do addon ("valores
+-- secretos"). Por isso a Bugiganga não faz conta nenhuma: entrega o tempo
+-- direto ao contador do jogo (SetCooldownFromDurationObject) e liga o brilho
+-- com SetAlphaFromBoolean(tempo:IsZero()), que o jogo resolve sozinho.
+-- As cargas de um buff, se vierem secretas, passam por uma "curva" do jogo
+-- (C_CurveUtil) que vira a transparência do brilho sem o addon ver o número.
+-- Os botões do jogo não são mexidos: o número e o brilho são quadros nossos,
+-- só colocados por cima deles.
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local CD = {}
+NS.Cooldowns = CD
+
+NS.DEFAULTS.cooldowns = {
+	enabled = true,
+	numbers = true,      -- número da recarga
+	glow = true,         -- brilho quando pronta
+	glowWhen = "combat", -- "combat" = só em combate | "always"
+	strength = "strong", -- força do brilho: "soft" | "strong" | "max"
+	look = "game",       -- "game" = brilho de proc do jogo | "run" = luz contornando | "pulse" = pulsando
+	chars = {},          -- [personagem] = { [spellID] = true }
+	buffGlow = true,     -- regras de buff ligadas
+	rules = {},          -- [personagem] = { { aura, auraName, auraIcon, stacks, spell, spellName }, ... }
+	seen = {},           -- [personagem] = buffs que você teve (para escolher)
+	bar = {              -- barra de destaque (opcional)
+		enabled = false,
+		click = false,     -- false = só visual (o clique passa direto) | "buffs" = só os lembretes | true = usa tudo
+		when = "always",   -- "always" | "combat"
+		size = 44,
+		gap = 4,           -- espaço entre os botões
+		cdLook = "normal", -- em recarga: "normal" | "dim" (apagado) | "hide" (some)
+		rangeLook = "normal", -- longe do alvo (sem alcance): "normal" | "dim" | "hide"
+		procs = "always",  -- procs e DoTs: "always" | "lit" (só aparecem quando acendem)
+		remindAt = "right", -- buffs para lembrar: "right" | "left" | "below" | "above"
+		x = 0, y = -190,   -- centro da barra em relação ao centro da tela
+	},
+}
+
+local GLOW_TEX = "Interface\\Buttons\\UI-ActionButton-Border"
+local INNER_TEX = "Interface\\Buttons\\ButtonHilight-Square"
+-- texturas do brilho de "proc" do próprio jogo (as mesmas que o jogo usa nos botões)
+local ALERT_TEX = "Interface\\SpellActivationOverlay\\IconAlert"
+local ANTS_TEX = "Interface\\SpellActivationOverlay\\IconAlertAnts"
+local GOLD = { 1, 0.85, 0.30 }
+local BLUE = { 0.35, 0.78, 1 }
+local ORANGE = { 1, 0.5, 0.15 } -- "falta o seu DoT no alvo"
+CD.GOLD, CD.BLUE, CD.ORANGE = GOLD, BLUE, ORANGE
+local MAX_RULES = 5
+local BARS = {
+	"ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarRightButton",
+	"MultiBarLeftButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button",
+}
+-- Sugestões por classe, conferidas para o WoW Forever (wiki do Forever,
+-- Wowhead Forever e hotfixes, dez/2026): buff (e cargas) -> habilidades que
+-- ele de fato melhora. specs = especializações (números padrão do jogo);
+-- talent = talento de 1 patente (se você não tem, a sugestão só aparece
+-- depois que o buff aparecer). Procs que só economizam mana ficaram de fora.
+local PRESETS = {
+	SHAMAN = {
+		-- Arma da Voragem: só o Raio; com 5 cargas fica instantâneo e de graça
+		{ aura = 408505, stacks = 5, specs = { 263 }, spells = { 403 } },
+		-- Golpe da Tempestade ativo (seu, no alvo ou em você): +20% no próximo
+		-- Choque Terrestre, Raio ou Cadeia de Raios (Choque Flamejante/Gélido não)
+		{ kind = "present", aura = 17364, specs = { 263 }, spells = { 8042, 403, 421 } },
+	},
+	MAGE = {
+		{ aura = 400589, specs = { 62 }, spells = { 5143 } },              -- Barragem de Mísseis -> Mísseis Arcanos
+		{ aura = 400625, stacks = 3, specs = { 63 }, spells = { 11366 } }, -- Aquecendo (3) -> Ignimpacto (-75%)
+		{ aura = 400670, specs = { 64 }, spells = { 400640 } },            -- Dedos Gélidos -> Lança de Gelo
+	},
+	DRUID = {
+		{ aura = 408255, specs = { 102 }, spells = { 2912 } }, -- Eclipse -> Fogo Estelar mais rápido
+		{ aura = 16870, specs = { 103 }, spells = { 5221 } },  -- Presságio de Clareza -> Retalhar de graça
+	},
+	PALADIN = {
+		{ aura = 437063, specs = { 65 }, spells = { 635 } }, -- Infusão de Luz -> Luz Sagrada mais rápida
+		{ aura = 53672, specs = { 65 }, spells = { 635 } },
+	},
+	PRIEST = {
+		{ aura = 1284536, specs = { 257 }, spells = { 15237 } }, -- Propósito Sagrado -> Nova Sagrada de graça
+	},
+	ROGUE = {
+		{ aura = 1329326, spells = { 8676 } },             -- Golpe Fantasmagórico -> Emboscada sem furtividade
+		{ aura = 462707, spells = { 8676 } },              -- Degolador -> Emboscada
+		{ aura = 14143, spells = { 1752, 53, 8676 } },     -- Ataques Implacáveis -> próximo golpe com crítico
+	},
+	HUNTER = {
+		{ aura = 1310726, specs = { 255 }, spells = { 1495 } },      -- Expor Presa -> Mordida do Mangusto liberada
+		{ aura = 415407, specs = { 254 }, spells = { 19434, 3044 } }, -- Matança Rápida -> Tiro Mirado / Arcano
+	},
+	WARLOCK = {
+		{ aura = 17941, specs = { 265 }, spells = { 686 } }, -- Cair da Noite -> Seta Sombria instantânea
+		{ aura = 440873, spells = { 6353 } },                -- Dizimação -> Fogo d'Alma
+	},
+	WARRIOR = {
+		{ aura = 1289681, specs = { 71 }, spells = { 7384 } }, -- Bloodthrill -> Sobrepujar liberado
+	},
+}
+-- especializações conhecidas por classe (se o jogo der outro número, mostra todas)
+local SPECS = {
+	SHAMAN = { 262, 263, 264 }, MAGE = { 62, 63, 64 }, DRUID = { 102, 103, 104, 105 },
+	PALADIN = { 65, 66, 70 }, PRIEST = { 256, 257, 258 }, ROGUE = { 259, 260, 261 },
+	WARLOCK = { 265, 266, 267 }, WARRIOR = { 71, 72, 73 }, HUNTER = { 253, 254, 255 },
+}
+
+-- DoTs/efeitos no alvo: brilha (laranja) quando o alvo inimigo está SEM o seu.
+-- Confere pelo nome, então vale qualquer patente.
+local DOTS = {
+	SHAMAN = { 8050 },                          -- Choque Flamejante
+	PRIEST = { 589, 2944, 34914 },              -- Palavra Sombria: Dor, Praga Devoradora, Toque Vampírico
+	WARLOCK = { 172, 348, 980, 18265 },         -- Corrupção, Imolar, Maldição da Agonia, Sifão de Vida
+	DRUID = { 8921, 5570, 1822, 770 },          -- Fogo Lunar, Enxame de Insetos, Rasgar, Fogo Feérico
+	HUNTER = { 1978, 1130 },                    -- Picada de Serpente, Marca do Caçador
+	WARRIOR = { 772 },                          -- Dilacerar
+	ROGUE = { 1943, 703 },                      -- Ruptura, Garrote
+	MAGE = { 44457 },                           -- Bomba Viva (se existir no seu jogo)
+}
+
+local function D() return NS.db.cooldowns end
+
+local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+
+local function CharKey()
+	return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+end
+
+-- Por especialização (árvore de talentos): as habilidades escolhidas, as
+-- regras de Procs e DoTs e os lembretes. Cada árvore tem as suas (a de cura
+-- não herda o Choque Flamejante do Aperfeiçoamento). Os buffs já vistos
+-- ("seen") continuam do personagem.
+local SPEC_FIELDS = { chars = true, rules = true, remind = true }
+
+local function Copy(t)
+	if type(t) ~= "table" then return t end
+	local out = {}
+	for k, v in pairs(t) do out[k] = Copy(v) end
+	return out
+end
+
+-- de qual árvore eram as configurações de antes (guardadas só por personagem):
+-- a que mais combina com as sugestões da classe; sem pista, a atual
+local function OldOwner(d, key, spec)
+	d.specOwner = type(d.specOwner) == "table" and d.specOwner or {}
+	if d.specOwner[key] then return d.specOwner[key] end
+	local _, class = UnitClass("player")
+	local votes = {}
+	local old = type(d.rules) == "table" and d.rules[key]
+	for _, r in ipairs(type(old) == "table" and old or {}) do
+		for _, p in ipairs(PRESETS[class or ""] or {}) do
+			if p.aura == r.aura and (p.kind == r.kind) then
+				for _, s in ipairs(p.specs or {}) do votes[s] = (votes[s] or 0) + 1 end
+			end
+		end
+	end
+	local best, n = spec, 0
+	for s, v in pairs(votes) do
+		if v > n then best, n = s, v end
+	end
+	d.specOwner[key] = best
+	return best
+end
+
+-- tabela deste personagem (e desta árvore, nos campos acima) dentro de D()[field]
+local function PerChar(field)
+	local d = D()
+	if type(d[field]) ~= "table" then d[field] = {} end
+	local key = CharKey()
+	local spec = SPEC_FIELDS[field] and CD.CurrentSpec and CD.CurrentSpec() or nil
+	if spec then
+		local skey = key .. "#" .. spec
+		if type(d[field][skey]) ~= "table" then
+			-- primeira vez nesta árvore: se havia configuração antiga, ela vai
+			-- só para a árvore dona (a antiga fica guardada como estava)
+			local old = d[field][key]
+			if type(old) == "table" and next(old) ~= nil and OldOwner(d, key, spec) == spec then
+				d[field][skey] = Copy(old)
+			else
+				d[field][skey] = {}
+			end
+		end
+		return d[field][skey]
+	end
+	if type(d[field][key]) ~= "table" then d[field][key] = {} end
+	return d[field][key]
+end
+
+-- habilidades escolhidas deste personagem
+local function Chosen() return PerChar("chars") end
+CD.Chosen = Chosen
+-- regras deste personagem: { aura, auraName, auraIcon, stacks, spells = { id, ... } }
+local function Rules()
+	local rules = PerChar("rules")
+	for _, r in ipairs(rules) do
+		if type(r.spells) ~= "table" then -- (regra da 1.8.0: uma habilidade só)
+			r.spells = { r.spell }
+			r.spell, r.spellName = nil, nil
+		end
+	end
+	return rules
+end
+CD.Rules = Rules
+local function Seen() return PerChar("seen") end
+CD.Seen = Seen
+-- buffs para lembrar na barra de destaque: { [habilidade] = número do buff (ou true) }
+local function Reminders() return PerChar("remind") end
+CD.Reminders = Reminders
+
+------------------------------------------------------------------------
+-- O que tem nas barras
+------------------------------------------------------------------------
+local function SpellOfSlot(slot)
+	if not (slot and GetActionInfo) then return nil end
+	local ok, kind, id = pcall(GetActionInfo, slot)
+	if not ok or IsSecret(kind) or IsSecret(id) then return nil end
+	if kind == "spell" and type(id) == "number" then return id end
+	if kind == "macro" and GetMacroSpell then
+		local ok2, sid = pcall(GetMacroSpell, id)
+		if ok2 and type(sid) == "number" and not IsSecret(sid) then return sid end
+	end
+end
+
+local function ButtonSlot(btn)
+	local a = btn.action
+	if type(a) ~= "number" and btn.GetAttribute then a = tonumber(btn:GetAttribute("action")) end
+	if type(a) == "number" and not IsSecret(a) then return a end
+end
+
+-- todos os botões das barras do jogo que existem
+local buttons
+local function Buttons()
+	if buttons then return buttons end
+	local list = {}
+	for _, prefix in ipairs(BARS) do
+		for i = 1, 12 do
+			local b = _G[prefix .. i]
+			if b then list[#list + 1] = b end
+		end
+	end
+	if #list > 0 then buttons = list end -- (só guarda depois que as barras existem)
+	return list
+end
+
+local names = {}
+local function SpellName(id)
+	if not id then return nil end
+	local n = names[id]
+	if n then return n end
+	if C_Spell and C_Spell.GetSpellName then
+		local ok, v = pcall(C_Spell.GetSpellName, id)
+		n = ok and v or nil
+	elseif GetSpellInfo then
+		n = (GetSpellInfo(id))
+	end
+	if type(n) == "string" and not IsSecret(n) then names[id] = n end
+	return n
+end
+CD.SpellName = SpellName
+
+local function SpellIcon(id)
+	if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+	return GetSpellTexture and GetSpellTexture(id) or nil
+end
+CD.SpellIcon = SpellIcon
+
+-- habilidades nas suas barras (sem repetir): primeiro as dos botões que
+-- estão na tela, na ordem deles; depois as das outras páginas da barra
+-- principal (posturas do guerreiro, formas do druida, furtividade...), que
+-- só aparecem nos botões quando você está naquela postura
+local ACTION_SLOTS = 180
+function CD.BarSpells()
+	-- (patentes do mesmo feitiço contam como uma só: fica a primeira achada,
+	-- a dos botões que estão na tela)
+	local list, seen, seenName = {}, {}, {}
+	local function Add(id)
+		if not id or seen[id] then return end
+		local n = SpellName(id)
+		if n and seenName[n] then return end
+		seen[id] = true
+		if n then seenName[n] = true end
+		list[#list + 1] = id
+	end
+	for _, b in ipairs(Buttons()) do Add(SpellOfSlot(ButtonSlot(b))) end
+	for slot = 1, ACTION_SLOTS do Add(SpellOfSlot(slot)) end
+	return list
+end
+
+-- escolhida? (pelo número ou pelo nome: outra patente do mesmo feitiço vale)
+local function IsChosen(chosen, id)
+	if not id then return false end
+	if chosen[id] then return true end
+	local n = SpellName(id)
+	if not n then return false end
+	for cid, on in pairs(chosen) do
+		if on and SpellName(cid) == n then return true end
+	end
+	return false
+end
+CD.IsChosen = IsChosen
+
+-- regra que acende esta habilidade (pelo número ou pelo nome: outra
+-- patente do mesmo feitiço também vale)
+local function RuleFor(id)
+	local rules = Rules()
+	if #rules == 0 then return nil end
+	local name = SpellName(id)
+	for _, r in ipairs(rules) do
+		for _, s in ipairs(r.spells) do
+			if s == id or (name and SpellName(s) == name) then return r end
+		end
+	end
+end
+
+------------------------------------------------------------------------
+-- Brilho: três forças e três estilos
+--   "game"  = a moldura de "proc" do jogo, com as "formiguinhas" andando
+--   "pulse" = o brilho cresce e encolhe
+--   "run"   = traços de luz correndo em volta do botão
+------------------------------------------------------------------------
+local LEVELS = {
+	soft   = { ring = 1.6, lo = 0.35, hi = 0.85, speed = 3, segs = 4, th = 2, lap = 3, ants = 0.75 },
+	strong = { ring = 1.85, ring2 = 1.45, lo = 0.45, hi = 1, speed = 4, segs = 6, th = 2, lap = 2.4, halo = true,
+		ants = 1, outer = 0.35 },
+	max    = { ring = 2.1, ring2 = 1.55, inner = true, lo = 0.55, hi = 1, speed = 6, segs = 8, th = 3, lap = 1.8, halo = true,
+		ants = 1, outer = 0.6, antsK = 1.1 },
+}
+local MAX_SEGS = 8
+local function Level()
+	local d = NS.db and D()
+	return LEVELS[d and d.strength] or LEVELS.strong
+end
+local function Look()
+	local d = NS.db and D()
+	local v = d and d.look
+	return (v == "run" or v == "pulse") and v or "game"
+end
+
+local function GlowTex(parent, color, sub, tex, a)
+	local t = parent:CreateTexture(nil, "OVERLAY", nil, sub)
+	t:SetTexture(tex)
+	t:SetBlendMode("ADD")
+	t:SetVertexColor(color[1], color[2], color[3], a or 1)
+	t:SetPoint("CENTER")
+	return t
+end
+
+-- anel de fora, anel de dentro e (no "muito forte") o ícone inteiro aceso
+function CD.MakeGlow(parent, color)
+	local g = {
+		parent = parent, color = color,
+		ring = GlowTex(parent, color, 1, GLOW_TEX),
+		ring2 = GlowTex(parent, color, 2, GLOW_TEX),
+		inner = GlowTex(parent, color, 3, INNER_TEX),
+		outer = GlowTex(parent, color, 4, ALERT_TEX),
+		ants = GlowTex(parent, color, 7, ANTS_TEX),
+	}
+	-- brilho suave quadrado (parte da textura IconAlert)
+	g.outer:SetTexCoord(0.0078125, 0.5078125, 0.27734375, 0.52734375)
+	g.color = nil
+	CD.ColorGlow(g, color)
+	return g
+end
+
+local function Core(c) return { c[1] * 0.45 + 0.55, c[2] * 0.45 + 0.55, c[3] * 0.45 + 0.55 } end
+
+-- pinta o brilho de outra cor (o dourado usa as cores originais do jogo)
+function CD.ColorGlow(g, color)
+	if g.color == color then return end
+	g.color = color
+	for _, k in ipairs({ "ring", "ring2", "inner" }) do
+		g[k]:SetVertexColor(color[1], color[2], color[3])
+	end
+	local gold = color == GOLD
+	g.outer:SetDesaturated(not gold)
+	g.ants:SetDesaturated(not gold)
+	if gold then
+		g.outer:SetVertexColor(1, 1, 1)
+		g.ants:SetVertexColor(1, 1, 1)
+	else
+		g.outer:SetVertexColor(color[1], color[2], color[3])
+		g.ants:SetVertexColor(math.min(1, color[1] * 1.3), math.min(1, color[2] * 1.3), math.min(1, color[3] * 1.3))
+	end
+	if g.segs then
+		local core = Core(color)
+		for _, seg in ipairs(g.segs) do
+			seg[1]:SetVertexColor(core[1], core[2], core[3])
+			seg[2]:SetVertexColor(core[1], core[2], core[3])
+			seg[3]:SetVertexColor(color[1], color[2], color[3], 0.35)
+			seg[4]:SetVertexColor(color[1], color[2], color[3], 0.35)
+		end
+	end
+end
+
+-- as "formiguinhas": folha 256x256 com 22 quadros de 48x48 (5 por linha),
+-- um quadro a cada 0,01 s, sem parar
+local ANT_FRAMES, ANT_COLS, ANT_CELL = 22, 5, 48 / 256
+local function Ants(tex, t)
+	local k = math.floor(t / 0.01) % ANT_FRAMES
+	local left = (k % ANT_COLS) * ANT_CELL
+	local top = math.floor(k / ANT_COLS) * ANT_CELL
+	tex:SetTexCoord(left, left + ANT_CELL, top, top + ANT_CELL)
+end
+
+-- traços de luz (criados só quando o estilo "contornando" é usado).
+-- Cada traço tem duas partes (A e B) para dobrar a quina sem pular.
+local function Segs(g)
+	if g.segs then return g.segs end
+	local c = g.color
+	local core = Core(c) -- miolo quase branco
+	local list = {}
+	for i = 1, MAX_SEGS do
+		list[i] = {
+			GlowTex(g.parent, core, 6, NS.FLAT), GlowTex(g.parent, core, 6, NS.FLAT),
+			GlowTex(g.parent, c, 5, NS.FLAT, 0.35), GlowTex(g.parent, c, 5, NS.FLAT, 0.35),
+		}
+	end
+	g.segs = list
+	return list
+end
+
+local function HideSegs(g)
+	if not g.segs then return end
+	for _, seg in ipairs(g.segs) do
+		for k = 1, 4 do seg[k]:Hide() end
+	end
+end
+
+-- um pedaço de traço no lado "side" (0 cima, 1 direita, 2 baixo, 3 esquerda),
+-- de "a" até "b" pixels a partir da quina onde o lado começa
+local function Place(t, side, a, b, half, th)
+	if b - a < 0.5 then
+		t:Hide()
+		return
+	end
+	local m = (a + b) / 2
+	t:ClearAllPoints()
+	if side == 0 then
+		t:SetPoint("CENTER", -half + m, half)
+		t:SetSize(b - a, th)
+	elseif side == 1 then
+		t:SetPoint("CENTER", half, half - m)
+		t:SetSize(th, b - a)
+	elseif side == 2 then
+		t:SetPoint("CENTER", half - m, -half)
+		t:SetSize(b - a, th)
+	else
+		t:SetPoint("CENTER", -half, -half + m)
+		t:SetSize(th, b - a)
+	end
+	t:Show()
+end
+
+local function RunSegs(g, t, lv)
+	local segs = Segs(g)
+	local S = (g.w or 36) + 4 -- 2 px para fora da borda do botão
+	local half, P = S / 2, 4 * S
+	local len = S * 0.3
+	for i = 1, MAX_SEGS do
+		local seg = segs[i]
+		if i > lv.segs then
+			for k = 1, 4 do seg[k]:Hide() end
+		else
+			local d = (t / lv.lap * P + (i - 1) * P / lv.segs) % P
+			local side = math.floor(d / S) % 4
+			local a = d - side * S
+			local b = a + len
+			local b1 = math.min(b, S)
+			Place(seg[1], side, a, b1, half, lv.th)
+			if lv.halo then Place(seg[3], side, a, b1, half, lv.th + 4) else seg[3]:Hide() end
+			if b > S then
+				Place(seg[2], (side + 1) % 4, 0, b - S, half, lv.th)
+				if lv.halo then Place(seg[4], (side + 1) % 4, 0, b - S, half, lv.th + 4) else seg[4]:Hide() end
+			else
+				seg[2]:Hide()
+				seg[4]:Hide()
+			end
+		end
+	end
+end
+
+function CD.SizeGlow(g, w)
+	g.w = w
+	local lv, look = Level(), Look()
+	local game, run = look == "game", look == "run"
+	g.ring:SetSize(w * lv.ring, w * lv.ring)
+	g.ring:SetShown(look == "pulse" or (run and lv.halo == true))
+	g.ring2:SetShown(look == "pulse" and lv.ring2 ~= nil)
+	if lv.ring2 then g.ring2:SetSize(w * lv.ring2, w * lv.ring2) end
+	g.inner:SetShown(lv.inner == true)
+	g.inner:SetSize(w, w)
+	-- jogo: moldura 1,4x o botão; formiguinhas em 85% dela
+	g.ants:SetShown(game)
+	local a = w * 1.4 * 0.85 * (lv.antsK or 1)
+	g.ants:SetSize(a, a)
+	g.outer:SetShown(game and lv.outer ~= nil)
+	g.outer:SetSize(w * 1.4, w * 1.4)
+	if not run then HideSegs(g) end
+end
+
+-- anima um brilho (chamado a cada quadro)
+function CD.PulseGlow(g, t)
+	local lv = Level()
+	local w = g.w or 36
+	local s = 0.5 + 0.5 * math.sin(t * lv.speed)
+	local look = Look()
+	if look == "game" then
+		Ants(g.ants, t)
+		g.ants:SetAlpha(lv.ants)
+		if lv.outer then g.outer:SetAlpha(lv.outer + 0.15 * s) end
+		g.inner:SetAlpha(0.2 + 0.2 * s)
+	elseif look == "run" then
+		-- luz correndo + um halo fraco parado em volta
+		g.ring:SetSize(w * 1.5, w * 1.5)
+		g.ring:SetAlpha(0.25 + 0.15 * s)
+		g.inner:SetAlpha(0.25 + 0.25 * s)
+		RunSegs(g, t, lv)
+	else
+		-- pulsando: cresce, encolhe e acende/apaga
+		local a = lv.lo + (lv.hi - lv.lo) * s
+		local k = 1 + 0.18 * s
+		g.ring:SetSize(w * lv.ring * k, w * lv.ring * k)
+		g.ring:SetAlpha(a)
+		if lv.ring2 then g.ring2:SetSize(w * lv.ring2 * k, w * lv.ring2 * k) end
+		g.ring2:SetAlpha(a)
+		g.inner:SetAlpha(a * 0.6)
+	end
+end
+
+------------------------------------------------------------------------
+-- Número e brilho por cima dos botões
+------------------------------------------------------------------------
+local font
+local function CountFont()
+	if font then return font end
+	font = CreateFont("BugigangaCooldownFont")
+	font:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
+	font:SetTextColor(1, 0.95, 0.6)
+	return font
+end
+
+local overlays = {} -- botão -> nosso quadro
+
+local function Overlay(btn)
+	local o = overlays[btn]
+	if o then return o end
+	o = CreateFrame("Frame", nil, btn.tioBar and (btn.vis or btn) or UIParent)
+	o.btn = btn
+	o:SetAllPoints(btn)
+	o:Hide()
+	o.cd = CreateFrame("Cooldown", nil, o, "CooldownFrameTemplate")
+	o.cd:SetAllPoints()
+	-- nos botões do jogo só o número (o escurecido girando já é deles);
+	-- na nossa barra, o escurecido também
+	o.bar = btn.tioBar == true
+	pcall(o.cd.SetDrawSwipe, o.cd, o.bar)
+	pcall(o.cd.SetDrawEdge, o.cd, false)
+	pcall(o.cd.SetDrawBling, o.cd, false)
+	pcall(o.cd.SetHideCountdownNumbers, o.cd, false)
+	pcall(o.cd.SetCountdownFont, o.cd, "BugigangaCooldownFont")
+	-- brilho dourado de "pronta"
+	o.glow = CreateFrame("Frame", nil, o)
+	o.glow:SetAllPoints()
+	-- (aceso só quando dá para usar: mana/energia/fúria, postura, depois de matar...)
+	o.usable = CreateFrame("Frame", nil, o.glow)
+	o.usable:SetAllPoints()
+	-- (de interromper: aceso só com o alvo lançando algo que dá para cortar)
+	o.gate = CreateFrame("Frame", nil, o.usable)
+	o.gate:SetAllPoints()
+	o.ready = CreateFrame("Frame", nil, o.gate) -- (aceso só quando pronta)
+	o.ready:SetAllPoints()
+	o.g = CD.MakeGlow(o.ready, GOLD)
+	o.ring = o.g.ring
+	-- brilho azul do buff
+	o.aura = CreateFrame("Frame", nil, o)
+	o.aura:SetAllPoints()
+	o.aura:SetAlpha(0)
+	o.ag = CD.MakeGlow(o.aura, BLUE)
+	overlays[btn] = o
+	return o
+end
+
+local inCombat = false
+local function GlowOn()
+	local d = D()
+	return d.glow and (d.glowWhen == "always" or inCombat)
+end
+
+-- dá para usar agora? (mana, energia ou fúria; postura certa; Ímpeto da
+-- Vitória só depois de matar...). true / false / secreto / nil (não sabe)
+local function SpellUsable(id)
+	if C_Spell and C_Spell.IsSpellUsable then
+		local ok, u = pcall(C_Spell.IsSpellUsable, id)
+		if ok then return u end
+		return nil
+	end
+	local fn = rawget(_G, "IsUsableSpell")
+	if fn then
+		local name = SpellName(id)
+		local ok, u = pcall(fn, name or id)
+		if ok and not IsSecret(u) then return u == true or u == 1 end
+		if ok then return u end
+	end
+end
+CD.SpellUsable = SpellUsable
+
+-- o brilho de "pronta" só acende se der para usar (o jogo resolve se vier secreto)
+local function UsablePaint(o)
+	if not o.usable then return end
+	local u = SpellUsable(o.spell)
+	if u == nil then
+		o.usable:SetAlpha(1)
+	elseif IsSecret(u) then
+		if not pcall(o.usable.SetAlphaFromBoolean, o.usable, u, 1, 0) then o.usable:SetAlpha(1) end
+	else
+		o.usable:SetAlpha(u and 1 or 0)
+	end
+end
+CD.UsablePaint = UsablePaint
+
+-- habilidade só de interromper (Murro, Chute...): acende só quando o alvo
+-- (ou o foco) está lançando algo que dá para cortar. Secreto: o jogo decide.
+local function GatePaint(o)
+	if not o.gate then return end
+	local Cut = NS.Cut
+	if not (Cut and Cut.IsPureInterrupt and Cut.CastOf and Cut.IsPureInterrupt(o.spell)) then
+		o.gate:SetAlpha(1)
+		return
+	end
+	local name, ni = Cut.CastOf("target")
+	if name == nil then name, ni = Cut.CastOf("focus") end
+	if name == nil then
+		o.gate:SetAlpha(0)
+	elseif IsSecret(ni) then
+		if not pcall(o.gate.SetAlphaFromBoolean, o.gate, ni, 0, 1) then o.gate:SetAlpha(1) end
+	else
+		o.gate:SetAlpha(ni and 0 or 1)
+	end
+end
+CD.GatePaint = GatePaint
+do
+	local gev = CreateFrame("Frame")
+	for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_START",
+		"UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+		"UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+		if not pcall(gev.RegisterUnitEvent, gev, e, "target", "focus") then pcall(gev.RegisterEvent, gev, e) end
+	end
+	pcall(gev.RegisterEvent, gev, "PLAYER_TARGET_CHANGED")
+	pcall(gev.RegisterEvent, gev, "PLAYER_FOCUS_CHANGED")
+	gev:SetScript("OnEvent", function(_, event, unit)
+		if not NS.db then return end
+		if unit and unit ~= "target" and unit ~= "focus" then return end
+		for _, o in pairs(overlays) do
+			if o:IsShown() then GatePaint(o) end
+		end
+	end)
+end
+
+-- recarga de uma habilidade num dos nossos quadros
+local function Paint(o)
+	local id = o.spell
+	if not id then return end
+	if not (o.picked or o.bar) then
+		o.cd:Clear()
+		return
+	end
+	UsablePaint(o)
+	GatePaint(o)
+	local okC, info = pcall(C_Spell.GetSpellCooldown, id)
+	-- só a recarga global (1,5 s de toda magia): deixa como está
+	if okC and type(info) == "table" and not IsSecret(info.isOnGCD) and info.isOnGCD then return end
+	local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, id)
+	if not (okD and dur) then return end
+	if o.bar then
+		-- barra: sempre o escurecido; o número segue a opção
+		pcall(o.cd.SetHideCountdownNumbers, o.cd, not D().numbers)
+		pcall(o.cd.SetCooldownFromDurationObject, o.cd, dur)
+	elseif D().numbers then
+		pcall(o.cd.SetCooldownFromDurationObject, o.cd, dur)
+	else
+		o.cd:Clear()
+	end
+	local okZ, zero = pcall(dur.IsZero, dur)
+	if okZ then pcall(o.ready.SetAlphaFromBoolean, o.ready, zero, 1, 0) end
+	if o.bar and okZ and o.btn.art and not (o.native and o.onlyLit) then
+		local look = D().bar.cdLook
+		local low = look == "hide" and 0 or look == "dim" and 0.3 or 1
+		pcall(o.btn.art.SetAlphaFromBoolean, o.btn.art, zero, 1, low)
+		pcall(o.cd.SetAlphaFromBoolean, o.cd, zero, 1, low)
+	end
+end
+
+-- barra: longe do alvo (sem alcance para a habilidade) fica apagada ou some.
+-- O jogo diz o alcance; se vier secreto, ele mesmo decide o alfa.
+local function RangePaint(o)
+	local vis = o.btn and o.btn.vis
+	if not vis then return end
+	local look = D().bar.rangeLook or "normal"
+	if look == "normal" or not o.spell or o.btn.tioRemind then
+		vis:SetAlpha(1)
+		return
+	end
+	local low = look == "hide" and 0 or 0.3
+	local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(o.spell)
+	-- a habilidade usa alcance (precisa de alvo)?
+	local has
+	if C_Spell and C_Spell.SpellHasRange then
+		local ok, v = pcall(C_Spell.SpellHasRange, o.spell)
+		if ok and not IsSecret(v) then has = v end
+	elseif SpellHasRange then
+		local ok, v = pcall(SpellHasRange, name)
+		if ok and not IsSecret(v) then has = (v == 1 or v == true) end
+	end
+	-- de ajuda (cura...): sem alvo que sirva, o jogo usa em você; não some
+	local helpful
+	if C_Spell and C_Spell.IsSpellHelpful then
+		local ok, v = pcall(C_Spell.IsSpellHelpful, o.spell)
+		if ok and not IsSecret(v) then helpful = v end
+	elseif IsHelpfulSpell then
+		local ok, v = pcall(IsHelpfulSpell, name)
+		if ok and not IsSecret(v) then helpful = (v == 1 or v == true) end
+	end
+	-- sem alvo: habilidade que precisa de alvo também fica "longe"
+	if not (UnitExists and UnitExists("target")) then
+		vis:SetAlpha((has and not helpful) and low or 1)
+		return
+	end
+	local ok, r
+	if C_Spell and C_Spell.IsSpellInRange then
+		ok, r = pcall(C_Spell.IsSpellInRange, o.spell, "target")
+	elseif IsSpellInRange then
+		local name = C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(o.spell)
+		ok, r = pcall(IsSpellInRange, name, "target")
+		if ok and not IsSecret(r) and r ~= nil then r = (r == 1 or r == true) end
+	end
+	if not ok then vis:SetAlpha(1) return end
+	if IsSecret(r) then
+		if not pcall(vis.SetAlphaFromBoolean, vis, r, 1, low) then vis:SetAlpha(1) end
+	elseif r == nil then
+		-- o jogo não dá alcance: habilidade sem alvo (em volta...) aparece;
+		-- de alvo, mas que não serve nesse (ex.: Martelo em você mesmo), fica "longe"
+		vis:SetAlpha((has and not helpful) and low or 1)
+	else
+		vis:SetAlpha(r and 1 or low)
+	end
+end
+CD.RangePaint = RangePaint
+-- trocou de alvo: confere o alcance na hora (sem esperar o relógio)
+do
+	local rev = CreateFrame("Frame")
+	pcall(rev.RegisterEvent, rev, "PLAYER_TARGET_CHANGED")
+	rev:SetScript("OnEvent", function()
+		if not NS.db then return end
+		for _, o in pairs(overlays) do
+			if o:IsShown() and o.btn and o.btn.tioBar then RangePaint(o) end
+		end
+	end)
+end
+
+------------------------------------------------------------------------
+-- Buffs: está ativo? com quantas cargas?
+------------------------------------------------------------------------
+local curves = {}
+-- curva "degrau": menos de N cargas = 0 (apagado), N ou mais = 1 (aceso)
+local function StepCurve(need)
+	if curves[need] ~= nil then return curves[need] or nil end
+	local c
+	local ok = C_CurveUtil and C_CurveUtil.CreateCurve and pcall(function()
+		c = C_CurveUtil.CreateCurve()
+		c:AddPoint(0, 0)
+		c:AddPoint(need - 1, 0)
+		c:AddPoint(need, 1)
+		c:AddPoint(1000, 1)
+	end)
+	curves[need] = ok and c or false
+	return curves[need] or nil
+end
+
+local function FindAura(r)
+	if not C_UnitAuras then return nil end
+	if C_UnitAuras.GetPlayerAuraBySpellID then
+		local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, r.aura)
+		if ok and a ~= nil then return a end
+	end
+	if r.auraName and C_UnitAuras.GetAuraDataBySpellName then
+		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", r.auraName, "HELPFUL")
+		if ok and a ~= nil then return a end
+	end
+end
+
+local lastRead = {} -- para o /bugiganga buffs
+
+-- o alvo tem o SEU efeito com este nome? (o de outro jogador não conta)
+-- este efeito é seu? true / false / nil (o jogo escondeu)
+local function Mine(a)
+	local ok, v = pcall(function()
+		local fromMe, src = a.isFromPlayerOrPlayerPet, a.sourceUnit
+		if not IsSecret(fromMe) and fromMe == true then return true end
+		if not IsSecret(src) and (src == "player" or src == "pet" or src == "vehicle") then return true end
+		if IsSecret(fromMe) and IsSecret(src) then return nil end
+		return false
+	end)
+	if ok then return v end
+end
+
+-- o alvo tem o SEU efeito? true / false / nil (não deu para ler).
+-- Confere pelo nome (qualquer patente) ou pelo número do feitiço.
+local function TargetHasMine(name, id)
+	local U = C_UnitAuras
+	if U.GetAuraDataBySpellName then
+		local ok, a = pcall(U.GetAuraDataBySpellName, "target", name, "HARMFUL|PLAYER")
+		if ok and a ~= nil then return true, "achou pelo nome" end
+	end
+	local unknown = false
+	if U.GetAuraDataByIndex then
+		for i = 1, 40 do
+			local ok, a = pcall(U.GetAuraDataByIndex, "target", i, "HARMFUL")
+			if not ok then
+				unknown = true
+				break
+			end
+			if a == nil then break end
+			local okN, n, sid = pcall(function() return a.name, a.spellId end)
+			if not okN or IsSecret(n) then
+				unknown = true
+			elseif n == name or (id and sid == id) then
+				local m = Mine(a)
+				if m == true then return true, "achou na lista do alvo" end
+				if m == nil then unknown = true end
+			end
+		end
+	end
+	if unknown then return nil, "o jogo escondeu os efeitos do alvo" end
+	return false, "não está no alvo"
+end
+CD.TargetHasMine = TargetHasMine
+
+-- regra "falta no alvo": 1 = alvo inimigo, vivo e sem o seu efeito
+local function MissingAlpha(r)
+	if not (UnitExists and UnitExists("target")) then return 0, "sem alvo" end
+	if UnitCanAttack and not UnitCanAttack("player", "target") then return 0, "alvo não é inimigo" end
+	if UnitIsDeadOrGhost and UnitIsDeadOrGhost("target") then return 0, "alvo morto" end
+	if not C_UnitAuras then return 0, "sem leitura de efeitos" end
+	local name = r.auraName or SpellName(r.aura)
+	if not name then return 0, "nome desconhecido" end
+	local has, how = TargetHasMine(name, r.aura)
+	-- sem certeza: não acende (melhor apagado do que aceso sempre)
+	if has == nil then return 0, how end
+	if has then return 0, "alvo já tem (" .. how .. ")" end
+	return 1, "falta no alvo"
+end
+
+-- regra "efeito seu ativo": 1 = o seu efeito está no alvo ou em você
+local function PresentAlpha(r)
+	if not C_UnitAuras then return 0, "sem leitura de efeitos" end
+	local name = r.auraName or SpellName(r.aura)
+	if not name then return 0, "nome desconhecido" end
+	if C_UnitAuras.GetAuraDataBySpellName then
+		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, "player", name, "HELPFUL")
+		if ok and a ~= nil then return 1, "ativo em você" end
+	end
+	if UnitExists and UnitExists("target") and TargetHasMine(name, r.aura) == true then return 1, "ativo no alvo" end
+	return 0, "não está ativo"
+end
+
+-- transparência do brilho desta regra (0 ou 1; pode vir secreta)
+function CD.AuraAlpha(r)
+	local ok, a, how = pcall(function()
+		if r.kind == "missing" then return MissingAlpha(r) end
+		if r.kind == "present" then return PresentAlpha(r) end
+		local aura = FindAura(r)
+		if aura == nil then return 0, "sem o buff" end
+		local need = r.stacks or 1
+		if need <= 1 then return 1, "ativo" end
+		local n = aura.applications
+		if not IsSecret(n) then
+			return (tonumber(n) or 0) >= need and 1 or 0, "cargas " .. tostring(n)
+		end
+		local curve = StepCurve(need)
+		if curve then
+			local okE, v = pcall(curve.Evaluate, curve, n)
+			if okE then return v, "cargas secretas (curva)" end
+		end
+		return 1, "cargas secretas (sem curva: acende com o buff ativo)"
+	end)
+	if not ok then
+		lastRead[r] = "erro: " .. tostring(a)
+		return 0
+	end
+	lastRead[r] = how
+	return a
+end
+
+local testUntil, auraTestUntil = 0, 0
+
+-- Sinal de proc do próprio jogo (o mesmo que acende os botões de proc):
+-- não passa pela leitura dos buffs, que o jogo pode esconder em combate.
+local nativeProc = {} -- [spellID] = true enquanto o jogo diz que tem proc
+local procLog = {}    -- últimos avisos (para o /bugiganga buffs)
+local function NativeProc(id)
+	if not id then return false end
+	if nativeProc[id] then return true end
+	local name = SpellName(id)
+	if name then
+		for sid in pairs(nativeProc) do
+			if SpellName(sid) == name then return true end
+		end
+	end
+	local f = (C_SpellActivationOverlay and C_SpellActivationOverlay.IsSpellOverlayed) or IsSpellOverlayed
+	if f then
+		local ok, v = pcall(function() return f(id) == true end)
+		if ok and v then return true end
+	end
+	return false
+end
+CD.NativeProc = NativeProc
+
+------------------------------------------------------------------------
+-- Leitura feita pelo próprio jogo (quadro "AuraContainer" da Blizzard)
+--
+-- Por que precisa: no Forever, em combate, buffs como a Arma da Voragem
+-- ficam "secretos": o addon não acha o buff nem as cargas (a busca volta
+-- vazia). O jogo tem um quadro dele que acompanha um buff e mostra uma
+-- "barra de cargas" só quando as cargas chegam no mínimo pedido. Quem
+-- decide é o jogo, então funciona em combate. É o mesmo recurso que o
+-- jogo libera para addons desde a 12.1.
+--
+-- Regra do jogo: enquanto os buffs estão secretos o addon não pode mexer
+-- nesse quadro. Então ele é montado fora de combate (brilho, tamanho e
+-- animação já prontos) e, em combate, só mostramos/escondemos o nosso
+-- quadro de fora (o "suporte").
+------------------------------------------------------------------------
+local Native = {}
+CD.Native = Native
+local SLOT = "tio"
+local PROC_ATLAS = "UI-HUD-ActionBar-Proc-Loop-Flipbook" -- brilho de proc dos botões do Forever
+local nativeState, nativeWhy = nil, "ainda não usado"
+local nativePending = false
+
+-- o jogo está escondendo os buffs agora? (aí não deixa mexer no quadro dele)
+function Native.Locked()
+	if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+		local ok, v = pcall(C_Secrets.ShouldAurasBeSecret)
+		if ok and not IsSecret(v) and v == true then return true end
+	end
+	return (InCombatLockdown and InCombatLockdown()) and true or false
+end
+
+function Native.State() return nativeState, nativeWhy end
+function Native.Pending() nativePending = true end
+
+-- pede ao jogo para mostrar a barra a partir de "need" cargas
+-- (buff sem cargas conta 0: aí vale "0 ou mais", ou seja, ativo)
+local function SetNeed(s, need)
+	need = math.max(1, math.min(20, tonumber(need) or 1))
+	local ok = pcall(s.f.SetApplicationBar, s.f, s.bar,
+		{ minApplications = need > 1 and need or 0, maxApplications = need })
+	if ok then s.stacks = need end
+	return ok
+end
+
+-- quem o quadro olha: "player" = buff em você; "target" = o SEU debuff no
+-- alvo inimigo (o jogo deixa filtrar pelo número só em inimigo)
+local function Filter(unit) return unit == "target" and "HARMFUL|PLAYER" or "HELPFUL" end
+
+-- quadro do jogo que acompanha o buff "aura" (em você) com "need" cargas.
+-- holder = quadro nosso que segura tudo (é ele que some/aparece em combate)
+function Native.New(holder, aura, need, unit)
+	unit = unit or "player"
+	if nativeState == false or not aura or Native.Locked() then return nil end
+	if nativeState == nil then
+		local load = (C_AddOns and C_AddOns.LoadAddOn) or LoadAddOn
+		if load then pcall(load, "Blizzard_AuraContainer") end
+	end
+	local ok, c = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
+	if not (ok and c) then
+		nativeState, nativeWhy = false, "o jogo não criou o quadro: " .. tostring(c)
+		return nil
+	end
+	local s = { c = c, holder = holder }
+	local okB, err = pcall(function()
+		c:SetAllPoints(holder)
+		if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
+		c:SetUnit(unit)
+		s.f = c:AddAuraSlot(SLOT, Filter(unit), { candidateFilters = { includeSpellIDs = { [aura] = true } } })
+		s.f:SetAllPoints(c)
+		s.bar = CreateFrame("StatusBar", nil, s.f)
+		s.bar:SetAllPoints(s.f)
+		-- sem dica do buff ao passar o mouse (e o clique passa para o jogo)
+		if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+		if s.f.EnableMouse then pcall(s.f.EnableMouse, s.f, false) end
+	end)
+	if not okB or not (s.f and s.bar) or not SetNeed(s, need) then
+		nativeState, nativeWhy = false, "erro ao montar: " .. tostring(err or "sem barra de cargas")
+		pcall(c.Hide, c)
+		return nil
+	end
+	s.aura, s.unit = aura, unit
+	if unit == "target" then Native.targets[s] = true end
+	nativeState, nativeWhy = true, "ok"
+	return s
+end
+
+-- quadros que olham o alvo: o jogo não troca sozinho quando o alvo muda
+Native.targets = setmetatable({}, { __mode = "k" })
+function Native.Retarget()
+	for s in pairs(Native.targets) do pcall(s.c.UpdateAllAuras, s.c) end
+end
+
+-- troca o buff, as cargas e/ou quem olha (só fora de combate)
+function Native.Set(s, aura, need, unit)
+	if Native.Locked() then return false end
+	unit = unit or "player"
+	if s.unit ~= unit then
+		if not pcall(s.c.SetUnit, s.c, unit) then return false end
+		if not pcall(s.c.SetAuraSlotFilterString, s.c, SLOT, Filter(unit)) then return false end
+		s.unit = unit
+		Native.targets[s] = unit == "target" or nil
+	end
+	need = math.max(1, math.min(20, tonumber(need) or 1))
+	if s.aura ~= aura then
+		if not pcall(s.c.SetAuraSlotCandidateFilters, s.c, SLOT, { includeSpellIDs = { [aura] = true } }) then return false end
+		s.aura = aura
+	end
+	if s.stacks ~= need and not SetNeed(s, need) then return false end
+	pcall(s.c.UpdateAllAuras, s.c)
+	return true
+end
+
+function Native.Matches(s, aura, need, unit)
+	return s ~= nil and s.aura == aura and s.unit == (unit or "player") and s.stacks == math.max(1, math.min(20, tonumber(need) or 1))
+end
+
+-- animação que o jogo toca sozinho (o addon não pode animar em combate)
+local function Loop(s, anim)
+	pcall(anim.Play, anim)
+	if s.f.AddAuraShownAnimation then pcall(s.f.AddAuraShownAnimation, s.f, anim) end
+end
+Native.Loop = Loop
+
+-- brilho de proc do jogo dentro da barra de cargas (aparece com ela)
+function Native.Glow(s, color)
+	local bar, g = s.bar, {}
+	g.icon = bar:CreateTexture(nil, "ARTWORK") -- cópia do ícone (barra: "só quando acende")
+	g.icon:SetPoint("TOPLEFT", 1, -1)
+	g.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	g.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	g.icon:Hide()
+	g.outer = bar:CreateTexture(nil, "OVERLAY", nil, 4)
+	g.outer:SetTexture(ALERT_TEX)
+	g.outer:SetTexCoord(0.0078125, 0.5078125, 0.27734375, 0.52734375)
+	g.outer:SetBlendMode("ADD")
+	g.outer:SetPoint("CENTER")
+	g.loop = bar:CreateTexture(nil, "OVERLAY", nil, 6)
+	g.loop:SetPoint("CENTER")
+	local atlas = pcall(g.loop.SetAtlas, g.loop, PROC_ATLAS) and g.loop:GetAtlas() ~= nil
+	g.loop:SetBlendMode("ADD")
+	local anim = bar:CreateAnimationGroup()
+	anim:SetLooping("REPEAT")
+	local fb = anim:CreateAnimation("FlipBook")
+	fb:SetTarget(g.loop)
+	if atlas then
+		fb:SetDuration(1)
+		fb:SetFlipBookRows(6)
+		fb:SetFlipBookColumns(5)
+		fb:SetFlipBookFrames(30)
+		fb:SetFlipBookFrameWidth(0)
+		fb:SetFlipBookFrameHeight(0)
+	else -- (sem o desenho novo: as "formiguinhas" antigas)
+		g.loop:SetTexture(ANTS_TEX)
+		fb:SetDuration(0.66)
+		fb:SetFlipBookRows(5)
+		fb:SetFlipBookColumns(5)
+		fb:SetFlipBookFrames(22)
+		fb:SetFlipBookFrameWidth(48)
+		fb:SetFlipBookFrameHeight(48)
+	end
+	local pulse = bar:CreateAnimationGroup()
+	pulse:SetLooping("BOUNCE")
+	local al = pulse:CreateAnimation("Alpha")
+	al:SetTarget(g.outer)
+	al:SetFromAlpha(0.35)
+	al:SetToAlpha(0.75)
+	al:SetDuration(0.6)
+	Loop(s, anim)
+	Loop(s, pulse)
+	g.atlas = atlas
+	Native.ColorGlow(g, color)
+	return g
+end
+
+function Native.ColorGlow(g, color)
+	g.outer:SetDesaturated(color ~= GOLD)
+	g.loop:SetDesaturated(color ~= GOLD)
+	if color == GOLD then
+		g.outer:SetVertexColor(1, 1, 1)
+		g.loop:SetVertexColor(1, 1, 1)
+	else
+		g.outer:SetVertexColor(color[1], color[2], color[3])
+		g.loop:SetVertexColor(math.min(1, color[1] * 1.3), math.min(1, color[2] * 1.3), math.min(1, color[3] * 1.3))
+	end
+end
+
+function Native.SizeGlow(g, w)
+	-- como o jogo: o brilho é 1,4x o botão
+	g.outer:SetSize(w * 1.4, w * 1.4)
+	g.loop:SetSize(w * 1.4, w * 1.4)
+end
+
+-- liga a leitura do jogo neste quadro (botão de habilidade).
+-- Só para regra de buff em você; "falta no alvo"/"ativo" seguem a leitura normal.
+local function UseNative(o, rule, w, onlyLit)
+	if not (rule and rule.kind == nil) or nativeState == false then
+		if o.hold then o.hold:Hide() end
+		o.native = false
+		return
+	end
+	local need = rule.stacks or 1
+	if Native.Locked() then
+		-- em combate não dá para montar nem mudar: vale o que já estava certo
+		local ok = Native.Matches(o.nat, rule.aura, need)
+		if not ok then nativePending = true end
+		if o.hold then o.hold:SetShown(ok) end
+		o.native = ok
+		return
+	end
+	local key = rule.aura .. ":" .. need .. ":" .. w .. ":" .. tostring(onlyLit) .. ":" .. tostring(o.spell)
+	if o.native and o.natKey == key then return end
+	if not o.hold then
+		o.hold = CreateFrame("Frame", nil, o)
+		o.hold:SetAllPoints()
+		o.hold:SetFrameLevel(o:GetFrameLevel() + 5)
+	end
+	if not o.nat then
+		o.nat = Native.New(o.hold, rule.aura, need)
+		if o.nat then o.nat.g = Native.Glow(o.nat, BLUE) end
+	elseif not Native.Set(o.nat, rule.aura, need) then
+		o.native = false
+		o.hold:Hide()
+		return
+	end
+	if not o.nat then
+		o.native = false
+		o.hold:Hide()
+		return
+	end
+	Native.SizeGlow(o.nat.g, w)
+	o.nat.g.icon:SetTexture(o.spell and SpellIcon(o.spell) or nil)
+	o.nat.g.icon:SetShown(onlyLit == true)
+	o.hold:Show()
+	o.native, o.natKey = true, key
+end
+
+------------------------------------------------------------------------
+-- Lembrete de buff (barra de destaque): o botão aparece, com brilho
+-- laranja, quando você está SEM o buff; some quando você tem.
+------------------------------------------------------------------------
+-- Encantamentos de arma do xamã: não são buff (ficam na arma). O jogo só
+-- diz se a arma da mão principal tem algum encantamento.
+local IMBUES = { 8017, 8024, 8033, 8232 } -- Arma de Rocha, de Labaredas, de Gelo, Fúria-do-vento
+NS.DEFAULTS.imbues = {} -- magia que encanta a arma -> número do encantamento (aprendido ao lançar)
+local function Learned() return NS.db and type(NS.db.imbues) == "table" and NS.db.imbues or {} end
+local function IsImbue(id)
+	if Learned()[id] then return true end
+	local n = SpellName(id)
+	for _, x in ipairs(IMBUES) do
+		if x == id or (n and SpellName(x) == n) then return true end
+	end
+	-- (o Forever pode ter outros nomes/números: "Arma ..." / "... Weapon" do xamã)
+	local _, cls = UnitClass("player")
+	if cls == "SHAMAN" and n and (n:find("^Arma ") or n:find(" Weapon$") or n:find("^Weapon ")) then return true end
+	return false
+end
+CD.IsImbue = IsImbue
+
+-- encantamentos das armas agora: { mh = número, mhOn, oh = número, ohOn, mhLeft }
+local function Enchants()
+	if not GetWeaponEnchantInfo then return nil end
+	local ok, hasMH, mhExp, _, mhID, hasOH, ohExp, _, ohID = pcall(GetWeaponEnchantInfo)
+	if not ok or IsSecret(hasMH) or IsSecret(hasOH) then return nil end
+	return { mhOn = hasMH == true or hasMH == 1, mh = not IsSecret(mhID) and mhID or nil,
+		ohOn = hasOH == true or hasOH == 1, oh = not IsSecret(ohID) and ohID or nil,
+		mhLeft = not IsSecret(mhExp) and mhExp or nil, ohLeft = not IsSecret(ohExp) and ohExp or nil }
+end
+CD.Enchants = Enchants
+
+-- aprende: você lançou uma magia e logo depois a arma ganhou encantamento
+-- (novo, ou com o tempo renovado) = essa magia encanta a arma (e qual)
+do
+	local before
+	local lev = CreateFrame("Frame")
+	pcall(lev.RegisterUnitEvent, lev, "UNIT_SPELLCAST_SENT", "player")
+	pcall(lev.RegisterUnitEvent, lev, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	lev:SetScript("OnEvent", function(_, event, unit, a2, a3, a4)
+		if not NS.db or unit ~= "player" then return end
+		if event == "UNIT_SPELLCAST_SENT" then
+			before = Enchants()
+			return
+		end
+		local spellID = a3
+		if IsSecret(spellID) or type(spellID) ~= "number" then return end
+		local was = before
+		local function Check()
+			local now = Enchants()
+			if not now then return end
+			local function Fresh(on, id, left, pOn, pID, pLeft)
+				if not on then return false end
+				if not pOn then return true end
+				if id and pID and id ~= pID then return true end
+				return left and pLeft and left > pLeft + 10000 -- (tempo renovado)
+			end
+			local hit
+			if Fresh(now.mhOn, now.mh, now.mhLeft, was and was.mhOn, was and was.mh, was and was.mhLeft) then hit = now.mh or true
+			elseif Fresh(now.ohOn, now.oh, now.ohLeft, was and was.ohOn, was and was.oh, was and was.ohLeft) then hit = now.oh or true end
+			if hit then
+				NS.db.imbues = type(NS.db.imbues) == "table" and NS.db.imbues or {}
+				NS.db.imbues[spellID] = hit
+			end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(0.5, Check) else Check() end
+	end)
+end
+
+-- o buff que esta habilidade põe em você (o que foi guardado ao escolher,
+-- ou um buff com o mesmo nome que você já teve)
+local function RemindInfo(id)
+	local v = Reminders()[id]
+	local aura = type(v) == "number" and v or nil
+	if not aura then
+		local n = SpellName(id)
+		for _, s in ipairs(Seen()) do
+			if n and s.name == n then aura = s.id break end
+		end
+	end
+	return aura, (aura == nil and IsImbue(id))
+end
+
+-- habilidades das suas barras que dá para lembrar: põem um buff em você
+-- (o nome bate com um buff que você já teve) ou encantam a arma (xamã)
+function CD.RemindCandidates()
+	local seenBy = {}
+	for _, s in ipairs(Seen()) do
+		if s.name then seenBy[s.name] = s.id end
+	end
+	local rem = Reminders()
+	local out = {}
+	for _, id in ipairs(CD.BarSpells()) do
+		local n = SpellName(id)
+		if n and (seenBy[n] or IsImbue(id) or rem[id]) then
+			out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or nil }
+		end
+	end
+	return out
+end
+
+local function SecretAura(aura)
+	if not (aura and C_Secrets and C_Secrets.GetSpellAuraSecrecy) then return false end
+	local ok, v = pcall(C_Secrets.GetSpellAuraSecrecy, aura)
+	return ok and type(v) == "number" and not IsSecret(v) and v > 0
+end
+
+-- a magia pode ir em outra pessoa? (tem alcance; as "só em você" não têm)
+local function ForOthers(id)
+	local f = (C_Spell and C_Spell.SpellHasRange) or SpellHasRange
+	if not f then return false end
+	local ok, v = pcall(f, id)
+	return ok and not IsSecret(v) and v == true
+end
+
+-- de quem o lembrete cuida: igual ao jogo ao lançar a magia. Com um alvo
+-- amigo (vivo) selecionado, o alvo; sem alvo (ou alvo inimigo), você.
+function CD.RemindUnit(id)
+	if not ForOthers(id) then return "player" end
+	if UnitExists and UnitExists("target") and UnitCanAssist and UnitCanAssist("player", "target")
+		and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("target")) and not (UnitIsUnit and UnitIsUnit("target", "player")) then
+		return "target"
+	end
+	return "player"
+end
+
+-- você (ou o alvo amigo) está com o buff desta habilidade?
+-- true / false / nil (o jogo escondeu). Também devolve de quem olhou.
+function CD.HasBuff(id)
+	local aura, imbue = RemindInfo(id)
+	if imbue then
+		local e = Enchants()
+		if not e then return nil end
+		-- sabe qual encantamento esta magia põe: confere se é ESSE (Rocha no
+		-- lugar do Vento também lembra); senão, qualquer um na arma principal
+		local want = Learned()[id]
+		if type(want) == "number" then
+			return (e.mhOn and e.mh == want) or (e.ohOn and e.oh == want) or false
+		end
+		return e.mhOn
+	end
+	local unit = CD.RemindUnit(id)
+	local name = SpellName(id)
+	if name and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
+		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, "HELPFUL")
+		if not ok then return nil, unit end
+		if a ~= nil then return true, unit end
+	end
+	-- não achou: pode ser que o jogo esteja escondendo este buff agora
+	if Native.Locked() and (SecretAura(aura) or SecretAura(id)) then return nil, unit end
+	return false, unit
+end
+
+-- quando o jogo esconde o buff (combate), o quadro dele escurece o botão
+-- enquanto você tem o buff (montado fora de combate, como os outros)
+local function RemindNative(o, aura)
+	if not aura or nativeState == false then
+		if o.remHold then o.remHold:Hide() end
+		return
+	end
+	local ok = o.remNat ~= nil and o.remNat.aura == aura
+	if Native.Locked() then
+		if not ok then nativePending = true end
+		if o.remHold then o.remHold:SetShown(ok) end
+		return
+	end
+	if not o.remHold then
+		o.remHold = CreateFrame("Frame", nil, o)
+		o.remHold:SetAllPoints()
+		o.remHold:SetFrameLevel(o:GetFrameLevel() + 6)
+	end
+	if not o.remNat then
+		o.remNat = Native.New(o.remHold, aura, 1)
+		if o.remNat then
+			local cover = o.remNat.bar:CreateTexture(nil, "OVERLAY")
+			cover:SetAllPoints(o.remNat.bar)
+			cover:SetColorTexture(0, 0, 0, 0.7)
+		end
+	elseif not ok and not Native.Set(o.remNat, aura, 1) then
+		o.remHold:Hide()
+		return
+	end
+	o.remHold:SetShown(o.remNat ~= nil)
+end
+
+local function RemindPaint(o)
+	if not (o.bar and o.btn.tioRemind and o.spell) then
+		if o.rem then o.rem:Hide() end
+		if o.remHold then o.remHold:Hide() end
+		return
+	end
+	local aura = RemindInfo(o.spell)
+	local has, unit
+	if GetTime() < auraTestUntil then has, unit = false, "player" else has, unit = CD.HasBuff(o.spell) end
+	if not o.rem then
+		o.rem = CreateFrame("Frame", nil, o)
+		o.rem:SetAllPoints()
+		o.rg = CD.MakeGlow(o.rem, ORANGE)
+	end
+	CD.SizeGlow(o.rg, o.btn:GetWidth() or 36)
+	o.rem:SetShown(has == false)
+	-- só lembrete (não escolhida nem de regra): some quando você tem o buff
+	local only = not o.picked and not o.rule
+	if only then o.btn:SetAlpha(has == true and 0 or 1) end
+	-- clicável: botão escondido não pode ficar clicável (lançaria sem querer
+	-- ao clicar no chão ali). Só fora de combate (regra do jogo).
+	local d = D().bar
+	if (d.click == true or d.click == "buffs") and not (InCombatLockdown and InCombatLockdown()) then
+		local want = not (only and has == true)
+		if o.btn.tioMouse ~= want then
+			o.btn.tioMouse = want
+			pcall(o.btn.EnableMouse, o.btn, want)
+		end
+	end
+	-- o quadro do jogo só acompanha você (com alvo, ele não serve)
+	RemindNative(o, unit == "player" and aura or nil)
+	o.remHas, o.remUnit = has, unit
+end
+
+local function AuraPaint0(o)
+	-- barra: botão de proc/DoT (não escolhido em Habilidades) só aparece aceso
+	local onlyLit = o.bar and o.rule and not o.picked and D().bar.procs == "lit"
+	if not onlyLit and o.bar then o.btn:SetAlpha(1) end
+	if not o.rule then return end
+	if o.native then
+		-- quem acende é o quadro do jogo; aqui só o teste e o aviso de proc do jogo
+		local a = (GetTime() < auraTestUntil or NativeProc(o.spell)) and 1 or 0
+		lastRead[o.rule] = "pelo quadro do jogo (funciona em combate)"
+		o.aura:SetAlpha(a)
+		if onlyLit then
+			-- (o botão inteiro não pode sumir: o brilho do jogo está dentro dele;
+			-- some só o desenho do botão e a cópia do ícone aparece com o brilho)
+			o.btn:SetAlpha(1)
+			if o.btn.art then o.btn.art:SetAlpha(a) end
+		end
+		return
+	end
+	local a = 1
+	if GetTime() >= auraTestUntil then a = CD.AuraAlpha(o.rule) end
+	-- a leitura do buff não achou (ou veio escondida), mas o jogo avisa o proc
+	if o.rule.kind == nil and NativeProc(o.spell) and (IsSecret(a) or a ~= 1) then a = 1 end
+	if not pcall(o.aura.SetAlpha, o.aura, a) then o.aura:SetAlpha(1) end
+	if onlyLit and not pcall(o.btn.SetAlpha, o.btn, a) then o.btn:SetAlpha(1) end
+end
+
+local function AuraPaint(o)
+	AuraPaint0(o)
+	RemindPaint(o)
+end
+
+-- guarda os buffs que você tem agora (para escolher na aba)
+local function AddSeen(list, id, name, icon)
+	for _, s in ipairs(list) do
+		if s.id == id then return false end
+	end
+	table.insert(list, 1, { id = id, name = name, icon = icon })
+	while #list > 18 do table.remove(list) end
+	return true
+end
+CD.AddSeen = AddSeen
+
+function CD.RecordSeen()
+	if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return false end
+	local list, changed = Seen(), false
+	for i = 1, 40 do
+		local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+		if not ok or a == nil then break end
+		local okR, id, name, icon = pcall(function()
+			if IsSecret(a.spellId) or IsSecret(a.name) then return nil end
+			return a.spellId, a.name, a.icon
+		end)
+		if okR and type(id) == "number" and type(name) == "string" then
+			names[id] = name
+			if AddSeen(list, id, name, icon) then changed = true end
+		end
+	end
+	return changed
+end
+
+------------------------------------------------------------------------
+-- Liga/desliga e reposiciona os quadros conforme o que está nas barras
+------------------------------------------------------------------------
+local barButtons = {} -- botões da barra de destaque (lá embaixo)
+
+local function MapOne(b, d, chosen, now)
+		local id = b.tioBar and b.tioSpell or (not b.tioBar and SpellOfSlot(ButtonSlot(b))) or nil
+		local picked = d.enabled and id and IsChosen(chosen, id) or false
+		local rule = d.buffGlow and id and RuleFor(id) or nil
+		local want = (picked or rule or (b.tioBar and id)) and b:IsVisible()
+		local o = overlays[b]
+		if want then
+			o = o or Overlay(b)
+			o:SetFrameStrata(b:GetFrameStrata())
+			o:SetFrameLevel(b:GetFrameLevel() + 10)
+			local w = b:GetWidth() or 36
+			CD.SizeGlow(o.g, w)
+			CD.SizeGlow(o.ag, w)
+			local changed = o.spell ~= id or o.picked ~= picked or o.rule ~= rule
+			o.picked, o.rule = picked, rule
+			if rule then CD.ColorGlow(o.ag, rule.kind == "missing" and ORANGE or BLUE) end
+			o.spell = id
+			o.onlyLit = o.bar and rule ~= nil and not picked and d.bar.procs == "lit"
+			UseNative(o, rule, w, o.onlyLit)
+			if changed then
+				Paint(o)
+				AuraPaint(o)
+			end
+			o.glow:SetShown(picked and (GlowOn() or now < testUntil))
+			o.aura:SetShown(rule ~= nil)
+			o:Show()
+		elseif o then
+			o.spell, o.picked, o.rule = nil, nil, nil
+			o:Hide()
+		end
+end
+
+local function Map()
+	local d = NS.db and D()
+	if not d then return end
+	local chosen = Chosen()
+	local now = GetTime()
+	for _, b in ipairs(Buttons()) do MapOne(b, d, chosen, now) end
+	for _, b in ipairs(barButtons) do MapOne(b, d, chosen, now) end
+end
+CD.Map = Map
+
+function CD.Refresh()
+	for _, o in pairs(overlays) do o.spell = nil end
+	if CD.LayoutBar then CD.LayoutBar() else Map() end
+	if CD.ArtLayout then CD.ArtLayout() end
+end
+
+-- pulso do brilho e conferência das barras (4 vezes por segundo)
+local driver = CreateFrame("Frame")
+local acc, t = 0, 0
+driver:SetScript("OnUpdate", function(_, e)
+	t = t + e
+	for _, o in pairs(overlays) do
+		if o:IsShown() then
+			CD.PulseGlow(o.g, t)
+			CD.PulseGlow(o.ag, t)
+			if o.rg and o.rem:IsShown() then CD.PulseGlow(o.rg, t) end
+		end
+	end
+	acc = acc + e
+	if acc < 0.25 or not NS.db then return end
+	acc = 0
+	-- a árvore de talentos apareceu (o jogo só diz uns instantes depois de
+	-- entrar) ou mudou: refaz a barra e os desenhos com as escolhas dela
+	local spec = CD.CurrentSpec and CD.CurrentSpec() or nil
+	if spec ~= CD.lastSpec then
+		local first = CD.lastSpec == nil and not CD.specSeen
+		CD.lastSpec, CD.specSeen = spec, true
+		if not first or spec ~= nil then CD.Refresh() end
+	end
+	Map()
+	-- a recarga acaba sem aviso do jogo: confere de novo (acende o brilho)
+	local now = GetTime()
+	for _, o in pairs(overlays) do
+		if o:IsShown() then
+			if now >= testUntil then Paint(o) end
+			AuraPaint(o)
+			if o.btn and o.btn.tioBar then RangePaint(o) end
+		end
+	end
+end)
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "ACTIONBAR_UPDATE_COOLDOWN",
+	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ACTIONBAR_SLOT_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+	pcall(ev.RegisterEvent, ev, e)
+end
+if not pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player", "target") then pcall(ev.RegisterEvent, ev, "UNIT_AURA") end
+pcall(ev.RegisterEvent, ev, "PLAYER_TARGET_CHANGED")
+pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
+pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
+pcall(ev.RegisterEvent, ev, "ADDON_RESTRICTION_STATE_CHANGED")
+ev:SetScript("OnEvent", function(_, event, unit)
+	if not NS.db then return end
+	-- o jogo voltou a deixar mexer no quadro dele: aplica o que ficou para depois
+	if (event == "PLAYER_REGEN_ENABLED" or event == "ADDON_RESTRICTION_STATE_CHANGED") and nativePending
+		and not Native.Locked() then
+		nativePending = false
+		if C_Timer and C_Timer.After then C_Timer.After(0, Map) else Map() end
+		if CD.ArtLayout then CD.ArtLayout() end
+	end
+	if event == "ADDON_RESTRICTION_STATE_CHANGED" then return end
+	if event == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" or event == "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" then
+		local id = unit
+		if type(id) == "number" and not IsSecret(id) then
+			local show = event:find("SHOW") ~= nil
+			nativeProc[id] = show or nil
+			table.insert(procLog, 1, (show and "acendeu " or "apagou ") .. tostring(SpellName(id) or "?") .. " #" .. id)
+			while #procLog > 6 do table.remove(procLog) end
+		end
+		for _, o in pairs(overlays) do
+			if o:IsShown() then AuraPaint(o) end
+		end
+		return
+	end
+	if event == "PLAYER_TARGET_CHANGED" or (event == "UNIT_AURA" and unit == "target") then
+		if event == "PLAYER_TARGET_CHANGED" then Native.Retarget() end
+		for _, o in pairs(overlays) do
+			if o:IsShown() and ((o.rule and o.rule.kind) or o.btn.tioRemind) then AuraPaint(o) end
+		end
+		return
+	end
+	if event == "UNIT_AURA" then
+		if unit ~= "player" then return end
+		for _, o in pairs(overlays) do
+			if o:IsShown() then AuraPaint(o) end
+		end
+		if not inCombat and CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
+		return
+	end
+	if event == "PLAYER_REGEN_DISABLED" then
+		inCombat = true
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		inCombat = false
+	elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+		inCombat = InCombatLockdown and InCombatLockdown() or false
+		CD.Refresh()
+		return
+	end
+	for _, o in pairs(overlays) do
+		if o:IsShown() then Paint(o) end
+	end
+	Map()
+end)
+
+-- botão de teste: 5 s de recarga de mentira e o brilho aceso nos escolhidos
+function CD.Test()
+	testUntil = GetTime() + 5.5
+	Map()
+	for _, o in pairs(overlays) do
+		if o:IsShown() and o.picked then
+			if D().numbers then o.cd:SetCooldown(GetTime(), 5) end
+			o.ready:SetAlpha(1)
+			o.usable:SetAlpha(1)
+			o.gate:SetAlpha(1)
+			o.glow:Show()
+			NS.Ping(o)
+		end
+	end
+	if C_Timer and C_Timer.After then
+		C_Timer.After(5.6, function()
+			CD.Refresh()
+			for _, o in pairs(overlays) do if o:IsShown() then Paint(o) end end
+		end)
+	end
+end
+
+-- botão de teste das regras: brilho azul por 5 s
+function CD.AuraTest()
+	auraTestUntil = GetTime() + 5
+	Map()
+	local n = 0
+	for _, o in pairs(overlays) do
+		if o:IsShown() and o.rule then
+			n = n + 1
+			o.aura:SetAlpha(1)
+			NS.Ping(o)
+		end
+	end
+	if n == 0 then NS.Print(L.BG_TEST_NONE) end
+	if C_Timer and C_Timer.After then
+		C_Timer.After(5.1, function()
+			for _, o in pairs(overlays) do if o:IsShown() then AuraPaint(o) end end
+		end)
+	end
+	return n
+end
+
+------------------------------------------------------------------------
+-- Desenhos dos exemplos
+------------------------------------------------------------------------
+local function SmallIcon(p, size, edge)
+	local f = CreateFrame("Button", nil, p)
+	f:SetSize(size, size)
+	UI.Box(f, edge or C.line, { 0, 0, 0, 1 })
+	f.icon = f:CreateTexture(nil, "ARTWORK")
+	f.icon:SetPoint("TOPLEFT", 2, -2)
+	f.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+	f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	return f
+end
+
+local function NumFont(fs, size)
+	fs:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, "OUTLINE")
+	fs:SetTextColor(1, 0.95, 0.6)
+end
+
+-- botão de mentira com o mesmo brilho dos de verdade
+local function FakeButton(p, x, icon, color)
+	local b = CreateFrame("Frame", nil, p)
+	b:SetSize(40, 40)
+	b:SetPoint("TOP", p, "TOP", x, -34)
+	UI.Box(b, { 0, 0, 0, 1 }, { 0, 0, 0, 1 })
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetPoint("TOPLEFT", 1, -1)
+	b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.icon:SetTexture(icon)
+	-- escurecido de recarga (como o do jogo) e o nosso número
+	b.shade = UI.Tex(b, "OVERLAY", { 0, 0, 0, 0.6 })
+	b.shade:SetPoint("BOTTOMLEFT", 1, 1)
+	b.shade:SetPoint("BOTTOMRIGHT", -1, 1)
+	b.num = b:CreateFontString(nil, "OVERLAY")
+	NumFont(b.num, 16)
+	b.num:SetPoint("CENTER")
+	b.gl = CreateFrame("Frame", nil, b)
+	b.gl:SetAllPoints()
+	b.g = CD.MakeGlow(b.gl, color or GOLD)
+	b.label = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	b.label:SetPoint("TOP", b, "BOTTOM", 0, -16)
+	return b
+end
+
+-- Exemplo da aba Habilidades: o primeiro conta a recarga e, quando chega a
+-- zero, acende; o segundo está pronto (aceso).
+local function Preview(card)
+	local p = UI.Preview(card)
+	local list = CD.BarSpells()
+	local a = FakeButton(p, -36, SpellIcon(list[1] or 0) or "Interface\\Icons\\INV_Misc_QuestionMark")
+	local b = FakeButton(p, 36, SpellIcon(list[2] or 0) or "Interface\\Icons\\INV_Misc_QuestionMark")
+	local note = UI.Label(p, "", "GameFontHighlightSmall", C.warn)
+	note:SetPoint("BOTTOM", 0, 36)
+	local CYCLE, READY = 6, 2.5
+	local t = 0
+	p:SetScript("OnUpdate", function(_, e)
+		t = (t + e) % (CYCLE + READY)
+		local d = D()
+		local now = GetTime()
+		CD.SizeGlow(a.g, 40)
+		CD.SizeGlow(b.g, 40)
+		CD.PulseGlow(a.g, now)
+		CD.PulseGlow(b.g, now)
+		-- botão A: contando
+		if t < CYCLE then
+			local left = CYCLE - t
+			a.shade:SetHeight(38 * left / CYCLE)
+			a.shade:Show()
+			a.num:SetText(d.numbers and tostring(math.ceil(left)) or "")
+			a.gl:Hide()
+			a.label:SetText(L.PV_CD_WAIT)
+		else
+			a.shade:Hide()
+			a.num:SetText("")
+			a.gl:SetShown(d.glow)
+			a.label:SetText(L.PV_CD_READY)
+		end
+		-- botão B: pronto
+		b.shade:Hide()
+		b.num:SetText("")
+		b.gl:SetShown(d.glow)
+		b.label:SetText(L.PV_CD_READY)
+		note:SetText(d.glow and d.glowWhen == "combat" and L.PV_CD_COMBAT or "")
+	end)
+	UI.PreviewButton(p, L.PV_CD_TEST, CD.Test)
+end
+
+local EX_BUFF = "Interface\\Icons\\INV_Misc_QuestionMark"
+local EX_SKILL = "Interface\\Icons\\INV_Misc_QuestionMark"
+-- exemplo da SUA classe: o buff e a habilidade da 1ª sugestão dela
+function CD.ClassExample()
+	local _, class = UnitClass("player")
+	for _, r in ipairs(PRESETS[class or ""] or {}) do
+		if r.kind == nil and r.aura then
+			local okB, b = pcall(SpellIcon, r.aura)
+			local okS, s = pcall(SpellIcon, r.spells and r.spells[1] or 0)
+			return (okB and b) or EX_BUFF, (okS and s) or EX_SKILL
+		end
+	end
+	return EX_BUFF, EX_SKILL
+end
+
+-- Exemplo da aba Brilho por buff: as cargas sobem e, ao chegar no mínimo,
+-- a habilidade acende em azul.
+local function BuffPreview(card)
+	local p = UI.Preview(card)
+	local buff = SmallIcon(p, 30)
+	buff:SetPoint("TOP", p, "TOP", -52, -39)
+	buff.n = buff:CreateFontString(nil, "OVERLAY")
+	NumFont(buff.n, 14)
+	buff.n:SetPoint("BOTTOMRIGHT", -1, 2)
+	local cap = UI.Label(p, L.PV_BG_BUFF, "GameFontHighlightSmall", C.muted)
+	cap:SetPoint("TOP", buff, "BOTTOM", 0, -21)
+	local arrow = UI.Label(p, "»", "GameFontNormalLarge", C.gold)
+	arrow:SetPoint("TOP", p, "TOP", -10, -44)
+	local btn = FakeButton(p, 36, EX_SKILL, BLUE)
+	btn.shade:Hide()
+	local info = UI.Label(p, "", "GameFontHighlight", C.text)
+	info:SetPoint("TOP", 0, -118)
+	local t = 0
+	p:SetScript("OnUpdate", function(_, e)
+		local r = Rules()[1]
+		local need = math.max(1, (r and r.stacks) or 5)
+		local period = need + 2.5
+		t = (t + e) % period
+		local stacks = math.min(need, math.floor(t) + 1)
+		local exB, exS = CD.ClassExample()
+		buff.icon:SetTexture((r and r.auraIcon) or exB)
+		btn.icon:SetTexture((r and r.spells[1] and SpellIcon(r.spells[1])) or exS)
+		buff.n:SetText(need > 1 and tostring(stacks) or "")
+		local lit = stacks >= need and D().buffGlow
+		CD.SizeGlow(btn.g, 40)
+		CD.PulseGlow(btn.g, GetTime())
+		btn.gl:SetShown(lit)
+		btn.label:SetText(lit and L.PV_BG_GLOW or "")
+		info:SetText(need > 1 and L.PV_BG_STACKS:format(stacks, need) or L.BG_ACTIVE)
+	end)
+	UI.PreviewButton(p, L.PV_CD_TEST, CD.AuraTest)
+end
+
+------------------------------------------------------------------------
+-- Aba Habilidades
+------------------------------------------------------------------------
+local ICON, GAP = 34, 6
+
+local function Opt(key)
+	return function() return D()[key] end,
+		function(v)
+			D()[key] = v and true or false
+			CD.Refresh()
+			NS.Refresh()
+		end
+end
+
+local function Changed()
+	CD.Refresh()
+	NS.Refresh()
+end
+
+-- grupo "Combate" no menu lateral: Recargas | Procs e DoTs | Barra | Desenhos
+NS.AddGroup({ key = "combat", order = 45, title = L.GROUP_COMBAT, sub = L.GROUP_COMBAT_SUB,
+	icon = "Interface\\Icons\\Spell_Nature_TimeStop" })
+
+NS.AddPage({
+	key = "cooldowns", order = 45, title = L.CD_TAB, sub = L.CD_SUB, group = "combat", short = L.CD_SHORT,
+	icon = "Interface\\Icons\\Spell_Nature_TimeStop", desc = L.CD_DESC,
+	build = function(body, f)
+		NS.HeaderSwitch(f, function() return D().enabled end, function(v)
+			D().enabled = v and true or false
+			Changed()
+		end)
+
+		-- como mostrar
+		local how = NS.CardAt(body, L.SEC_CD_HOW, 0, 222)
+		local get, set = Opt("numbers")
+		UI.Check(how, L.CD_NUMBERS, get, set, L.CD_NUMBERS_DESC):SetPoint("TOPLEFT", 14, -40)
+		get, set = Opt("glow")
+		local glowChk = UI.Check(how, L.CD_GLOW, get, set, L.CD_GLOW_DESC)
+		glowChk:SetPoint("TOPLEFT", 14, -80)
+		-- o detalhe vai na dica (o texto embaixo fica curto)
+		glowChk:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.CD_GLOW, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.CD_GLOW_TT, 0.8, 0.8, 0.8, true)
+			GameTooltip:Show()
+		end)
+		glowChk:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		-- três linhas de escolha: rótulo à esquerda, botões à direita
+		local function ChipRow(y, label, w, options, key)
+			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 42, y - 8)
+			UI.Chips(how, 104, y, w, options,
+				function() return D()[key] end,
+				function(v)
+					D()[key] = v
+					Changed()
+				end)
+		end
+		ChipRow(-122, L.CD_WHEN, 120, { { "combat", L.CD_GLOW_COMBAT }, { "always", L.CD_GLOW_ALWAYS } }, "glowWhen")
+		ChipRow(-154, L.CD_STYLE, 110, { { "game", L.CD_GAME }, { "run", L.CD_RUN }, { "pulse", L.CD_PULSE } }, "look")
+		ChipRow(-186, L.CD_STRENGTH, 92, { { "soft", L.CD_SOFT }, { "strong", L.CD_STRONG }, { "max", L.CD_MAX } }, "strength")
+		Preview(how)
+
+		-- quais habilidades
+		local pick = NS.CardAt(body, L.SEC_CD_PICK, -232, 232)
+		local hint = UI.Label(pick, L.CD_PICK_HINT, "GameFontHighlightSmall", C.muted)
+		hint:SetPoint("TOPLEFT", 14, -34)
+		hint:SetPoint("RIGHT", pick, "RIGHT", -14, 0)
+		local grid = CreateFrame("Frame", nil, pick)
+		grid:SetPoint("TOPLEFT", 14, -56)
+		grid:SetPoint("BOTTOMRIGHT", -14, 44)
+		local empty = UI.Label(grid, L.CD_EMPTY, "GameFontHighlightSmall", C.muted)
+		empty:SetPoint("TOPLEFT", 0, -4)
+		local cells = {}
+		local function Cell(i)
+			local c = cells[i]
+			if c then return c end
+			c = CreateFrame("Button", nil, grid)
+			c:SetSize(ICON, ICON)
+			UI.Box(c, C.line, { 0, 0, 0, 1 })
+			c.icon = c:CreateTexture(nil, "ARTWORK")
+			c.icon:SetPoint("TOPLEFT", 2, -2)
+			c.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+			c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			c.check = UI.Tex(c, "OVERLAY", C.gold)
+			c.check:SetSize(10, 10)
+			c.check:SetPoint("BOTTOMRIGHT", -2, 2)
+			c:SetScript("OnClick", function(self)
+				local ch = Chosen()
+				if IsChosen(ch, self.spell) then
+					-- desmarca todas as patentes dele
+					local n = SpellName(self.spell)
+					for cid in pairs(ch) do
+						if cid == self.spell or (n and SpellName(cid) == n) then ch[cid] = nil end
+					end
+				else
+					ch[self.spell] = true
+				end
+				Changed()
+			end)
+			c:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.spell) then
+					GameTooltip:AddLine(SpellName(self.spell) or "?")
+				end
+				GameTooltip:Show()
+			end)
+			c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			cells[i] = c
+			return c
+		end
+
+		local all = UI.Button(pick, 130, 24, L.CD_ALL)
+		all:SetPoint("BOTTOMLEFT", 14, 12)
+		all:SetScript("OnClick", function()
+			local ch = Chosen()
+			for _, id in ipairs(CD.BarSpells()) do ch[id] = true end
+			Changed()
+		end)
+		local none = UI.Button(pick, 130, 24, L.CD_NONE)
+		none:SetPoint("LEFT", all, "RIGHT", 8, 0)
+		none:SetScript("OnClick", function()
+			wipe(Chosen())
+			Changed()
+		end)
+		local count = UI.Label(pick, "", "GameFontHighlightSmall", C.gold)
+		count:SetPoint("LEFT", none, "RIGHT", 12, 0)
+
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local list = CD.BarSpells()
+				local ch = Chosen()
+				local perRow = math.max(1, math.floor(((grid:GetWidth() or 600) + GAP) / (ICON + GAP)))
+				local n = 0
+				for i, id in ipairs(list) do
+					local c = Cell(i)
+					c.spell = id
+					c.icon:SetTexture(SpellIcon(id) or "Interface\\Icons\\INV_Misc_QuestionMark")
+					local on = IsChosen(ch, id)
+					c.icon:SetDesaturated(not on)
+					c.icon:SetAlpha(on and 1 or 0.55)
+					UI.Paint(c.edge, on and C.gold or C.line)
+					c.check:SetShown(on)
+					c:ClearAllPoints()
+					c:SetPoint("TOPLEFT", ((i - 1) % perRow) * (ICON + GAP), -math.floor((i - 1) / perRow) * (ICON + GAP))
+					c:Show()
+					if on then n = n + 1 end
+				end
+				for i = #list + 1, #cells do cells[i]:Hide() end
+				empty:SetShown(#list == 0)
+				count:SetText(L.CD_COUNT:format(n))
+			end,
+		}
+	end,
+})
+
+------------------------------------------------------------------------
+-- Aba Brilho por buff
+------------------------------------------------------------------------
+local function SpellList(v)
+	if type(v) == "table" then return v end
+	return { v }
+end
+
+-- nomes das habilidades: "Raio, Cadeia de Raios" (ou "Raio, Cadeia e mais 3")
+local function SpellNames(list, max)
+	local out = {}
+	for i, id in ipairs(list) do
+		if max and i > max then
+			return L.BG_MORE:format(table.concat(out, ", "), #list - max)
+		end
+		out[#out + 1] = SpellName(id) or "?"
+	end
+	return table.concat(out, ", ")
+end
+CD.SpellNames = SpellNames
+
+-- cria a regra (troca a que já existia para o mesmo buff)
+function CD.AddRule(aura, stacks, spells, auraName, auraIcon, kind)
+	spells = SpellList(spells)
+	if not aura or #spells == 0 then return false end
+	local rules = Rules()
+	for i = #rules, 1, -1 do
+		if rules[i].aura == aura then table.remove(rules, i) end
+	end
+	if #rules >= MAX_RULES then return false end
+	local copy = {}
+	for _, id in ipairs(spells) do copy[#copy + 1] = id end
+	rules[#rules + 1] = {
+		aura = aura, auraName = auraName or SpellName(aura), auraIcon = auraIcon or SpellIcon(aura),
+		stacks = math.max(1, math.min(20, tonumber(stacks) or 1)), spells = copy,
+		kind = (kind == "missing" or kind == "present") and kind or nil,
+	}
+	return true
+end
+
+-- especialização atual (número e nome), se o jogo disser
+local function CurrentSpec()
+	if not (GetSpecialization and GetSpecializationInfo) then return nil end
+	local ok, idx = pcall(GetSpecialization)
+	if not ok or type(idx) ~= "number" then return nil end
+	local ok2, id, name = pcall(GetSpecializationInfo, idx)
+	if ok2 and type(id) == "number" then return id, name end
+end
+CD.CurrentSpec = CurrentSpec
+do
+	local sev = CreateFrame("Frame")
+	for _, e in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED", "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" }) do
+		pcall(sev.RegisterEvent, sev, e)
+	end
+	sev:SetScript("OnEvent", function(_, event, unit)
+		if not NS.db then return end
+		if event ~= "PLAYER_SPECIALIZATION_CHANGED" and event ~= "ACTIVE_TALENT_GROUP_CHANGED"
+			and event ~= "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" then return end
+		if event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return end
+		local function Again()
+			CD.Refresh()
+			if NS.Refresh then NS.Refresh() end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(0.5, Again) else Again() end
+	end)
+end
+
+local function Has(list, v)
+	for _, x in ipairs(list or {}) do
+		if x == v then return true end
+	end
+	return false
+end
+
+-- você tem este talento/feitiço? (true, false ou nil = o jogo não diz)
+local function Knows(id)
+	local fns = {}
+	if C_SpellBook and C_SpellBook.IsSpellKnown then fns[#fns + 1] = C_SpellBook.IsSpellKnown end
+	if IsSpellKnown then fns[#fns + 1] = IsSpellKnown end
+	if #fns == 0 then return nil end
+	for _, fn in ipairs(fns) do
+		local ok, v = pcall(fn, id)
+		if ok and v == true then return true end
+	end
+	return false
+end
+
+-- já teve este buff alguma vez (então tem o talento)
+local function WasSeen(id)
+	for _, s in ipairs(Seen()) do
+		if s.id == id then return true end
+	end
+	return false
+end
+
+-- texto do feitiço no jogo (pede para carregar se ainda não veio)
+local function Desc(id)
+	if not (id and C_Spell and C_Spell.GetSpellDescription) then return nil end
+	local ok, d = pcall(C_Spell.GetSpellDescription, id)
+	if ok and type(d) == "string" and d ~= "" and not IsSecret(d) then return d:lower() end
+	if C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, id) end
+end
+
+-- das habilidades da sugestão, só as que o texto do buff/talento cita.
+-- Se o texto não cita nenhuma (texto genérico ou não carregou), fica a lista.
+local function Mentioned(p, spells)
+	local text = (Desc(p.aura) or "") .. " " .. (p.talent and Desc(p.talent) or "")
+	if text:match("^%s*$") then return spells, false end
+	local out = {}
+	for _, id in ipairs(spells) do
+		local n = SpellName(id)
+		if n and text:find(n:lower(), 1, true) then out[#out + 1] = id end
+	end
+	if #out == 0 then return spells, false end
+	return out, true
+end
+
+-- Sugestões para a sua classe e especialização. Aparece só quando:
+--   * o buff existe no seu jogo;
+--   * você tem o talento (ou o buff já apareceu para você);
+--   * alguma habilidade que ele melhora está nas suas barras (na sua patente);
+--   * você ainda não tem regra para esse buff.
+-- why = como foi conferido (para o /bugiganga sugestoes)
+function CD.Suggestions(all)
+	local _, class = UnitClass("player")
+	local spec = CurrentSpec()
+	local known = spec and Has(SPECS[class or ""], spec)
+	local onBar = {}
+	for _, id in ipairs(CD.BarSpells()) do
+		local n = SpellName(id)
+		if n and not onBar[n] then onBar[n] = id end
+	end
+	local have = {}
+	for _, r in ipairs(Rules()) do have[r.aura] = true end
+	local out = {}
+	local all_ = {}
+	for _, p in ipairs(PRESETS[class or ""] or {}) do all_[#all_ + 1] = p end
+	for _, id in ipairs(DOTS[class or ""] or {}) do all_[#all_ + 1] = { kind = "missing", aura = id, spells = { id } } end
+	for _, p in ipairs(all_) do
+		local e = { aura = p.aura, stacks = p.stacks or 1, auraName = SpellName(p.aura), spells = {}, kind = p.kind }
+		local fits = not known or not p.specs or Has(p.specs, spec)
+		local talent = true
+		if p.talent then
+			local k = Knows(p.talent)
+			talent = k ~= false or WasSeen(p.aura)
+		end
+		local used = {}
+		for _, sid in ipairs(p.spells) do
+			local n = SpellName(sid)
+			local barId = n and onBar[n]
+			if barId and not used[barId] then
+				used[barId] = true
+				e.spells[#e.spells + 1] = barId
+			end
+		end
+		local checked = false
+		if p.kind ~= "missing" then e.spells, checked = Mentioned(p, e.spells) end
+		e.ok = fits and talent and e.auraName ~= nil and not have[p.aura] and #e.spells > 0
+		e.why = ("spec %s, talento %s, texto %s, na barra %d"):format(fits and "ok" or "outra",
+			talent and "ok" or "não", checked and "confere" or "genérico", #e.spells)
+		if all then
+			out[#out + 1] = e
+		elseif e.ok then
+			have[p.aura] = true
+			out[#out + 1] = e
+		end
+	end
+	return out
+end
+
+local ROW_H = 34
+local MINI, MGAP = 28, 4
+
+-- uma linha: ícone do buff, nome e cargas, » , habilidades e um botão
+local function MakeRow(card, i, nSkills, nameW, right)
+	local r = CreateFrame("Frame", nil, card)
+	r:SetHeight(ROW_H - 4)
+	r:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -34 - (i - 1) * ROW_H)
+	r:SetPoint("TOPRIGHT", card, "TOPRIGHT", right, -34 - (i - 1) * ROW_H)
+	r.buff = SmallIcon(r, MINI)
+	r.buff:SetPoint("LEFT", 0, 0)
+	r.n = r.buff:CreateFontString(nil, "OVERLAY")
+	NumFont(r.n, 12)
+	r.n:SetPoint("BOTTOMRIGHT", -1, 2)
+	r.bname = UI.Label(r, "", "GameFontHighlightSmall")
+	r.bname:SetPoint("TOPLEFT", MINI + 6, -2)
+	r.bname:SetWidth(nameW)
+	r.bname:SetWordWrap(false)
+	r.bsub = UI.Label(r, "", "GameFontHighlightSmall", C.muted)
+	r.bsub:SetPoint("BOTTOMLEFT", MINI + 6, 2)
+	r.bsub:SetWidth(nameW)
+	r.bsub:SetWordWrap(false)
+	r.arrow = UI.Label(r, "»", "GameFontNormalLarge", C.gold)
+	r.arrow:SetPoint("LEFT", MINI + nameW + 12, 0)
+	r.skills = {}
+	for k = 1, nSkills do
+		local c = SmallIcon(r, MINI, BLUE)
+		c:SetPoint("LEFT", MINI + nameW + 30 + (k - 1) * (MINI + MGAP), 0)
+		c:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+				GameTooltip:AddLine(SpellName(self.id) or "?")
+			end
+			GameTooltip:Show()
+		end)
+		c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		r.skills[k] = c
+	end
+	r.more = UI.Label(r, "", "GameFontHighlightSmall", C.muted)
+	r.more:SetPoint("LEFT", r.skills[nSkills], "RIGHT", 4, 0)
+	r.buff:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+			GameTooltip:AddLine(SpellName(self.id) or "?")
+		end
+		GameTooltip:Show()
+	end)
+	r.buff:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	return r
+end
+
+local function FillRow(row, r, isSug)
+	row.buff.id = r.aura
+	row.buff.icon:SetTexture(r.auraIcon or SpellIcon(r.aura) or EX_BUFF)
+	row.n:SetText((r.stacks or 1) > 1 and tostring(r.stacks) or "")
+	row.bname:SetText(r.auraName or SpellName(r.aura) or ("#" .. tostring(r.aura)))
+	local miss = r.kind == "missing"
+	row.bsub:SetText(miss and L.BG_MISSING or (r.kind == "present" and L.BG_PRESENT)
+		or ((r.stacks or 1) > 1 and L.BG_STACKS:format(r.stacks) or L.BG_ACTIVE))
+	for k, c in ipairs(row.skills) do
+		local id = r.spells[k]
+		c.id = id
+		if id then
+			c.icon:SetTexture(SpellIcon(id) or EX_SKILL)
+			UI.Paint(c.edge, isSug and C.line or (miss and ORANGE or BLUE))
+			c:Show()
+		else
+			c:Hide()
+		end
+	end
+	row.more:SetText(#r.spells > #row.skills and ("+" .. (#r.spells - #row.skills)) or "")
+	row:Show()
+end
+
+NS.AddPage({
+	key = "buffglow", order = 46, title = L.BG_TAB, sub = L.BG_SUB, group = "combat",
+	icon = "Interface\\Icons\\Spell_Nature_Lightning", desc = L.BG_DESC,
+	build = function(body, f)
+		NS.HeaderSwitch(f, function() return D().buffGlow end, function(v)
+			D().buffGlow = v and true or false
+			Changed()
+		end)
+		CD.pageShown = function() return f:IsVisible() end
+
+		-- suas regras
+		local list = NS.CardAt(body, L.SEC_BG_RULES, 0, 214)
+		local empty = UI.Label(list, L.BG_EMPTY, "GameFontHighlightSmall", C.muted)
+		empty:SetPoint("TOPLEFT", 14, -40)
+		empty:SetPoint("RIGHT", list, "RIGHT", NS.PREV_R, 0)
+		local rows = {}
+		local function Row(i)
+			if rows[i] then return rows[i] end
+			local r = MakeRow(list, i, 5, 120, NS.PREV_R)
+			r.del = UI.Button(r, 60, 22, L.BG_REMOVE)
+			r.del:SetPoint("RIGHT", 0, 0)
+			r.del:SetScript("OnClick", function(self)
+				table.remove(Rules(), self.index)
+				Changed()
+			end)
+			rows[i] = r
+			return r
+		end
+		BuffPreview(list)
+
+		-- sugestões para você
+		local sug = NS.CardAt(body, L.SEC_BG_SUG, -224, 240)
+		local forWho = UI.Label(sug, "", "GameFontHighlightSmall", C.muted)
+		forWho:SetPoint("LEFT", sug.title, "RIGHT", 8, 0)
+		local none = UI.Label(sug, L.BG_SUG_NONE, "GameFontHighlightSmall", C.muted)
+		none:SetPoint("TOPLEFT", 14, -40)
+		none:SetPoint("RIGHT", sug, "RIGHT", -14, 0)
+		local hint = UI.Label(sug, L.BG_SUG_HINT, "GameFontHighlightSmall", C.muted)
+		hint:SetPoint("BOTTOMLEFT", 14, 12)
+		hint:SetPoint("RIGHT", sug, "RIGHT", -14, 0)
+		local srows = {}
+		local function SRow(i)
+			if srows[i] then return srows[i] end
+			local r = MakeRow(sug, i, 8, 170, -14)
+			r.use = UI.Button(r, 80, 22, L.BG_USE, "primary")
+			r.use:SetPoint("RIGHT", 0, 0)
+			r.use:SetScript("OnClick", function(self)
+				local s = self.sug
+				if s and not CD.AddRule(s.aura, s.stacks, s.spells, s.auraName, nil, s.kind) then NS.Print(L.BG_FULL) end
+				Changed()
+			end)
+			srows[i] = r
+			return r
+		end
+
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				if f:IsVisible() and not inCombat then CD.RecordSeen() end
+				local rules = Rules()
+				for i, r in ipairs(rules) do
+					local row = Row(i)
+					FillRow(row, r, false)
+					row.del.index = i
+				end
+				for i = #rules + 1, #rows do rows[i]:Hide() end
+				empty:SetShown(#rules == 0)
+
+				local sugs = CD.Suggestions()
+				local n = 0
+				for _, s in ipairs(sugs) do
+					if n >= 5 then break end
+					n = n + 1
+					local row = SRow(n)
+					FillRow(row, s, true)
+					row.use.sug = s
+				end
+				for i = n + 1, #srows do srows[i]:Hide() end
+				none:SetShown(n == 0)
+				local cname = UnitClass("player") or ""
+				local _, sname = CurrentSpec()
+				forWho:SetText(L.BG_FOR:format(sname and (cname .. " " .. sname) or cname))
+			end,
+		}
+	end,
+})
+
+-- o texto de um feitiço chegou: atualiza a aba (as sugestões dependem dele)
+local load = CreateFrame("Frame")
+pcall(load.RegisterEvent, load, "SPELL_DATA_LOAD_RESULT")
+load:SetScript("OnEvent", function()
+	if CD.pageShown and CD.pageShown() then NS.Refresh() end
+end)
+
+-- /bugiganga sugestoes: por que cada sugestão aparece (ou não)
+local function SugReport()
+	NS.Print(L.DIAG_SUG)
+	local spec, sname = CurrentSpec()
+	print(("   especialização: %s (%s)"):format(tostring(sname), tostring(spec)))
+	local list = CD.Suggestions(true)
+	if #list == 0 then print("   (nenhuma para a sua classe)") end
+	for _, e in ipairs(list) do
+		print(("   %s %s (%d): %s  -> %s"):format(e.ok and "|cff55ff55SIM|r" or "|cffff5555não|r",
+			tostring(e.auraName or e.aura), e.stacks, e.why, #e.spells > 0 and SpellNames(e.spells) or "-"))
+	end
+end
+NS.Slash = NS.Slash or {}
+NS.Slash.sugestoes = SugReport
+NS.Slash["sugestões"] = SugReport
+
+------------------------------------------------------------------------
+-- Barra de destaque: uma barra só com as habilidades que importam (as
+-- escolhidas em Habilidades e as das regras de Procs e DoTs), com o mesmo
+-- número e os mesmos brilhos. Só visual (o clique passa direto) ou
+-- clicável (botões seguros do jogo). Regra do jogo: botões clicáveis não
+-- podem ser mudados em combate, então mudanças feitas em luta esperam ela
+-- acabar.
+------------------------------------------------------------------------
+local hbar, mover
+local unlocked = false
+local pendingBar = false
+local BAR_MAX, BAR_GAP = 12, 4
+
+local function B() return D().bar end
+local function Locked() return InCombatLockdown and InCombatLockdown() end
+
+-- habilidades da barra, na ordem das suas barras de ação
+function CD.BarList()
+	local d = D()
+	local chosen = Chosen()
+	local out = {}
+	for _, id in ipairs(CD.BarSpells()) do
+		if (d.enabled and IsChosen(chosen, id)) or (d.buffGlow and RuleFor(id)) then
+			out[#out + 1] = id
+			if #out >= BAR_MAX then break end
+		end
+	end
+	-- buffs para lembrar: depois dos outros (o lado é escolhido na aba)
+	local nMain = #out
+	local rem = Reminders()
+	local have = {}
+	for _, id in ipairs(out) do have[id] = true end
+	for _, id in ipairs(CD.BarSpells()) do
+		if #out >= BAR_MAX then break end
+		if rem[id] and not have[id] then
+			have[id] = true
+			out[#out + 1] = id
+		end
+	end
+	return out, nMain
+end
+
+-- onde fica cada botão: os principais numa fileira e os lembretes ao lado
+-- (direita/esquerda, com um espacinho a mais) ou numa fileira embaixo/em
+-- cima, centralizada. Devolve { {x, y}, ... } (do canto de cima à
+-- esquerda, y para baixo), largura e altura.
+function CD.BarGeometry(nM, nR, S, G, at)
+	local function RowW(n) return n > 0 and (n * S + (n - 1) * G) or 0 end
+	local wM, wR = RowW(nM), RowW(nR)
+	local both = nM > 0 and nR > 0
+	local pos, W, H = {}, 0, S
+	if at == "below" or at == "above" then
+		local vgap = both and math.max(G, 4) or 0
+		W = math.max(wM, wR)
+		H = (nM > 0 and S or 0) + (nR > 0 and S or 0) + vgap
+		local yM = (at == "above" and both) and (S + vgap) or 0
+		local yR = (at == "below" and both) and (S + vgap) or 0
+		for i = 1, nM do pos[i] = { (W - wM) / 2 + (i - 1) * (S + G), yM } end
+		for j = 1, nR do pos[nM + j] = { (W - wR) / 2 + (j - 1) * (S + G), yR } end
+	else
+		local sep = both and (math.max(G, 4) + math.max(4, math.floor(S / 4))) or 0
+		W = wM + sep + wR
+		local xM = at == "left" and (wR + sep) or 0
+		local xR = at == "left" and 0 or (wM + sep)
+		for i = 1, nM do pos[i] = { xM + (i - 1) * (S + G), 0 } end
+		for j = 1, nR do pos[nM + j] = { xR + (j - 1) * (S + G), 0 } end
+	end
+	return pos, math.max(W, S), math.max(H, S)
+end
+
+local function SavePos()
+	local cx, cy = hbar:GetCenter()
+	local ux, uy = UIParent:GetCenter()
+	if cx and ux then
+		local k = (hbar:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+		B().x = math.floor(cx * k - ux + 0.5)
+		B().y = math.floor(cy * k - uy + 0.5)
+	end
+end
+
+local function BarFrame()
+	if hbar then return hbar end
+	hbar = CreateFrame("Frame", "BugigangaHighlightBar", UIParent, "SecureHandlerStateTemplate")
+	hbar:SetSize(BAR_GAP, BAR_GAP)
+	hbar:SetMovable(true)
+	hbar:SetClampedToScreen(true)
+	hbar:SetFrameStrata("MEDIUM")
+	-- moldura para arrastar (só aparece destravada)
+	mover = CreateFrame("Frame", nil, hbar)
+	mover:SetPoint("TOPLEFT", -6, 22)
+	mover:SetPoint("BOTTOMRIGHT", 6, -6)
+	mover:SetFrameLevel(hbar:GetFrameLevel() + 40)
+	UI.Box(mover, C.gold, { 0, 0, 0, 0.35 })
+	local tip = UI.Label(mover, L.HB_MOVE_HINT, "GameFontHighlightSmall", C.gold)
+	tip:SetPoint("TOP", 0, -4)
+	mover:EnableMouse(true)
+	mover:RegisterForDrag("LeftButton")
+	mover:SetScript("OnDragStart", function()
+		if not Locked() then hbar:StartMoving() end
+	end)
+	mover:SetScript("OnDragStop", function()
+		hbar:StopMovingOrSizing()
+		SavePos()
+		CD.LayoutBar()
+	end)
+	mover:SetScript("OnMouseUp", function(_, button)
+		if button == "RightButton" then CD.UnlockBar(false) end
+	end)
+	mover:Hide()
+	return hbar
+end
+
+local function BarButton(i)
+	local b = barButtons[i]
+	if b then return b end
+	b = CreateFrame("Button", "BugigangaHighlightBarButton" .. i, hbar, "SecureActionButtonTemplate")
+	if not pcall(b.RegisterForClicks, b, "AnyUp", "AnyDown") then pcall(b.RegisterForClicks, b, "AnyUp") end
+	b:SetAttribute("type", "spell")
+	b.tioBar = true
+	-- camada do alcance: tudo que se vê do botão fica dentro dela
+	b.vis = CreateFrame("Frame", nil, b)
+	b.vis:SetAllPoints()
+	b.art = CreateFrame("Frame", nil, b.vis)
+	b.art:SetAllPoints()
+	UI.Box(b.art, { 0, 0, 0, 1 }, { 0, 0, 0, 1 })
+	b.icon = b.art:CreateTexture(nil, "ARTWORK")
+	b.icon:SetPoint("TOPLEFT", 1, -1)
+	b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	local hl = b:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+	hl:SetBlendMode("ADD")
+	hl:SetAllPoints(b.icon)
+	b:SetScript("OnEnter", function(self)
+		if not self.tioSpell then return end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.tioSpell) then
+			GameTooltip:AddLine(SpellName(self.tioSpell) or "?")
+		end
+		local o = overlays[self]
+		if self.tioRemind and o and o.remUnit == "target" and o.remHas == false then
+			GameTooltip:AddLine(L.HB_REMIND_TARGET:format(UnitName("target") or "?"), 1, 0.6, 0.2)
+		end
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	barButtons[i] = b
+	return b
+end
+
+local function Visibility(state)
+	if RegisterStateDriver then
+		RegisterStateDriver(hbar, "visibility", state)
+	elseif state == "hide" then
+		hbar:Hide()
+	else
+		hbar:Show()
+	end
+end
+
+-- monta a barra (fora de combate); em combate, deixa para depois
+function CD.LayoutBar()
+	if not NS.db then return end
+	if Locked() then
+		pendingBar = true
+		Map()
+		return
+	end
+	pendingBar = false
+	local d = B()
+	if not d.enabled then
+		if hbar then
+			Visibility("hide")
+			mover:Hide()
+			unlocked = false
+		end
+		for _, b in ipairs(barButtons) do
+			b.tioSpell, b.tioRemind = nil, nil
+			b:Hide()
+		end
+		Map()
+		return
+	end
+	BarFrame()
+	local list, nMain = CD.BarList()
+	local S = math.max(24, math.min(96, tonumber(d.size) or 44))
+	local GAP = math.max(0, math.min(20, tonumber(d.gap) or BAR_GAP))
+	local pos, W, H = CD.BarGeometry(nMain, #list - nMain, S, GAP, d.remindAt)
+	for i, id in ipairs(list) do
+		local b = BarButton(i)
+		b:SetSize(S, S)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", hbar, "TOPLEFT", pos[i][1], -pos[i][2])
+		b:SetAttribute("spell", id)
+		b.tioSpell = id
+		b.tioRemind = Reminders()[id] and true or nil
+		b.icon:SetTexture(SpellIcon(id) or "Interface\\Icons\\INV_Misc_QuestionMark")
+		local click = d.click == true or (d.click == "buffs" and b.tioRemind == true)
+		b:EnableMouse(click)
+		b.tioMouse = click
+		b:Show()
+	end
+	for i = #list + 1, #barButtons do
+		barButtons[i].tioSpell, barButtons[i].tioRemind = nil, nil
+		barButtons[i]:Hide()
+	end
+	-- destravada e vazia: mostra o espaço de 4 botões para poder posicionar
+	if #list == 0 then W, H = unlocked and (4 * S + 3 * GAP) or S, S end
+	hbar:SetSize(W, H)
+	hbar:ClearAllPoints()
+	hbar:SetPoint("CENTER", UIParent, "CENTER", d.x or 0, d.y or -190)
+	if unlocked then
+		Visibility("show")
+	elseif #list == 0 then
+		Visibility("hide")
+	elseif d.when == "combat" then
+		Visibility("[combat] show; hide")
+	else
+		Visibility("show")
+	end
+	mover:SetShown(unlocked)
+	Map()
+end
+
+function CD.UnlockBar(v)
+	if Locked() then
+		NS.Print(L.HB_NOCOMBAT)
+		return
+	end
+	if v and not B().enabled then
+		NS.Print(L.HB_OFF)
+		return
+	end
+	unlocked = v and true or false
+	CD.LayoutBar()
+	NS.Refresh()
+end
+function CD.BarUnlocked() return unlocked end
+
+-- peça do modo de edição: a barra inteira (vazia: o espaço de 4 botões)
+if NS.Movers then
+	NS.Movers.Register({
+		key = "hbar", name = L.MV_HBAR, order = 50,
+		active = function() return B().enabled == true end,
+		frame = function() return BarFrame() end,
+		size = function()
+			local d = B()
+			local S = math.max(24, math.min(96, tonumber(d.size) or 44))
+			local G = math.max(0, math.min(20, tonumber(d.gap) or BAR_GAP))
+			if #CD.BarList() == 0 then return 4 * S + 3 * G, S end
+			return nil
+		end,
+		get = function()
+			local d = B()
+			return d.x or 0, d.y or -190
+		end,
+		set = function(x, y)
+			B().x, B().y = x, y
+			CD.LayoutBar()
+		end,
+		reset = function()
+			B().x, B().y = 0, -190
+			CD.LayoutBar()
+		end,
+	})
+end
+
+-- terminou o combate: aplica o que mudou durante a luta
+local barEv = CreateFrame("Frame")
+pcall(barEv.RegisterEvent, barEv, "PLAYER_REGEN_ENABLED")
+barEv:SetScript("OnEvent", function()
+	if pendingBar then CD.LayoutBar() end
+end)
+
+-- botão de teste: liga os brilhos de teste e pisca a barra
+function CD.TestBar()
+	if not B().enabled then
+		NS.Print(L.HB_OFF)
+		return
+	end
+	CD.Test()
+	CD.AuraTest()
+	if hbar and hbar:IsShown() then NS.Ping(hbar) end
+end
+
+------------------------------------------------------------------------
+-- Ícones do exemplo da barra, do SEU personagem: 1 e 2 = habilidades da
+-- barra (ou das suas barras de ação); 3 = a de uma regra de proc; 4 = o
+-- efeito de uma regra "falta no alvo"; 5 = um buff para lembrar. Sem regra
+-- ainda: as sugestões da sua classe. Sem nada: ícone neutro.
+------------------------------------------------------------------------
+function CD.PreviewIcons()
+	local Q = "Interface\\Icons\\INV_Misc_QuestionMark"
+	local used = {}
+	local function Icon(id)
+		if not id or used[id] then return nil end
+		local ok, tex = pcall(SpellIcon, id)
+		if ok and tex and not IsSecret(tex) then
+			used[id] = true
+			return tex
+		end
+	end
+	local _, class = UnitClass("player")
+	local presets = PRESETS[class or ""] or {}
+	local function FromRules(kind)
+		for _, r in ipairs(Rules()) do
+			if r.kind == kind then
+				if kind == "missing" then
+					local tex = r.auraIcon or Icon(r.aura)
+					if tex then return tex end
+				else
+					for _, s in ipairs(r.spells or {}) do
+						local tex = Icon(s)
+						if tex then return tex end
+					end
+				end
+			end
+		end
+		for _, r in ipairs(presets) do
+			if r.kind == kind then
+				local tex = kind == "missing" and Icon(r.aura) or Icon(r.spells and r.spells[1])
+				if tex then return tex end
+			end
+		end
+	end
+	local out = {}
+	out[3] = FromRules(nil)
+	out[4] = FromRules("missing")
+	-- lembrete: um buff escolhido para lembrar (ou um que dá para lembrar)
+	for id in pairs(Reminders()) do
+		out[5] = Icon(id)
+		if out[5] then break end
+	end
+	if not out[5] and CD.RemindCandidates then
+		local ok, list = pcall(CD.RemindCandidates)
+		if ok and type(list) == "table" then
+			for _, x in ipairs(list) do
+				out[5] = Icon(type(x) == "table" and (x.id or x.spell) or x)
+				if out[5] then break end
+			end
+		end
+	end
+	-- 1 e 2: o que está na barra; se não, as suas barras de ação
+	local okL, main = pcall(CD.BarList)
+	local pool = {}
+	for _, id in ipairs(okL and main or {}) do pool[#pool + 1] = id end
+	for _, id in ipairs(CD.BarSpells()) do pool[#pool + 1] = id end
+	for _, k in ipairs({ 1, 2 }) do
+		for _, id in ipairs(pool) do
+			out[k] = Icon(id)
+			if out[k] then break end
+		end
+	end
+	for i = 1, 5 do out[i] = out[i] or Q end
+	return out
+end
+
+------------------------------------------------------------------------
+-- Exemplo: uma barrinha de 4 botões: pronta (dourado), contando, proc
+-- (azul) e DoT faltando (laranja). Mostra se o clique usa ou só passa.
+------------------------------------------------------------------------
+local function BarPreview(card)
+	local p = UI.Preview(card)
+	local cells = {}
+	local icons = CD.PreviewIcons()
+	local colors = { GOLD, nil, BLUE, ORANGE, ORANGE }
+	local N = #icons
+	for i = 1, N do
+		local c = CreateFrame("Frame", nil, p)
+		UI.Box(c, { 0, 0, 0, 1 }, { 0, 0, 0, 1 })
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetPoint("TOPLEFT", 1, -1)
+		c.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		c.icon:SetTexture(icons[i])
+		c.shade = UI.Tex(c, "OVERLAY", { 0, 0, 0, 0.6 })
+		c.shade:SetPoint("BOTTOMLEFT", 1, 1)
+		c.shade:SetPoint("BOTTOMRIGHT", -1, 1)
+		c.num = c:CreateFontString(nil, "OVERLAY")
+		NumFont(c.num, 14)
+		c.num:SetPoint("CENTER")
+		c.gl = CreateFrame("Frame", nil, c)
+		c.gl:SetAllPoints()
+		if colors[i] then c.g = CD.MakeGlow(c.gl, colors[i]) end
+		cells[i] = c
+	end
+	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	info:SetPoint("TOP", 0, -108)
+	local hand = p:CreateTexture(nil, "OVERLAY", nil, 7)
+	hand:SetTexture("Interface\\Cursor\\Point")
+	hand:SetSize(20, 20)
+	local t, again = 0, 0
+	p:SetScript("OnUpdate", function(_, e)
+		t = (t + e) % 6
+		-- os ícones seguem as suas barras e regras (confere de vez em quando)
+		again = again - e
+		if again <= 0 then
+			again = 2
+			local now = CD.PreviewIcons()
+			for i, c in ipairs(cells) do c.icon:SetTexture(now[i]) end
+		end
+		local d = B()
+		-- tamanho e espaço proporcionais aos de verdade (cabendo no quadro)
+		local S = math.floor((d.size or 44) * 0.55)
+		local G = math.floor((d.gap or 4) * 0.55)
+		-- 4 botões e o lembrete (5º) no lado escolhido
+		local _, W0 = CD.BarGeometry(N - 1, 1, S, G, d.remindAt)
+		local k = math.min(1, 176 / W0)
+		S, G = math.max(14, math.floor(S * k)), math.floor(G * k)
+		local pos, W, H = CD.BarGeometry(N - 1, 1, S, G, d.remindAt)
+		local now = GetTime()
+		for i, c in ipairs(cells) do
+			c:SetSize(S, S)
+			c:ClearAllPoints()
+			c:SetPoint("TOPLEFT", p, "TOP", -W / 2 + pos[i][1], -66 + H / 2 - pos[i][2])
+			if c.g then
+				CD.SizeGlow(c.g, S)
+				CD.PulseGlow(c.g, now)
+			end
+		end
+		-- 2º botão contando a recarga (apagado ou sumido, se escolhido)
+		local left = 6 - t
+		local b2 = cells[2]
+		b2.shade:SetHeight((S - 2) * left / 6)
+		b2.num:SetText(D().numbers and tostring(math.ceil(left)) or "")
+		b2:SetAlpha(d.cdLook == "hide" and 0 or d.cdLook == "dim" and 0.3 or 1)
+		-- proc e DoT: só aparecem quando acendem (metade do tempo, no desenho)
+		local lit = t % 3 < 1.6
+		cells[3]:SetAlpha((d.procs == "lit" and not lit) and 0 or 1)
+		cells[4]:SetAlpha((d.procs == "lit" and lit) and 0 or 1)
+		-- buff para lembrar: só aparece (brilhando) quando você está sem
+		cells[5]:SetAlpha(t % 6 < 3 and 1 or 0)
+		cells[1].gl:SetShown(D().glow)
+		-- 1º botão: o alvo "se afasta" em parte do tempo (longe do alcance)
+		local far = t % 6 >= 3.6 and t % 6 < 5.4
+		cells[1]:SetAlpha(far and (d.rangeLook == "hide" and 0 or d.rangeLook == "dim" and 0.3 or 1) or 1)
+		-- a mãozinha clica no 1º botão (usa tudo) ou no buff (só os buffs)
+		local target = d.click == "buffs" and cells[5] or cells[1]
+		local show = d.click == true or (d.click == "buffs" and t % 6 < 3)
+		hand:ClearAllPoints()
+		hand:SetPoint("TOPLEFT", target, "CENTER", 2, -2)
+		hand:SetShown(show and (t % 2 < 1.2))
+		cells[1].icon:SetAlpha((d.click == true and t % 2 < 0.25) and 0.5 or 1)
+		info:SetText(d.click == true and L.PV_HB_CLICK or (d.click == "buffs" and L.PV_HB_BUFFS) or L.PV_HB_VIEW)
+	end)
+	UI.PreviewButton(p, L.PV_HB_TEST, CD.TestBar)
+end
+
+------------------------------------------------------------------------
+-- Aba Barra de destaque
+------------------------------------------------------------------------
+NS.AddPage({
+	key = "hbar", order = 47, title = L.HB_TAB, sub = L.HB_SUB, group = "combat", short = L.HB_SHORT,
+	icon = "Interface\\Icons\\INV_Misc_Spyglass_03", desc = L.HB_DESC,
+	build = function(body, f)
+		NS.HeaderSwitch(f, function() return B().enabled end, function(v)
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			B().enabled = v and true or false
+			if not v then unlocked = false end
+			CD.LayoutBar()
+			NS.Refresh()
+		end)
+
+		local function Changed2()
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			CD.Refresh()
+			NS.Refresh()
+		end
+
+		-- como funciona: escolhas com o rótulo à esquerda
+		local how = NS.CardAt(body, L.SEC_HB, 0, 214)
+		local function ChipRow(y, label, w, options, key)
+			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
+			UI.Chips(how, 100, y, w, options,
+				function() return B()[key] end,
+				function(v)
+					B()[key] = v
+					Changed2()
+				end)
+		end
+		ChipRow(-36, L.HB_CLICK, 108, { { false, L.HB_VISUAL }, { "buffs", L.HB_BUFFS }, { true, L.HB_USE } }, "click")
+		ChipRow(-68, L.HB_WHEN, 150, { { "always", L.HB_ALWAYS }, { "combat", L.HB_COMBAT } }, "when")
+		ChipRow(-100, L.HB_CD, 100, { { "normal", L.HB_CD_NORMAL }, { "dim", L.HB_CD_DIM }, { "hide", L.HB_CD_HIDE } }, "cdLook")
+		ChipRow(-132, L.HB_PROCS, 150, { { "always", L.HB_PROCS_ALWAYS }, { "lit", L.HB_PROCS_LIT } }, "procs")
+		ChipRow(-164, L.HB_RANGE, 100, { { "normal", L.HB_CD_NORMAL }, { "dim", L.HB_CD_DIM }, { "hide", L.HB_CD_HIDE } }, "rangeLook")
+		BarPreview(how)
+
+		-- tamanho, espaço e o que aparece
+		local what = NS.CardAt(body, L.SEC_HB_WHAT, -224, 240)
+		local size = UI.Slider(what, L.HB_SIZE, 24, 96, 2,
+			function() return B().size end,
+			function(v)
+				B().size = v
+				CD.LayoutBar()
+			end,
+			function(v) return v .. " px" end)
+		size:SetPoint("TOPLEFT", 14, -36)
+		size:SetPoint("RIGHT", what, "CENTER", -12, 0)
+		local gap = UI.Slider(what, L.HB_GAP, 0, 20, 1,
+			function() return B().gap end,
+			function(v)
+				B().gap = v
+				CD.LayoutBar()
+			end,
+			function(v) return v .. " px" end)
+		gap:SetPoint("TOPLEFT", what, "TOP", 12, -36)
+		gap:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		local hint = UI.Label(what, L.HB_WHAT_HINT, "GameFontHighlightSmall", C.muted)
+		hint:SetPoint("TOPLEFT", 14, -90)
+		hint:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		local empty = UI.Label(what, L.HB_EMPTY, "GameFontHighlightSmall", C.muted)
+		empty:SetPoint("TOPLEFT", 14, -116)
+		empty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		-- lembrar buffs: clique no buff para ele entrar no fim da barra
+		local remLabel = UI.Label(what, L.HB_REMIND, "GameFontHighlightSmall", C.text)
+		remLabel:SetPoint("TOPLEFT", 14, -160)
+		-- de que lado da barra ficam
+		UI.Chips(what, 330, -154, 72, {
+			{ "right", L.HB_AT_RIGHT }, { "left", L.HB_AT_LEFT }, { "below", L.HB_AT_BELOW }, { "above", L.HB_AT_ABOVE },
+		}, function() return B().remindAt end, function(v)
+			B().remindAt = v
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			CD.LayoutBar()
+			NS.Refresh()
+		end)
+		local remEmpty = UI.Label(what, L.HB_REMIND_EMPTY, "GameFontHighlightSmall", C.muted)
+		remEmpty:SetPoint("TOPLEFT", 14, -182)
+		remEmpty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		local remCells = {}
+		local function RemCell(i)
+			local c = remCells[i]
+			if c then return c end
+			c = SmallIcon(what, 28)
+			c.check = UI.Tex(c, "OVERLAY", ORANGE)
+			c.check:SetSize(8, 8)
+			c.check:SetPoint("BOTTOMRIGHT", -2, 2)
+			c:SetScript("OnClick", function(self)
+				local rem = Reminders()
+				if rem[self.id] then rem[self.id] = nil else rem[self.id] = self.aura or true end
+				if Locked() then NS.Print(L.HB_NOCOMBAT) end
+				CD.LayoutBar()
+				NS.Refresh()
+			end)
+			c:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+					GameTooltip:AddLine(SpellName(self.id) or "?")
+				end
+				GameTooltip:AddLine(L.HB_REMIND_TIP, 1, 0.6, 0.2, true)
+				GameTooltip:Show()
+			end)
+			c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			remCells[i] = c
+			return c
+		end
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local list = CD.RemindCandidates()
+				local rem = Reminders()
+				for i, e in ipairs(list) do
+					local c = RemCell(i)
+					c.id, c.aura = e.id, e.aura
+					c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
+					local on = rem[e.id] and true or false
+					c.icon:SetDesaturated(not on)
+					c.icon:SetAlpha(on and 1 or 0.55)
+					UI.Paint(c.edge, on and ORANGE or C.line)
+					c.check:SetShown(on)
+					c:ClearAllPoints()
+					c:SetPoint("TOPLEFT", 14 + (i - 1) * 34, -178)
+					c:Show()
+				end
+				for i = #list + 1, #remCells do remCells[i]:Hide() end
+				remEmpty:SetShown(#list == 0)
+			end,
+		}
+		local note = UI.Label(what, L.HB_COMBAT_NOTE, "GameFontHighlightSmall", C.muted)
+		note:SetPoint("BOTTOMLEFT", 14, 12)
+		note:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		local cells = {}
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local list = CD.BarList()
+				local chosen = Chosen()
+				for i, id in ipairs(list) do
+					local c = cells[i]
+					if not c then
+						c = SmallIcon(what, 36)
+						c:SetScript("OnEnter", function(self)
+							GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+							if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+								GameTooltip:AddLine(SpellName(self.id) or "?")
+							end
+							GameTooltip:Show()
+						end)
+						c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+						cells[i] = c
+					end
+					c.id = id
+					c.icon:SetTexture(SpellIcon(id) or EX_SKILL)
+					local r = RuleFor(id)
+					UI.Paint(c.edge, (D().enabled and IsChosen(chosen, id)) and C.gold
+						or ((r and r.kind == "missing") or (not r and Reminders()[id])) and ORANGE or BLUE)
+					c:ClearAllPoints()
+					c:SetPoint("TOPLEFT", 14 + (i - 1) * 42, -116)
+					c:Show()
+				end
+				for i = #list + 1, #cells do cells[i]:Hide() end
+				empty:SetShown(#list == 0)
+			end,
+		}
+	end,
+})
+
+local prevLogin = NS.OnLogin
+NS.OnLogin = function()
+	if prevLogin then prevLogin() end
+	CountFont()
+	inCombat = InCombatLockdown and InCombatLockdown() or false
+	CD.RecordSeen()
+	CD.Refresh()
+end
+
+-- /bugiganga recargas: o que a Bugiganga vê nas barras
+local function Report()
+	NS.Print(L.DIAG_CD)
+	local ch = Chosen()
+	local shown = 0
+	for _, o in pairs(overlays) do if o:IsShown() then shown = shown + 1 end end
+	print(("   botões das barras: %d   |   habilidades nas barras: %d   |   escolhidas: %d   |   com número/brilho agora: %d"):format(
+		#Buttons(), #CD.BarSpells(), (function() local n = 0 for _ in pairs(ch) do n = n + 1 end return n end)(), shown))
+	print("   C_Spell.GetSpellCooldownDuration: " .. tostring(C_Spell and C_Spell.GetSpellCooldownDuration ~= nil))
+end
+
+-- /bugiganga buffs: como a Bugiganga está lendo cada regra agora
+local function BuffReport()
+	NS.Print(L.DIAG_BG)
+	local rules = Rules()
+	if #rules == 0 then print("   " .. L.BG_EMPTY) end
+	for i, r in ipairs(rules) do
+		local a = CD.AuraAlpha(r)
+		local secret = "?"
+		if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
+			local ok, v = pcall(C_Secrets.ShouldSpellAuraBeSecret, r.aura)
+			secret = ok and tostring(v) or "erro"
+		end
+		print(("   %d. %s (%s, %d) -> %s: %s, brilho=%s, buff secreto em combate=%s"):format(i,
+			tostring(r.auraName), tostring(r.aura), r.stacks or 1, CD.SpellNames(r.spells),
+			tostring(lastRead[r]), IsSecret(a) and "secreto" or tostring(a), secret))
+	end
+	for i, r in ipairs(rules) do
+		if not r.kind then
+			local o = {}
+			for _, sid in ipairs(r.spells) do o[#o + 1] = tostring(SpellName(sid)) .. "=" .. (NativeProc(sid) and "SIM" or "não") end
+			print(("   %d. proc avisado pelo jogo agora: %s"):format(i, table.concat(o, ", ")))
+		end
+	end
+	for i, r in ipairs(rules) do
+		if not r.kind then
+			local lv = "?"
+			if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
+				local ok, v = pcall(C_Secrets.GetSpellAuraSecrecy, r.aura)
+				local names = {}
+				if Enum and Enum.SecrecyLevel then
+					for k, n in pairs(Enum.SecrecyLevel) do names[n] = k end
+				end
+				lv = ok and tostring(names[v] or v) or "erro"
+			end
+			local using, on = 0, 0
+			for _, o in pairs(overlays) do
+				if o.rule == r and o:IsShown() then
+					on = on + 1
+					if o.native then using = using + 1 end
+				end
+			end
+			print(("   %d. segredo do buff: %s | botões com leitura do jogo: %d de %d"):format(i, lv, using, on))
+		end
+	end
+	local st, why = Native.State()
+	print(("   quadro do jogo (AuraContainer): %s (%s)%s"):format(st == nil and "ainda não usado" or (st and "SIM" or "NÃO"),
+		tostring(why), nativePending and " | mudança esperando o combate acabar" or ""))
+	for id in pairs(Reminders()) do
+		local has = CD.HasBuff(id)
+		print(("   lembrete %s: %s"):format(tostring(SpellName(id) or id),
+			has == nil and "o jogo escondeu (escurece pelo quadro do jogo)" or (has and "você tem" or "FALTA")))
+	end
+	if CD.ArtCount then
+		local art = NS.db.cooldowns.art
+		print(("   desenhos na tela: %s | pedaços ligados ao jogo: %d"):format(art and art.enabled and "ligado" or "desligado",
+			CD.ArtCount()))
+	end
+	if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+		local ok, v = pcall(C_Secrets.ShouldAurasBeSecret)
+		print("   buffs escondidos agora: " .. (ok and (IsSecret(v) and "(secreto)" or tostring(v)) or "erro"))
+	end
+	print("   avisos de proc do jogo (últimos): " .. (#procLog > 0 and table.concat(procLog, " | ") or "nenhum ainda"))
+	print("   em combate: " .. tostring(InCombatLockdown and InCombatLockdown() or false))
+	print("   C_CurveUtil.CreateCurve: " .. tostring(C_CurveUtil and C_CurveUtil.CreateCurve ~= nil))
+	local spec, sname = CD.CurrentSpec()
+	print(("   especialização: %s (%s)   |   sugestões agora: %d"):format(tostring(sname), tostring(spec), #CD.Suggestions()))
+end
+NS.Slash = NS.Slash or {}
+NS.Slash.recargas = Report
+NS.Slash.cooldowns = Report
+NS.Slash.buffs = BuffReport
+
+-- /bugiganga alvo: os efeitos que a Bugiganga enxerga no seu alvo
+local function TargetReport()
+	NS.Print(L.DIAG_TARGET)
+	if not (UnitExists and UnitExists("target")) then
+		print("   (sem alvo)")
+		return
+	end
+	local U = C_UnitAuras
+	if not (U and U.GetAuraDataByIndex) then
+		print("   C_UnitAuras.GetAuraDataByIndex não existe")
+		return
+	end
+	local n = 0
+	for i = 1, 40 do
+		local ok, a = pcall(U.GetAuraDataByIndex, "target", i, "HARMFUL")
+		if not ok then
+			print("   erro ao ler: " .. tostring(a))
+			break
+		end
+		if a == nil then break end
+		n = n + 1
+		local okF, line = pcall(function()
+			local function V(v) return IsSecret(v) and "(secreto)" or tostring(v) end
+			return ("   %d. %s  #%s  de: %s  meu: %s"):format(i, V(a.name), V(a.spellId), V(a.sourceUnit),
+				V(a.isFromPlayerOrPlayerPet))
+		end)
+		print(okF and line or ("   %d. (não deu para ler)"):format(i))
+	end
+	if n == 0 then print("   (nenhum efeito negativo no alvo)") end
+	for _, r in ipairs(Rules()) do
+		if r.kind then
+			local name = r.auraName or SpellName(r.aura)
+			local has, how = TargetHasMine(name or "?", r.aura)
+			local okP, direct = pcall(U.GetAuraDataBySpellName or function() end, "target", name, "HARMFUL|PLAYER")
+			print(("   regra %s: %s (%s) | busca direta 'só os meus': %s"):format(tostring(name), tostring(has), how,
+				okP and (direct ~= nil and "achou" or "vazio") or "erro"))
+		end
+	end
+	print("   em combate: " .. tostring(InCombatLockdown and InCombatLockdown() or false))
+end
+NS.Slash.alvo = TargetReport
+NS.Slash.target = TargetReport
