@@ -855,7 +855,14 @@ do
 	end)
 end
 
-local function Plan(from, to)
+-- trecho a pé que a estrada mostrou ser bem mais longo (montanha no meio):
+-- origem>destino -> tempo pela estrada
+local function PairKey(a, b)
+	local F = math.floor
+	return tostring(a.c) .. ":" .. F(a.x) .. "," .. F(a.y) .. ">" .. tostring(b.c) .. ":" .. F(b.x) .. "," .. F(b.y)
+end
+
+local function Plan(from, to, pen)
 	local speed = RunSpeed()
 	from.kind, to.kind = "start", "dest"
 	local nodes = { from, to }
@@ -914,6 +921,9 @@ local function Plan(from, to)
 				if a.c == b.c then
 					cost, how = WalkCost(a, b, speed)
 					mode = "walk"
+					-- em linha reta passava por dentro da montanha: vale o tempo pela estrada
+					local p = pen and not how and pen[PairKey(a, b)]
+					if p and p > cost then cost = p end
 					if a.kind == "taxi" and b.kind == "taxi" then
 						local fly = Dist(a.x, a.y, b.x, b.y) * FLY_BENT / FLY_SPEED + FLY_EXTRA
 						local learned = FlightTimes()[tostring(a.id) .. "-" .. tostring(b.id)]
@@ -1221,7 +1231,7 @@ local function PlayerMap()
 end
 T._Walled = Walled
 
-local function RoadPath(c, ax, ay, bx, by, facing)
+local function RoadPath(c, ax, ay, bx, by, facing, anyLength)
 	local straight = Dist(ax, ay, bx, by)
 	local g = RoadGraph(c)
 	local la = g and LayerAt(c, ax, ay, PlayerHint(c, ax, ay)) or 0
@@ -1277,7 +1287,7 @@ local function RoadPath(c, ax, ay, bx, by, facing)
 		end
 		pts[#pts + 1], pts[#pts + 2] = qbx, qby
 		pts[#pts + 1], pts[#pts + 2] = bx, by
-		if PathLen(pts) > straight * longer then return nil end
+		if not anyLength and PathLen(pts) > straight * longer then return nil end
 		return pts, (pa.d + pb.d) * STRAIGHT + roadLen * ROAD
 	end
 	local bestPts, bestCost
@@ -1291,15 +1301,17 @@ local function RoadPath(c, ax, ay, bx, by, facing)
 	return bestPts, bestCost, inCity
 end
 T.RoadPath = RoadPath
-function T.ResetRoads() roadGraph = {} end
+function T.ResetRoads() roadGraph = {}; if T._ResetWalls then T._ResetWalls() end end
 
 -- trechos a pé do plano: pela estrada quando der (o caminho gravado por
 -- você continua valendo se for mais curto)
-local function AddRoads(legs)
+local function AddRoads(legs, pen)
 	for _, leg in ipairs(legs) do
 		if leg.mode == "walk" and leg.from and leg.to and leg.from.c == leg.to.c then
 			local face = leg.from.kind == "start" and Facing() or nil
-			local pts, cost = RoadPath(leg.from.c, leg.from.x, leg.from.y, leg.to.x, leg.to.y, face)
+			-- montanha no meio (a reta não serve): vai pela estrada, mesmo dando a volta
+			local wall = pen and pen[PairKey(leg.from, leg.to)] and true or nil
+			local pts, cost = RoadPath(leg.from.c, leg.from.x, leg.from.y, leg.to.x, leg.to.y, face, wall)
 			local mine = leg.how and leg.how.path and PathLen(leg.how.path)
 			if pts and not (mine and mine < PathLen(pts)) then
 				leg.how = { path = pts, from = 1, road = true }
@@ -1307,11 +1319,53 @@ local function AddRoads(legs)
 		end
 	end
 end
+-- A linha reta atravessa montanhas (de Altaforja ao Porto de Menethil a reta
+-- dá ~1.100 jardas; pela estrada, passando por Loch Modan, quase 4 mil). Cada
+-- trecho a pé escolhido é conferido na estrada: se ela dá mais que o dobro da
+-- reta, o trecho passa a custar o tempo pela estrada e o plano é refeito
+-- (aí o voo ou outro caminho pode ganhar). O caminho gravado por você vale
+-- como está (você andou por ele).
+local ROAD_WALL = 2.0
+local ROAD_ROUNDS = 8    -- refaz o plano até os trechos a pé estarem conferidos
+local ROAD_BUDGET = 60   -- ms no máximo conferindo (não trava o jogo)
+-- conferidos guardam a distância pela estrada (jardas); false = a reta serve.
+-- Vale entre um plano e outro (os mestres de voo e portos não mudam de lugar)
+local wallCache, wallCount = {}, 0
+function T._ResetWalls() wallCache, wallCount = {}, 0 end
 do
 	local planRaw = Plan
 	Plan = function(from, to)
-		local legs, total = planRaw(from, to)
-		if legs then AddRoads(legs) end
+		local speed = RunSpeed()
+		local pen = {}
+		local clock = rawget(_G, "debugprofilestop")
+		local t0 = clock and clock()
+		local legs, total
+		for _ = 1, ROAD_ROUNDS do
+			legs, total = planRaw(from, to, pen)
+			if not legs then break end
+			local more = false
+			for _, leg in ipairs(legs) do
+				local a, b = leg.from, leg.to
+				if leg.mode == "walk" and not leg.how and a and b and a.c == b.c then
+					local k = PairKey(a, b)
+					if pen[k] == nil then
+						local road = wallCache[k]
+						if road == nil then
+							road = false
+							local ok, pts, rc = pcall(RoadPath, a.c, a.x, a.y, b.x, b.y, nil, true)
+							if ok and pts and rc and PathLen(pts) > Dist(a.x, a.y, b.x, b.y) * ROAD_WALL then road = rc end
+							if wallCount > 500 then wallCache, wallCount = {}, 0 end
+							wallCache[k], wallCount = road, wallCount + 1
+						end
+						pen[k] = road and road / speed or false
+						if pen[k] and pen[k] > (leg.secs or 0) then more = true end
+					end
+				end
+			end
+			if not more then break end
+			if t0 and clock() - t0 > ROAD_BUDGET then break end
+		end
+		if legs then AddRoads(legs, pen) end
 		return legs, total
 	end
 end
