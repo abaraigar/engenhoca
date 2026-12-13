@@ -167,6 +167,12 @@ NS.DEFAULTS.ctext.anim = false       -- quem desenha: false = o jogo, true = a E
 NS.DEFAULTS.ctext.animStyle = "arc"  -- "arc" (em arco) | "bounce" (quicam) | "pop" (estouram) | "up" (sobem)
 NS.DEFAULTS.ctext.animScale = 1
 NS.DEFAULTS.ctext.others = false     -- números dos outros (grupo) no seu alvo: menores e cinza
+-- texto sobre você (meio da tela) no estilo Animado: o mesmo motor
+NS.DEFAULTS.ctext.selfAnim = false
+NS.DEFAULTS.ctext.selfShow = true
+NS.DEFAULTS.ctext.selfMiss = true
+NS.DEFAULTS.ctext.selfCombat = true
+NS.DEFAULTS.ctext.selfDir = 1        -- 1 sobe | 2 desce | 3 em arco
 local TARGET_CVARS = {
 	dmg = { "floatingCombatTextCombatDamage" },
 	heal = { "floatingCombatTextCombatHealing" },
@@ -207,6 +213,28 @@ function CT.SetAnim(on)
 		D().animSaved = nil
 		D().anim = false
 	end
+end
+
+-- texto sobre você: Animado desliga o do jogo (guarda como estava e devolve)
+local SELF_CV = "enableFloatingCombatText"
+function CT.SelfAnim() return NS.db ~= nil and D().selfAnim == true end
+function CT.SetSelfAnim(on)
+	on = on and true or false
+	if on == CT.SelfAnim() then return end
+	if on then
+		D().selfSaved = Get(SELF_CV)
+		D().selfShow = On(SELF_CV)
+		D().selfMiss = On("floatingCombatTextDodgeParryMiss")
+		D().selfCombat = On("floatingCombatTextCombatState")
+		D().selfDir = Num("floatingCombatTextFloatMode") or 1
+		Set(SELF_CV, 0)
+		D().selfAnim = true
+	else
+		if D().selfSaved ~= nil then Set(SELF_CV, D().selfSaved) end
+		D().selfSaved = nil
+		D().selfAnim = false
+	end
+	SelfTextChanged()
 end
 
 -- cor por escola de magia (física branca, sagrado amarelo, fogo laranja...)
@@ -257,6 +285,13 @@ end
 local function Spring(t, a, k, w)
 	return 1 + (a - 1) * math.exp(-k * t) * math.cos(w * t)
 end
+-- texto sobre você: um pouco acima do meio da tela (em cima do personagem)
+local function SelfOrigin()
+	local w, h = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
+	return w / 2, h / 2 + 40
+end
+local SELF_STYLE = { [1] = "sup", [2] = "sdown", [3] = "sarc" }
+CT.SELF_STYLE = SELF_STYLE
 local function Pos(n, t)
 	local st, d = n.style, n.dir
 	local exp = math.exp
@@ -268,6 +303,10 @@ local function Pos(n, t)
 	end
 	-- todos nascem com um "pulo" de tamanho (pequeno -> grande -> normal)
 	local pop = Spring(t, 0.35, 9, 20)
+	-- sobre você: sobem, descem ou fazem um arco (dano para um lado, cura para o outro)
+	if st == "sup" then return n.jx or 0, 70 * t, pop end
+	if st == "sdown" then return n.jx or 0, -70 * t, pop end
+	if st == "sarc" then return d * 60 * t, 115 * t - 105 * t * t, pop end
 	if st == "up" then return d * 6, 90 * t, pop end
 	if st == "pop" then
 		-- explodem para fora e freiam; nascem bem grandes
@@ -330,37 +369,46 @@ local function NumText(v)
 	return v
 end
 -- mostra um número: kind = "dmg" | "heal" | "miss"
-function CT.Spawn(amount, kind, crit, school, icon, other)
+-- kind: "dmg" | "heal" | "miss" (sobre o alvo); "hurt" | "heal" | "miss" | "state" com self = true
+function CT.Spawn(amount, kind, crit, school, icon, other, self)
 	if not NS.db then return end
 	local f = Num1()
 	local size = crit and 20 or 16
 	SafeFont(f.text, FontPath(), size, "THICKOUTLINE")
 	local col
-	if kind == "heal" then col = { 0.35, 1, 0.35 }
+	if kind == "state" then col = type(school) == "table" and school or { 1, 1, 1 }
+	elseif kind == "hurt" then col = { 1, 0.25, 0.2 }
+	elseif kind == "heal" then col = { 0.35, 1, 0.35 }
 	elseif kind == "miss" then col = { 0.75, 0.75, 0.75 }
 	else col = (Plain(school) and SCHOOL[school]) or SCHOOL[1] end
-	if crit and kind ~= "heal" then col = { 1, 0.85, 0.25 } end
+	if crit and kind ~= "heal" and kind ~= "hurt" and kind ~= "state" then col = { 1, 0.85, 0.25 } end
 	-- de outro jogador: cinza (não confunde com os seus)
 	if other then col = { 0.62, 0.62, 0.62 } end
 	f.text:SetTextColor(col[1], col[2], col[3])
-	local txt = kind == "miss" and amount or NumText(amount)
+	local txt = (kind == "miss" or kind == "state") and amount or NumText(amount)
 	local ok = false
 	if kind == "heal" and type(txt) == "string" then ok = pcall(f.text.SetText, f.text, "+" .. txt) end
+	if kind == "hurt" and type(txt) == "string" then ok = pcall(f.text.SetText, f.text, "-" .. txt) end
 	if not ok then pcall(f.text.SetText, f.text, txt) end
 	if icon and Plain(icon) then f.icon:SetTexture(icon); f.icon:Show() else f.icon:Hide() end
-	local x, y = Origin()
+	local x, y
+	if self then x, y = SelfOrigin() else x, y = Origin() end
 	A.n = A.n + 1
-	local style = D().animStyle or "arc"
+	local style = self and (SELF_STYLE[tonumber(D().selfDir) or 1] or "sup") or D().animStyle or "arc"
 	-- golpe grande sai maior, golpe pequeno menor (perto da sua média)
 	local mag = 1
 	local v = Plain(amount)
-	if type(v) == "number" and v > 0 and kind ~= "miss" and not other then
+	if type(v) == "number" and v > 0 and kind ~= "miss" and not other and not self then
 		A.avg = A.avg and (A.avg * 0.9 + v * 0.1) or v
 		mag = math.max(0.85, math.min(1.4, 0.75 + 0.25 * v / A.avg))
 	end
 	if other then mag = 0.72 end
+	local dir = (A.n % 2 == 0) and -1 or 1
+	-- sobre você, em arco: dano para a esquerda, cura e o resto para a direita
+	if self then dir = kind == "hurt" and -1 or 1 end
 	local n = { f = f, born = GetTime and GetTime() or 0, dur = crit and 1.7 or 1.35, crit = crit and true or false,
-		style = style, dir = (A.n % 2 == 0) and -1 or 1, x = x, y = y + ((A.n % 3) - 1) * 12, col = col, mag = mag }
+		style = style, dir = dir, x = x, y = y + ((A.n % 3) - 1) * 12, col = col, mag = mag,
+		jx = self and ((A.n % 3) - 1) * 16 or nil }
 	if style == "up" then n.x = x + ((A.n % 3) - 1) * 26 end
 	A.live[#A.live + 1] = n
 	while #A.live > MAXLIVE do
@@ -480,6 +528,28 @@ function CT.Flush()
 		end
 	end
 end
+-- sobre você: o dano e as curas que você recebe, esquivas e erros (UNIT_COMBAT
+-- do "player": é tudo seu, não tem dúvida de quem foi)
+local SELF_MISS = { DODGE = 1, PARRY = 1, MISS = 1, BLOCK = 1, RESIST = 1, IMMUNE = 1, ABSORB = 1, DEFLECT = 1, EVADE = 1, REFLECT = 1 }
+function CT.OnSelfCombat(action, flag, amount, school)
+	if not (CT.SelfAnim() and D().selfShow ~= false) or IsSecret(action) then return end
+	local crit = not IsSecret(flag) and flag == "CRITICAL"
+	local v = Plain(amount)
+	if action == "WOUND" then
+		if v == 0 then return end
+		CT.Spawn(amount, "hurt", crit, school, nil, nil, true)
+	elseif action == "HEAL" then
+		if v == 0 then return end
+		CT.Spawn(amount, "heal", crit, nil, nil, nil, true)
+	elseif SELF_MISS[action] and D().selfMiss ~= false then
+		CT.Spawn(rawget(_G, action) or action, "miss", false, nil, nil, nil, true)
+	end
+end
+function CT.OnSelfState(entering)
+	if not (CT.SelfAnim() and D().selfShow ~= false and D().selfCombat ~= false) then return end
+	local txt = entering and (rawget(_G, "ENTERING_COMBAT") or "+Combat") or (rawget(_G, "LEAVING_COMBAT") or "-Combat")
+	CT.Spawn(txt, "state", false, entering and { 1, 0.35, 0.3 } or { 0.5, 1, 0.5 }, nil, nil, true)
+end
 function CT.OnUnitCombat(unit, action, flag, amount, school)
 	if not CT.Anim() or A.src == "log" then return end
 	if unit ~= "target" or IsSecret(action) or action ~= "WOUND" or not CT.Shows("dmg") then return end
@@ -500,6 +570,8 @@ do
 	pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
 	-- seus golpes e habilidades (para separar os seus números dos do grupo)
 	pcall(ev.RegisterEvent, ev, "PLAYER_SWING")
+	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_DISABLED")
+	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
 	if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")) then
 		pcall(ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED")
 	end
@@ -507,7 +579,10 @@ do
 		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
 			if CT.Anim() then pcall(function() CT.OnLog(CombatLogGetCurrentEventInfo()) end) end
 		elseif event == "UNIT_COMBAT" then
+			if (...) == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
 			pcall(CT.OnUnitCombat, ...)
+		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+			pcall(CT.OnSelfState, event == "PLAYER_REGEN_DISABLED")
 		elseif event == "PLAYER_SWING" then
 			if CT.Anim() then CT.Mark("swing") end
 		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -615,20 +690,32 @@ local function SelfPreview(card)
 	local t = 0
 	p:SetScript("OnUpdate", function(_, e)
 		t = (t + e) % 2.4
-		local on = On("enableFloatingCombatText")
+		local anim = CT.SelfAnim()
+		local on = anim and D().selfShow ~= false or (not anim and On("enableFloatingCombatText"))
 		off:SetShown(not on)
-		local mode = Num("floatingCombatTextFloatMode") or 1
+		local mode = anim and (tonumber(D().selfDir) or 1) or Num("floatingCombatTextFloatMode") or 1
+		local path = FONTS[D().font or "game"] or gameFont or "Fonts\\FRIZQT__.TTF"
+		local scale = anim and (tonumber(D().animScale) or 1) or 1
 		for i, fs in ipairs({ a, b }) do
 			local age = (t - (i - 1) * 1.2) % 2.4
 			fs:SetShown(on and age < 1.6)
 			fs:SetText(i == 1 and "-350" or "+120")
-			local dy = (mode == 2 and -1 or 1) * age * 30
-			local dx = mode == 3 and ((i == 1 and -1 or 1) * math.sin(age * 1.6) * 40) or 0
+			local dx, dy = 0, (mode == 2 and -1 or 1) * age * 30
+			if anim then
+				-- o mesmo movimento dos de verdade (dano para um lado, cura para o outro)
+				local x, y, sc = CT.AnimPos({ style = SELF_STYLE[mode] or "sup", dir = i == 1 and -1 or 1, jx = 0 }, age)
+				dx, dy = x * 0.6, y * 0.6
+				SafeFont(fs, path, math.max(8, 13 * scale * sc), "THICKOUTLINE")
+			else
+				if mode == 3 then dx = (i == 1 and -1 or 1) * math.sin(age * 1.6) * 40 end
+				SafeFont(fs, gameFont or "Fonts\\FRIZQT__.TTF", 13, "")
+			end
 			fs:ClearAllPoints()
 			fs:SetPoint("CENTER", p, "CENTER", dx, 10 + dy)
 			fs:SetAlpha(age < 1.2 and 1 or (1.6 - age) / 0.4)
 		end
-		info:SetText(mode == 2 and L.CT_PV_DOWN or mode == 3 and L.CT_PV_ARC or L.CT_PV_UP)
+		local how = mode == 2 and L.CT_PV_DOWN or mode == 3 and L.CT_PV_ARC or L.CT_PV_UP
+		info:SetText(anim and (L.CT_WHO_ANIM .. ": " .. how) or how)
 	end)
 end
 
@@ -745,28 +832,70 @@ NS.AddPage({
 		TargetPreview(c1)
 
 		-- 2) texto no meio da tela (sobre você)
-		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -402, 236)
-		local on = CheckCVar(c2, L.CT_SELF_ON, "enableFloatingCombatText", L.CT_SELF_DESC)
-		on:SetPoint("TOPLEFT", 14, -36)
+		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -402, 270)
+		-- estilo: o texto do jogo ou o nosso animado (mesmo motor, letra e tamanho de cima)
+		local sl = UI.TipLabel(c2, L.CT_WHO, L.CT_SELF_WHO_TT)
+		sl:SetPoint("TOPLEFT", 14, -44)
+		UI.Chips(c2, 90, -36, 110, { { "game", L.CT_WHO_GAME }, { "anim", L.CT_WHO_ANIM } },
+			function() return CT.SelfAnim() and "anim" or "game" end, function(v)
+				CT.SetSelfAnim(v == "anim")
+				NS.Refresh()
+			end)
+		-- cada caixinha: no Animado guarda na Engenhoca; no Do jogo, a opção do jogo
+		local function SelfCheck(text, cvars, key, desc)
+			local list = type(cvars) == "table" and cvars or { cvars }
+			return UI.Check(c2, text, function()
+				if CT.SelfAnim() then return key and D()[key] ~= false end
+				return On(list[1])
+			end, function(v)
+				if CT.SelfAnim() then
+					if key then D()[key] = v and true or false end
+				else
+					for _, n in ipairs(list) do Set(n, v and 1 or 0) end
+					SelfTextChanged()
+				end
+				NS.Refresh()
+			end, desc)
+		end
+		local on = SelfCheck(L.CT_SELF_ON, SELF_CV, "selfShow", L.CT_SELF_DESC)
+		on:SetPoint("TOPLEFT", 14, -70)
 		on:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)
-		y = -84
+		y = -118
+		local gameOnly = {}
 		for _, o in ipairs({
-			{ L.CT_SELF_MISS, "floatingCombatTextDodgeParryMiss" },
-			{ L.CT_SELF_COMBAT, "floatingCombatTextCombatState" },
+			{ L.CT_SELF_MISS, "floatingCombatTextDodgeParryMiss", "selfMiss" },
+			{ L.CT_SELF_COMBAT, "floatingCombatTextCombatState", "selfCombat" },
 			{ L.CT_SELF_AURAS, { "floatingCombatTextAuras", "floatingCombatTextAuraFade" } },
 			{ L.CT_SELF_HEALERS, "floatingCombatTextFriendlyHealers" },
 		}) do
-			local ck = CheckCVar(c2, o[1], o[2])
+			local ck = SelfCheck(o[1], o[2], o[3])
 			ck:SetPoint("TOPLEFT", 14, y)
 			ck:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)
+			-- (efeitos e quem te curou: só o jogo sabe mostrar)
+			if not o[3] then gameOnly[#gameOnly + 1] = { ck = ck, text = o[1] } end
 			y = y - 24
 		end
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				local anim = CT.SelfAnim()
+				for _, g in ipairs(gameOnly) do
+					g.ck:SetAlpha(anim and 0.45 or 1)
+					g.ck.label:SetText(anim and (g.text .. L.CT_ONLY_GAME) or g.text)
+				end
+			end,
+		}
 		local dl = UI.TipLabel(c2, L.CT_DIR, L.CT_DIR_TT)
 		dl:SetPoint("TOPLEFT", 14, y - 12)
 		UI.Chips(c2, 90, y - 4, 80, { { 1, L.CT_DIR_UP }, { 2, L.CT_DIR_DOWN }, { 3, L.CT_DIR_ARC } },
-			function() return Num("floatingCombatTextFloatMode") or 1 end, function(v)
-				Set("floatingCombatTextFloatMode", v)
-				SelfTextChanged()
+			function()
+				if CT.SelfAnim() then return tonumber(D().selfDir) or 1 end
+				return Num("floatingCombatTextFloatMode") or 1
+			end, function(v)
+				if CT.SelfAnim() then D().selfDir = v
+				else
+					Set("floatingCombatTextFloatMode", v)
+					SelfTextChanged()
+				end
 				NS.Refresh()
 			end)
 		SelfPreview(c2)
