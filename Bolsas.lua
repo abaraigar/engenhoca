@@ -364,7 +364,11 @@ local function Layout(p)
 			Header(g.title, #list, SEC_COLOR[g.key] or C.gold)
 			for k, e in ipairs(list) do
 				local b = GetButton(p, bi + 1)
-				if not b then p.pending = true break end
+				if not b then
+					if not p.pending then NS.Print(L.BAG_COMBAT_WAIT) end
+					p.pending = true
+					break
+				end
 				bi = bi + 1
 				b:SetSize(size, size)
 				b:ClearAllPoints()
@@ -1047,13 +1051,31 @@ function BG.Deposit()
 	DepositStep()
 end
 
+-- Os botões de item do jogo não podem ser criados em combate: abrindo a bolsa
+-- pela 1ª vez brigando, só os títulos apareciam ("bolsa preta"). Então eles
+-- são criados antes, fora de combate (ao entrar no jogo, ao trocar de bolsa e
+-- no último instante antes de o combate travar), um para cada espaço.
+local function Prepare(p)
+	if Locked() or not NS.db or D().on == false then return end
+	local need = 1 -- (+1: o espaço livre)
+	for _, bag in ipairs(p.bags()) do need = need + NumSlots(bag) end
+	if #p.buttons >= need then return end
+	Build(p)
+	for i = #p.buttons + 1, need do
+		local b = GetButton(p, i)
+		if not b then break end
+		b:Hide()
+	end
+end
+BG.Prepare = Prepare
+
 ------------------------------------------------------------------------
 -- Eventos
 ------------------------------------------------------------------------
 do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "QUEST_ACCEPTED",
-		"QUEST_REMOVED", "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "GET_ITEM_INFO_RECEIVED", "BAG_NEW_ITEMS_UPDATED",
+		"QUEST_REMOVED", "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "GET_ITEM_INFO_RECEIVED", "BAG_NEW_ITEMS_UPDATED",
 		"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED", "BAG_CONTAINER_UPDATE",
 		"UNIT_INVENTORY_CHANGED", "EQUIPMENT_SETS_CHANGED" }) do
 		pcall(ev.RegisterEvent, ev, e)
@@ -1073,8 +1095,12 @@ do
 		if event == "PLAYER_LOGIN" then
 			HookFunctions()
 			HookGameBags()
+			if C_Timer and C_Timer.After then C_Timer.After(2, function() pcall(Prepare, PB) end) end
 			return
 		end
+		-- (entrando em combate: ainda dá tempo de criar o que falta)
+		if event == "PLAYER_REGEN_DISABLED" then pcall(Prepare, PB) return end
+		if event == "BAG_CONTAINER_UPDATE" or event == "BAG_UPDATE_DELAYED" then pcall(Prepare, PB) end
 		HookFunctions()
 		if event == "BANKFRAME_OPENED" then
 			BG.OnBankOpen()
@@ -1089,6 +1115,7 @@ do
 			return
 		end
 		if event == "PLAYER_REGEN_ENABLED" then
+			pcall(Prepare, PB)
 			local any = false
 			for _, p in ipairs(panes) do if p.pending then p.pending = false; any = true end end
 			if any then Soon() end
