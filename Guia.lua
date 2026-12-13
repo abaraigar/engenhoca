@@ -13,46 +13,50 @@ local UI = NS.UI
 local G = {}
 NS.Guide = G
 
--- cada item: { label, desc, keys = { { caminho, valor desligado } }, only = função (opcional) }
+-- cada item: { label, desc, keys = { { caminho, valor desligado } }, only = função (opcional),
+-- pv = qual exemplo desenhado (o mesmo da aba, NS.Previews) }
 G.STEPS = {
 	{ icon = "Interface\\Icons\\Trade_Engineering", title = "GD_W_TITLE", say = "GD_W_SAY", text = "GD_W_TEXT", welcome = true },
 	{ icon = "Interface\\Icons\\Spell_Holy_MindVision", title = "GD_S1_TITLE", say = "GD_S1_SAY", items = {
-		{ label = "GD_I_OUTLINE", desc = "GD_I_OUTLINE_D", keys = { { "enabled", false } } },
-		{ label = "GD_I_PERF", desc = "GD_I_PERF_D", keys = { { "fps", false }, { "ping", false } } },
-		{ label = "GD_I_SWING", desc = "GD_I_SWING_D", keys = { { "swing", false }, { "lag", false } } },
+		{ label = "GD_I_OUTLINE", pv = "outline", desc = "GD_I_OUTLINE_D", keys = { { "enabled", false } } },
+		{ label = "GD_I_PERF", pv = "perf", desc = "GD_I_PERF_D", keys = { { "fps", false }, { "ping", false } } },
+		{ label = "GD_I_SWING", pv = "swing", desc = "GD_I_SWING_D", keys = { { "swing", false }, { "lag", false } } },
 	} },
 	{ icon = "Interface\\Icons\\Spell_Holy_FlashHeal", title = "GD_S2_TITLE", say = "GD_S2_SAY", items = {
-		{ label = "GD_I_COLORS", desc = "GD_I_COLORS_D", keys = { { "frames.playerName", false }, { "frames.playerBorder", false },
+		{ label = "GD_I_COLORS", pv = "colors", desc = "GD_I_COLORS_D", keys = { { "frames.playerName", false }, { "frames.playerBorder", false },
 			{ "frames.targetName", false }, { "frames.targetBorder", false } } },
 		{ label = "GD_I_CLICKS", desc = "GD_I_CLICKS_D", keys = { { "clicks.enabled", false } } },
 	} },
 	{ icon = "Interface\\Icons\\Spell_Nature_TimeStop", title = "GD_S3_TITLE", say = "GD_S3_SAY", items = {
-		{ label = "GD_I_CD", desc = "GD_I_CD_D", keys = { { "cooldowns.enabled", false }, { "cooldowns.buffGlow", false } } },
-		{ label = "GD_I_CUT", desc = "GD_I_CUT_D", keys = { { "cut.on", false } } },
-		{ label = "GD_I_METER", desc = "GD_I_METER_D", keys = { { "meter.kind", "game" } } },
+		{ label = "GD_I_CD", pv = "cd", desc = "GD_I_CD_D", keys = { { "cooldowns.enabled", false }, { "cooldowns.buffGlow", false } } },
+		{ label = "GD_I_CUT", pv = "cut", desc = "GD_I_CUT_D", keys = { { "cut.on", false } } },
+		{ label = "GD_I_METER", pv = "meter", desc = "GD_I_METER_D", keys = { { "meter.kind", "game" } } },
 	} },
 	{ icon = "Interface\\Icons\\INV_Letter_15", title = "GD_S4_TITLE", say = "GD_S4_SAY", items = {
-		{ label = "GD_I_CHAT", desc = "GD_I_CHAT_D", keys = { { "chat.on", false }, { "chat.shortChannels", false },
+		{ label = "GD_I_CHAT", pv = "chat", desc = "GD_I_CHAT_D", keys = { { "chat.on", false }, { "chat.shortChannels", false },
 			{ "chat.rollTab", false }, { "chat.rollPeek", false }, { "chat.friendAlerts", "all" }, { "chat.combat", "all" } } },
 		-- a tradução do chat é para quem lê em português
 		{ label = "GD_I_GLOSS", desc = "GD_I_GLOSS_D", keys = { { "chat.gloss", false }, { "chat.phrases", false } },
 			only = function() return NS.LANG == "pt" end },
+		-- jogando em inglês ou espanhol: o contrário, ajuda com o português
+		{ label = "GD_I_GLOSS_PT", desc = "GD_I_GLOSS_PT_D", keys = { { "chat.gloss", false } },
+			only = function() return NS.LANG ~= "pt" end },
 	} },
 	{ icon = "Interface\\Icons\\INV_Misc_Map_01", title = "GD_S5_TITLE", say = "GD_S5_SAY", items = {
-		{ label = "GD_I_MAP", desc = "GD_I_MAP_D", keys = { { "map.enabled", false }, { "map.reveal", false }, { "map.zoneInfo", false } } },
-		{ label = "GD_I_QUESTS", desc = "GD_I_QUESTS_D", keys = { { "quests.plateIcon", false }, { "quests.arrow", "off" },
+		{ label = "GD_I_MAP", pv = "map", desc = "GD_I_MAP_D", keys = { { "map.enabled", false }, { "map.reveal", false }, { "map.zoneInfo", false } } },
+		{ label = "GD_I_QUESTS", pv = "quests", desc = "GD_I_QUESTS_D", keys = { { "quests.plateIcon", false }, { "quests.arrow", "off" },
 			{ "quests.progress", false }, { "quests.itemGlow", false }, { "quests.useCorpse", false } } },
-		{ label = "GD_I_FIND", desc = "GD_I_FIND_D", keys = { { "findBtn", false } } },
+		{ label = "GD_I_FIND", pv = "find", desc = "GD_I_FIND_D", keys = { { "findBtn", false } } },
 	} },
 	{ icon = "Interface\\Icons\\INV_Misc_Coin_01", title = "GD_S6_TITLE", say = "GD_S6_SAY", items = {
 		{ label = "GD_I_BAGS", desc = "GD_I_BAGS_D", keys = { { "bags.on", false }, { "ah.bags", false } } },
-		{ label = "GD_I_AH", desc = "GD_I_AH_D", keys = { { "ah.tooltip", false }, { "ah.panel", false } } },
-		{ label = "GD_I_UP", desc = "GD_I_UP_D", keys = { { "up.tab", false }, { "up.questMarks", false }, { "up.huntNotice", false } } },
+		{ label = "GD_I_AH", pv = "ah", desc = "GD_I_AH_D", keys = { { "ah.tooltip", false }, { "ah.panel", false } } },
+		{ label = "GD_I_UP", pv = "up", desc = "GD_I_UP_D", keys = { { "up.tab", false }, { "up.questMarks", false }, { "up.huntNotice", false } } },
 		{ label = "GD_I_PROF", desc = "GD_I_PROF_D", keys = { { "prof.mini", false }, { "prof.helpers", false } } },
 	} },
 	{ icon = "Interface\\Icons\\INV_Gizmo_01", title = "GD_S7_TITLE", say = "GD_S7_SAY", items = {
-		{ label = "GD_I_AUTOQ", desc = "GD_I_AUTOQ_D", keys = { { "auto.quests", false }, { "auto.gossip", false } } },
-		{ label = "GD_I_AUTOV", desc = "GD_I_AUTOV_D", keys = { { "auto.junk", false }, { "auto.repair", false } } },
+		{ label = "GD_I_AUTOQ", pv = "autoq", desc = "GD_I_AUTOQ_D", keys = { { "auto.quests", false }, { "auto.gossip", false } } },
+		{ label = "GD_I_AUTOV", pv = "autov", desc = "GD_I_AUTOV_D", keys = { { "auto.junk", false }, { "auto.repair", false } } },
 		{ label = "GD_I_AUTOR", desc = "GD_I_AUTOR_D", keys = { { "auto.res", false } } },
 	} },
 	{ icon = "Interface\\Icons\\Trade_Engineering", title = "GD_END_TITLE", say = "GD_END_SAY", finish = true },
@@ -122,8 +126,9 @@ end
 ------------------------------------------------------------------------
 -- A janela
 ------------------------------------------------------------------------
-local W, H = 560, 440
-local f, step, snap
+local W, H = 800, 470
+local STAGE_W = NS.PREV_W + 24 -- (o exemplo fica a 12 da borda, como nos cartões)
+local f, step, snap, shownItem
 
 local function Snapshot()
 	local t = { lang = NS.db.lang or "auto" }
@@ -149,6 +154,81 @@ local function Done()
 end
 
 local Paint
+
+------------------------------------------------------------------------
+-- O desenho ao lado (os exemplos das abas, montados só quando aparecem)
+------------------------------------------------------------------------
+-- enquanto o exemplo se desenha, as chaves da opção ficam "ligadas": o
+-- guia mostra como fica com a opção, mesmo que ela esteja desligada
+local function AsOn(item, fn)
+	local old = {}
+	for i, k in ipairs(item.keys) do old[i] = G.Get(k[1]); G.Set(k[1], G.Default(k[1])) end
+	local ok, err = pcall(fn)
+	for i, k in ipairs(item.keys) do G.Set(k[1], old[i]) end
+	return ok, err
+end
+
+local function Refresh(view, item)
+	if not (view and view.track) then return end
+	AsOn(item, function()
+		for _, w in ipairs(view.track) do
+			if w.Update then pcall(w.Update) end
+		end
+	end)
+end
+
+local function View(item)
+	local key = item and item.pv
+	local build = key and NS.Previews and NS.Previews[key]
+	if not build then return nil end
+	local views = f.stage.views
+	if views[key] ~= nil then return views[key] or nil end
+	local card = CreateFrame("Frame", nil, f.stage)
+	card:SetAllPoints()
+	card.track = {}
+	-- sem o "Desligado" por cima (aqui o exemplo mostra a opção ligada)
+	local saveTrack, saveOff = UI.track, UI.PreviewOff
+	UI.track = card.track
+	UI.PreviewOff = function(p)
+		local o = saveOff(p)
+		o:Hide()
+		o.Show, o.SetShown = function() end, function() end
+		return o
+	end
+	local ok = AsOn(item, function() build(card) end)
+	UI.track, UI.PreviewOff = saveTrack, saveOff
+	if not ok then
+		card:Hide()
+		views[key] = false -- (deu erro: fica a figura do passo)
+		return nil
+	end
+	views[key] = card
+	return card
+end
+
+-- mostra o desenho da opção (nil = a figura do passo)
+local function ShowItem(item, row)
+	shownItem = item
+	local view = View(item)
+	for _, v in pairs(f.stage.views) do
+		if v then v:SetShown(v == view) end
+	end
+	f.iconBox:SetShown(view == nil)
+	if view then Refresh(view, item) end
+	f.stageName:SetText(view and L[item.label] or "")
+	f.mark:SetShown(row ~= nil)
+	f.markBar:SetShown(row ~= nil)
+	if row then
+		f.mark:ClearAllPoints()
+		f.mark:SetPoint("TOPLEFT", row, "TOPLEFT", -8, 4)
+		f.mark:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 4, -4)
+		f.markBar:ClearAllPoints()
+		f.markBar:SetPoint("TOPLEFT", f.mark, "TOPLEFT")
+		f.markBar:SetPoint("BOTTOMLEFT", f.mark, "BOTTOMLEFT")
+	end
+end
+G.ShowItem = function(item) if f then ShowItem(item) end end
+G.Shown = function() return shownItem end
 
 local function Build()
 	f = CreateFrame("Frame", "BugigangaGuide", UIParent)
@@ -178,25 +258,39 @@ local function Build()
 	line:SetPoint("TOPLEFT", 14, -38)
 	line:SetPoint("TOPRIGHT", -14, -38)
 
-	-- figura do passo
-	f.iconBox = CreateFrame("Frame", nil, f)
-	f.iconBox:SetSize(72, 72)
-	f.iconBox:SetPoint("TOPLEFT", 22, -58)
+	-- à direita, o desenho: o exemplo da opção (o mesmo da aba) ou a figura do passo
+	f.stage = CreateFrame("Frame", nil, f)
+	f.stage:SetPoint("TOPRIGHT", -14, -46)
+	f.stage:SetPoint("BOTTOMRIGHT", -14, 104)
+	f.stage:SetWidth(STAGE_W)
+	f.stage.views = {}
+	f.iconBox = CreateFrame("Frame", nil, f.stage)
+	f.iconBox:SetSize(96, 96)
+	f.iconBox:SetPoint("CENTER", 0, 10)
 	UI.Box(f.iconBox, C.gold, { 0, 0, 0, 1 })
 	f.icon = f.iconBox:CreateTexture(nil, "ARTWORK")
 	f.icon:SetPoint("TOPLEFT", 1, -1)
 	f.icon:SetPoint("BOTTOMRIGHT", -1, 1)
 	f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	-- de qual opção é o desenho
+	f.stageName = UI.Label(f, "", "GameFontNormalSmall", C.gold)
+	f.stageName:SetPoint("TOP", f.stage, "BOTTOM", 0, 2)
+	f.stageName:SetWidth(STAGE_W - 8)
+	-- marca da opção que está no desenho
+	f.mark = UI.Tex(f, "BORDER", { 1, 0.82, 0, 0.07 }, 2)
+	f.markBar = UI.Tex(f, "ARTWORK", C.gold)
+	f.markBar:SetWidth(2)
 
-	local x = 22 + 72 + 20
+	local x = 24
+	f.right = -(STAGE_W + 14 + 18) -- borda direita do texto (antes do desenho)
 	f.title = UI.Label(f, "", "GameFontNormalLarge", C.gold)
 	f.title:SetPoint("TOPLEFT", x, -58)
 	f.say = UI.Label(f, "", "GameFontHighlight", C.white)
 	f.say:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -8)
-	f.say:SetPoint("RIGHT", f, "RIGHT", -24, 0)
+	f.say:SetPoint("RIGHT", f, "RIGHT", f.right, 0)
 	f.say:SetSpacing(2)
 	f.text = UI.Label(f, "", "GameFontHighlightSmall", C.muted)
-	f.text:SetPoint("RIGHT", f, "RIGHT", -24, 0)
+	f.text:SetPoint("RIGHT", f, "RIGHT", f.right, 0)
 	f.text:SetSpacing(2)
 	f.x = x
 
@@ -274,7 +368,7 @@ Paint = function()
 	elseif st.finish then txt = G.Changed() and L.GD_END_CHANGED or L.GD_END_SAME end
 	f.text:ClearAllPoints()
 	f.text:SetPoint("TOPLEFT", f, "TOPLEFT", f.x, y)
-	f.text:SetPoint("RIGHT", f, "RIGHT", -24, 0)
+	f.text:SetPoint("RIGHT", f, "RIGHT", f.right, 0)
 	f.text:SetText(txt or "")
 	f.text:SetShown(txt ~= nil)
 	if txt then y = y - (f.text:GetStringHeight() or 14) - 18 end
@@ -299,8 +393,14 @@ Paint = function()
 		local c = f.checks[i]
 		if not c then
 			c = UI.Check(f, "", function() return c.item and G.IsOn(c.item) end,
-				function(v) if c.item then G.SetOn(c.item, v) end end, " ")
-			c:SetWidth(W - f.x - 30)
+				function(v)
+					if not c.item then return end
+					G.SetOn(c.item, v)
+					ShowItem(c.item, c) -- (clicar também mostra o desenho dela)
+				end, " ")
+			c:SetWidth(W - f.x + f.right)
+			-- passar o mouse: o desenho ao lado passa a ser o desta opção
+			c:HookScript("OnEnter", function() if c.item then ShowItem(c.item, c) end end)
 			f.checks[i] = c
 		end
 		c.item = it
@@ -312,6 +412,9 @@ Paint = function()
 		c.Update()
 		y = y - 46
 	end
+	-- o desenho da primeira opção (ou a figura do passo)
+	local first = Items(st)[1]
+	ShowItem(first, first and f.checks[1] or nil)
 
 	-- botões
 	f.back:SetShown(step > 1)

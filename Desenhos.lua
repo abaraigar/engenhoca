@@ -1336,6 +1336,8 @@ local function CutPreview(card)
 		note:SetText(cutOK and L.CUT_EX_CAN or L.CUT_EX_CANT)
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.cut = CutPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
 	key = "cut", order = 46.5, title = L.CUT_TAB, sub = L.CUT_SUB, group = "combat", short = L.CUT_SHORT,

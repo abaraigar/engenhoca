@@ -26,7 +26,7 @@ Type **/engenhoca** or click the little gear on your minimap. The gear does not 
 - **Proc and DoT reminders**, proc-style **art around your character**, and an **interrupt or stun alert** for when the enemy starts mumbling.
 - **Combat text** — all the game's damage and healing number options in one place, plus optional **animated numbers** that bounce. Numbers bouncing! Who can put a price on that? (Me. It's free.)
 - **Damage meter** — the game's own meter, polished up, with a **dungeon history** and **personal records** to show off.
-- **Discreet chat** that hides when nobody's talking.
+- **Discreet chat** that hides when nobody's talking. Lots of folks here write in Portuguese: their messages get a little **[PT]** tag, hover it and read it in English.
 
 **🗺️ Map and travel**
 - **World map icons** — dungeon and raid entrances, zone exits, flight points, boats, zeppelins, trams, portals and spirit healers. Every exit marked. A goblin always knows where the exits are.
@@ -134,7 +134,7 @@ Escribe **/engenhoca** o haz clic en el engranaje del minimapa. El engranaje no 
 - **Avisos de procs y DoTs**, **dibujos alrededor del personaje** y **alerta para interrumpir o aturdir** cuando el enemigo empieza a murmurar.
 - **Texto de combate** — todas las opciones de números de daño y sanación del juego en un solo lugar, y **números animados** opcionales que rebotan. ¡Números que rebotan! ¿Quién le pone precio a eso? (Yo. Es gratis.)
 - **Medidor de daño** — el del propio juego, bien pulido, con **historial de mazmorras** y **récords** para presumir.
-- **Chat discreto** que se oculta cuando nadie habla.
+- **Chat discreto** que se oculta cuando nadie habla. Mucha gente aquí escribe en portugués: sus mensajes reciben una etiqueta **[PT]**, pasa el cursor y léelo en español.
 
 **🗺️ Mapa y viaje**
 - **Iconos en el mapa del mundo** — entradas de mazmorras y bandas, salidas de zona, puntos de vuelo, barcos, zepelines, tranvías, portales y ángeles de resurrección. Todas las salidas marcadas. Un goblin siempre sabe dónde están las salidas.

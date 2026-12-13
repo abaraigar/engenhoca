@@ -497,6 +497,8 @@ local function QuestsPreview(card)
 	shift:SetSpacing(2)
 	UI.track[#UI.track + 1] = { Update = function() PaintSteps(rows) end }
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.autoq = QuestsPreview -- (o guia mostra o mesmo exemplo)
 
 -- itens cinza nas bolsas: quantos e quanto valem
 local function JunkInBags()
@@ -535,6 +537,8 @@ local function MerchantPreview(card)
 	end)
 	UI.track[#UI.track + 1] = { Update = function() PaintSteps(rows) end }
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.autov = MerchantPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
 	key = "auto", order = 60, title = L.AUTO_TAB, sub = L.AUTO_SUB,

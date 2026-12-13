@@ -1330,7 +1330,7 @@ function CH.HookTermTips()
 			local id = type(link) == "string" and link:match("^addon:engenhoca:tr:(.+)$")
 			local e = id and NS.Lang and NS.Lang.Store()[tonumber(id) or id]
 			if e then
-				local ok, sentence = pcall(NS.Lang.Gloss, e.m, e.l)
+				local ok, sentence = pcall(NS.Lang.Meaning, e.m, e.l)
 				if ok and sentence then NS.Print("|cff7fb2ff[" .. e.l:upper() .. "]|r " .. sentence) end
 			end
 		end, CH)
@@ -1669,6 +1669,8 @@ local function DiscreetPreview(card)
 			or (phase == 2 and L.CHAT_PV_PEEK or L.CHAT_PV_OPEN))
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.chat = DiscreetPreview -- (o guia mostra o mesmo exemplo)
 
 -- 2: o chat aberto com o fundo, os botões e os nomes dos canais escolhidos
 local function LookPreview(card)

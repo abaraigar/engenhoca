@@ -1116,6 +1116,8 @@ local function MeterPreview(card)
 			or (d.when == "group" and L.MT_PV_GROUP or L.MT_PV_ALWAYS)) .. "  ·  " .. (d.look == "blizz" and L.MT_L_BLIZZ or L.MT_L_TIO))
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.meter = MeterPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddGroup({ key = "meter", order = 49.9, title = L.MT_TAB, sub = L.MT_SUB, icon = "Interface\\Icons\\Ability_DualWield" })
 NS.AddPage({

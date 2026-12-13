@@ -4544,6 +4544,8 @@ local function UPPreview(card)
 	end)
 	return p
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.up = UPPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
 	key = "upgrades", order = 63, title = L.UP_TITLE, sub = L.UP_SUB_TAB, group = "items", short = L.UP_TITLE,

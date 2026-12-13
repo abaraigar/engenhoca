@@ -1719,6 +1719,8 @@ local function Preview(card)
 	end)
 	UI.PreviewButton(p, L.PV_CD_TEST, CD.Test)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.cd = Preview -- (o guia mostra o mesmo exemplo)
 
 local EX_BUFF = "Interface\\Icons\\INV_Misc_QuestionMark"
 local EX_SKILL = "Interface\\Icons\\INV_Misc_QuestionMark"

@@ -545,9 +545,60 @@ function LG.LogClear() if NS.db and NS.db.chat then NS.db.chat.log = {} end; log
 ------------------------------------------------------------------------
 local store, order = {}, {}
 local seq = 0
+
+-- quem lê: jogando em inglês ou espanhol, a ajuda vira "ajuda com
+-- português" (a mensagem em português ganha [PT] e o sentido em inglês/espanhol)
+function LG.Reader()
+	local l = NS.LANG
+	if l == "en" or l == "es" then return l end
+	return "pt"
+end
+
+-- a mensagem é português? (para quem lê em inglês ou espanhol)
+-- precisa de pelo menos uma palavra que é só do português ("você", "kkk")
+function LG.DetectPT(msg)
+	if type(msg) ~= "string" or not Plain(msg) then return nil end
+	if LG.Detect(msg) then return nil end -- (é inglês ou espanhol)
+	local words = Words(msg)
+	if #words == 0 then return nil end
+	local function Only(w)
+		return MARK.pt[w] and not MARK.en[w] and not MARK.es[w] and not NEUTRAL[w] and not NEUTRAL1[w]
+	end
+	local function Laugh(w) return LG.IsLaugh and LG.IsLaugh(w) end
+	if #words == 1 then
+		local w = words[1]
+		if Laugh(w) or (Only(w) and #w >= 3) then return "pt" end
+		return nil
+	end
+	local pt, other, hard = 0, 0, false
+	for _, w in ipairs(words) do
+		if Only(w) or Laugh(w) then
+			pt, hard = pt + 1, true
+		elseif MARK.en[w] and not MARK.pt[w] or MARK.es[w] and not MARK.pt[w] then
+			other = other + 1
+		elseif not NEUTRAL[w] and #w >= 3 and LG.IsPTWord and LG.IsPTWord(w) then
+			if DICT.en[w] or DICT.es[w] then other = other + 0.5 else pt = pt + 0.5 end
+		end
+	end
+	if hard and pt >= 1.5 and pt >= other + 1 then return "pt" end
+	return nil
+end
+
+-- o sentido da mensagem para quem lê: inglês/espanhol -> português (palavra
+-- por palavra) ou português -> inglês/espanhol (o tradutor do que você escreve)
+function LG.Meaning(msg, lang)
+	if lang == "pt" then
+		local res, pv = LG.Translate(Clean(msg), LG.Reader())
+		return pv or res or msg
+	end
+	return (LG.Gloss(msg, lang))
+end
+
 function LG.Tag(msg, lineID)
 	if not (NS.db and NS.db.chat and NS.db.chat.gloss) then return nil end
-	local lang = LG.Detect(msg)
+	local reader = LG.Reader()
+	local lang
+	if reader == "pt" then lang = LG.Detect(msg) else lang = LG.DetectPT(msg) end
 	if not lang then return nil end
 	local id = (Plain(lineID) and type(lineID) == "number") and lineID or nil
 	if not id then seq = seq + 1; id = "s" .. seq end
@@ -555,13 +606,15 @@ function LG.Tag(msg, lineID)
 		store[id] = { m = msg, l = lang }
 		order[#order + 1] = id
 		if #order > 200 then store[table.remove(order, 1)] = nil end
-		local _, _, unknown = LG.Gloss(msg, lang)
-		pcall(LG.NoteUnknown, lang, unknown)
+		if reader == "pt" then
+			local _, _, unknown = LG.Gloss(msg, lang)
+			pcall(LG.NoteUnknown, lang, unknown)
+		end
 	end
 	return " |cff7fb2ff|Haddon:engenhoca:tr:" .. id .. "|h[" .. lang:upper() .. "]|h|r"
 end
 
-local NAMES = { en = "HW_LANG_EN", es = "HW_LANG_ES" }
+local NAMES = { en = "HW_LANG_EN", es = "HW_LANG_ES", pt = "HW_LANG_PT" }
 -- a dica colada no mouse (um pouco acima e à direita), feita à mão: o
 -- "seguir o mouse" do jogo abriu a dica longe, no alto da tela
 function LG.TipAtCursor(owner)
@@ -583,7 +636,7 @@ function LG.Tip(owner, link)
 	if not e then return false end
 	-- simples: a frase traduzida e, embaixo, de que língua (palavra que o
 	-- dicionário não conhece fica cinza na frase)
-	local sentence = LG.Gloss(e.m, e.l)
+	local sentence = LG.Meaning(e.m, e.l)
 	sentence = sentence:gsub("^%l", string.upper)
 	LG.TipAtCursor(owner)
 	GameTooltip:SetText(sentence, 1, 1, 1, 1, true)

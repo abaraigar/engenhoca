@@ -2507,6 +2507,8 @@ local function OutlinePreview(card)
 		end,
 	})
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.outline = OutlinePreview -- (o guia mostra o mesmo exemplo)
 
 -- Câmera: cena de lado. Céu, chão, o seu personagem em 3D de costas para a
 -- câmera, a câmera desenhada com o "cone" de visão até ele e uma régua de
@@ -2686,6 +2688,8 @@ local function PerfPreview(card)
 	end)
 	UI.PreviewButton(p, L.PV_FLASH, function() if perf then NS.Ping(perf) end end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.perf = PerfPreview -- (o guia mostra o mesmo exemplo)
 
 -- Barra de lançamento: uma magia de mentira enchendo, com o pedaço vermelho
 -- do atraso e o tempo; em cima, a barrinha do ataque automático
@@ -2787,6 +2791,8 @@ local function CastPreview(card)
 		end,
 	})
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.swing = CastPreview -- (o guia mostra o mesmo exemplo)
 
 -- Botão e contador: o botão em miniatura e o que cada clique faz
 local function ButtonPreview(card)

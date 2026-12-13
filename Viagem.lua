@@ -3016,6 +3016,8 @@ local function FindPreview(card)
 		info:SetText(not on and LL.OFF or (t >= 3.4 and LL.FIND_PV_GO or LL.FIND_PV_PICK))
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.find = FindPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
 	key = "find", order = 52, title = LL.FIND_TAB, sub = LL.FIND_SUB, group = "map", short = LL.FIND_SHORT,

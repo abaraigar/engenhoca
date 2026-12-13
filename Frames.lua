@@ -1414,6 +1414,8 @@ local function ColorsPreview(card)
 		end,
 	}
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.colors = ColorsPreview -- (o guia mostra o mesmo exemplo)
 
 -- a sua tela em miniatura com a barra do topo no lugar dela
 local function WidgetPreview(card)

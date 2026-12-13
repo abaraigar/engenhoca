@@ -1763,6 +1763,8 @@ local function AHPreview(card)
 		end
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.ah = AHPreview -- (o guia mostra o mesmo exemplo)
 
 local DUR = { { 1, L.AH_DUR_1 }, { 2, L.AH_DUR_2 }, { 3, L.AH_DUR_3 } }
 for _, d in ipairs(DUR) do NS.LocTrack(d, { 2 }) end

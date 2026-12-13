@@ -3008,6 +3008,8 @@ local function IconsPreview(card)
 		end,
 	}
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.map = IconsPreview -- (o guia mostra o mesmo exemplo)
 
 -- Aparência: metade "explorada" e metade "onde não fui" (escurecida, ou
 -- escondida se a opção estiver desligada), com um ícone no tamanho escolhido

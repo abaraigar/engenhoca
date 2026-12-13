@@ -1490,6 +1490,8 @@ local function PlatePreview(card)
 		end
 	end)
 end
+NS.Previews = NS.Previews or {}
+NS.Previews.quests = PlatePreview -- (o guia mostra o mesmo exemplo)
 
 -- Exemplo 2: o rastreador com missões da zona e de outra zona
 local function ListPreview(card)
