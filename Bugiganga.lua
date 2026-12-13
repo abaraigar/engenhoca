@@ -2258,41 +2258,106 @@ local function BuildWindow()
 	name:SetPoint("TOPLEFT", logoFrame, "TOPRIGHT", 12, -2)
 	local ver = Label(win, "v" .. NS.VERSION, "GameFontHighlightSmall", C.muted)
 	ver:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
-	-- idioma: Auto / Português / English / Español (clique avança, direito volta)
+	-- idioma: um botão com cara de botão ao lado da versão; clicar abre a
+	-- lista (Auto / Português / English / Español) e pede para recarregar
 	local lang = CreateFrame("Button", nil, win)
-	lang:SetHeight(14)
+	lang:SetHeight(18)
 	lang:SetPoint("LEFT", ver, "RIGHT", 6, 0)
-	lang:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	Box(lang, C.line, { 0.06, 0.05, 0.04, 1 })
 	lang.text = Label(lang, "", "GameFontHighlightSmall", C.gold)
-	lang.text:SetPoint("LEFT", 0, 0)
+	lang.text:SetPoint("LEFT", 5, 0)
+	lang.arrow = lang:CreateTexture(nil, "ARTWORK")
+	lang.arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+	lang.arrow:SetSize(10, 10)
+	lang.arrow:SetPoint("LEFT", lang.text, "RIGHT", 2, -1)
+	local function LangName(code)
+		if code == "auto" then
+			local g = NS.AutoLang and NS.AutoLang() or NS.LANG
+			return L.LANG_AUTO .. " (" .. (NS.LANG_NAMES[g] or g) .. ")"
+		end
+		return NS.LANG_NAMES[code] or code
+	end
 	local function LangPaint()
 		local cur = NS.db and NS.db.lang or "auto"
-		local txt = "· " .. (cur == "auto" and (L.LANG_AUTO .. " (" .. NS.LANG:upper() .. ")") or NS.LANG_NAMES[cur] or cur)
-		lang.text:SetText(txt)
-		lang:SetWidth(math.max(20, lang.text:GetStringWidth() + 2))
+		lang.text:SetText(cur == "auto" and (L.LANG_AUTO .. " (" .. NS.LANG:upper() .. ")") or NS.LANG_NAMES[cur] or cur)
+		lang:SetWidth(math.max(30, lang.text:GetStringWidth() + 5 + 2 + 10 + 4))
 	end
 	LangPaint()
-	lang:SetScript("OnClick", function(self, button)
+	-- a lista
+	local menu = CreateFrame("Frame", nil, lang)
+	menu:SetFrameStrata("FULLSCREEN_DIALOG")
+	menu:SetPoint("TOPLEFT", lang, "BOTTOMLEFT", 0, -2)
+	menu:SetSize(160, #NS.LANG_ORDER * 22 + 8)
+	Box(menu, C.gold, { 0.05, 0.04, 0.03, 0.98 })
+	menu:EnableMouse(true)
+	menu:Hide()
+	menu.rows = {}
+	local function Pick(code)
 		if not NS.db then return end
-		local order, cur = NS.LANG_ORDER, NS.db.lang or "auto"
-		local i = 1
-		for k, v in ipairs(order) do if v == cur then i = k end end
-		i = button == "RightButton" and (i - 2) % #order + 1 or i % #order + 1
-		NS.db.lang = order[i] ~= "auto" and order[i] or nil
+		menu:Hide()
+		local cur = NS.db.lang or "auto"
+		if code == cur then return end
+		NS.db.lang = code ~= "auto" and code or nil
 		LangPaint()
 		if StaticPopup_Show and ReloadUI then StaticPopup_Show("BUGIGANGA_CONFIRM", L.LANG_RELOAD, nil, ReloadUI) end
+	end
+	for i, code in ipairs(NS.LANG_ORDER) do
+		local r = CreateFrame("Button", nil, menu)
+		r:SetSize(152, 22)
+		r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+		r.hl = Tex(r, "BACKGROUND", { 1, 0.82, 0, 0.12 })
+		r.hl:SetAllPoints()
+		r.hl:Hide()
+		r.check = r:CreateTexture(nil, "ARTWORK")
+		r.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+		r.check:SetSize(16, 16)
+		r.check:SetPoint("LEFT", 2, 0)
+		r.text = Label(r, "", "GameFontHighlightSmall", C.text)
+		r.text:SetPoint("LEFT", 22, 0)
+		r.code = code
+		r:SetScript("OnEnter", function() r.hl:Show() end)
+		r:SetScript("OnLeave", function() r.hl:Hide() end)
+		r:SetScript("OnClick", function() Pick(code) end)
+		menu.rows[i] = r
+	end
+	local function MenuPaint()
+		local cur = NS.db and NS.db.lang or "auto"
+		for _, r in ipairs(menu.rows) do
+			r.text:SetText(LangName(r.code))
+			r.check:SetShown(r.code == cur)
+			local c = r.code == cur and C.gold or C.text
+			r.text:SetTextColor(c[1], c[2], c[3])
+		end
+	end
+	-- clicar fora fecha
+	menu:SetScript("OnShow", function(self)
+		if self.RegisterEvent then pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN") end
+	end)
+	menu:SetScript("OnHide", function(self)
+		if self.UnregisterEvent then pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN") end
+	end)
+	menu:SetScript("OnEvent", function(self)
+		if not (MouseIsOver and (MouseIsOver(self) or MouseIsOver(lang))) then self:Hide() end
+	end)
+	lang:SetScript("OnClick", function()
+		if menu:IsShown() then menu:Hide() return end
+		MenuPaint()
+		menu:Show()
+		GameTooltip:Hide()
 	end)
 	lang:SetScript("OnEnter", function(self)
-		self.text:SetTextColor(1, 1, 1)
+		UI.Paint(self.edge, C.gold)
+		if menu:IsShown() then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(L.LANG_TITLE, C.gold[1], C.gold[2], C.gold[3])
 		GameTooltip:AddLine(L.LANG_TIP, 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	lang:SetScript("OnLeave", function(self)
-		self.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+		UI.Paint(self.edge, C.line)
 		GameTooltip:Hide()
 	end)
+	lang.menu = menu
 	win.lang = lang
 	local logoLine = win:CreateTexture(nil, "ARTWORK")
 	logoLine:SetHeight(1)

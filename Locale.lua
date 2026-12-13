@@ -1151,7 +1151,7 @@ local ptBR = {
 
 	LANG_TITLE = "Idioma",
 	LANG_AUTO = "Auto",
-	LANG_TIP = "Clique: próximo · Botão direito: anterior\nAuto: o mesmo idioma do jogo.\nTroca ao recarregar a interface.",
+	LANG_TIP = "Clique para escolher o idioma da Engenhoca.\nAuto: o mesmo idioma do jogo.\nTroca ao recarregar a interface.",
 	LANG_RELOAD = "Recarregar a interface agora para trocar o idioma da Engenhoca?",
 	CHAT_TM_LFM = "Looking For More: o grupo procura mais gente.", CHAT_TM_LFG = "Looking For Group: procurando grupo.",
 	CHAT_TM_LF = "Looking For: procurando (ex.: LF tank = procurando tanque).", CHAT_TM_LF1M = "Falta 1 pessoa no grupo.",
@@ -2419,7 +2419,7 @@ local enUS = {
 
 	LANG_TITLE = "Language",
 	LANG_AUTO = "Auto",
-	LANG_TIP = "Click: next · Right-click: previous\nAuto: same language as the game.\nChanges when the interface reloads.",
+	LANG_TIP = "Click to choose the Engenhoca language.\nAuto: same language as the game.\nChanges when the interface reloads.",
 	LANG_RELOAD = "Reload the interface now to change the Engenhoca language?",
 	CHAT_TM_LFM = "Looking For More: the group wants more people.", CHAT_TM_LFG = "Looking For Group: looking for a group.",
 	CHAT_TM_LF = "Looking For (e.g. LF tank = looking for a tank).", CHAT_TM_LF1M = "The group needs 1 more person.",
@@ -4475,7 +4475,7 @@ local esES = {
 	UP_ROLE_tank = "Tanque",
 	LANG_TITLE = "Idioma",
 	LANG_AUTO = "Auto",
-	LANG_TIP = "Clic: siguiente · Clic derecho: anterior\nAuto: el mismo idioma del juego.\nCambia al recargar la interfaz.",
+	LANG_TIP = "Haz clic para elegir el idioma de Engenhoca.\nAuto: el mismo idioma del juego.\nCambia al recargar la interfaz.",
 	LANG_RELOAD = "¿Recargar la interfaz ahora para cambiar el idioma de Engenhoca?",
 	CHAT_TM_LFM = "Looking For More: el grupo busca más gente.", CHAT_TM_LFG = "Looking For Group: buscando grupo.",
 	CHAT_TM_LF = "Looking For: buscando (ej.: LF tank = buscando tanque).", CHAT_TM_LF1M = "Falta 1 persona en el grupo.",
@@ -4609,6 +4609,7 @@ local function AutoLang()
 	if g == "esES" or g == "esMX" then return "es" end
 	return "en"
 end
+NS.AutoLang = AutoLang
 local first = AutoLang()
 local loc = LANGS[first]
 NS.LANG = first
