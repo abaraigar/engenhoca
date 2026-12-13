@@ -1288,14 +1288,12 @@ NS.AddPage({
 		local sug = UI.Button(body, 200, 28, L.BTN_SUGGEST, "primary")
 		sug:SetPoint("BOTTOMLEFT", 0, 0)
 		sug:SetScript("OnClick", function()
-			StaticPopup_Show("BUGIGANGA_CONFIRM", side == "harm" and L.SUGGEST_HARM or L.SUGGEST_HELP, nil,
-				function() Clicks.Suggest(side) end)
+			NS.Confirm(side == "harm" and L.SUGGEST_HARM or L.SUGGEST_HELP, function() Clicks.Suggest(side) end)
 		end)
 		local clr = UI.Button(body, 120, 28, L.BTN_CLEAR)
 		clr:SetPoint("LEFT", sug, "RIGHT", 8, 0)
 		clr:SetScript("OnClick", function()
-			StaticPopup_Show("BUGIGANGA_CONFIRM",
-				string.format(L.CLEAR_CONFIRM, side == "harm" and L.ENEMIES or L.ALLIES), nil,
+			NS.Confirm(string.format(L.CLEAR_CONFIRM, side == "harm" and L.ENEMIES or L.ALLIES),
 				function() Clicks.ClearSide(side) end)
 		end)
 		local status = UI.Label(body, "", "GameFontHighlightSmall", C.warn)

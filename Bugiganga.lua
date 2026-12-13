@@ -475,6 +475,26 @@ function UI.PreviewOff(p)
 	return f
 end
 
+-- pergunta Sim/Não. A janela da Engenhoca fica na camada DIALOG, a mesma da
+-- pergunta do jogo, e as duas no meio da tela: sem subir a pergunta, ela
+-- abria escondida atrás da janela (trocar o idioma "não fazia nada")
+function NS.Confirm(text, onYes)
+	if not StaticPopup_Show then return nil end
+	local d = StaticPopup_Show("BUGIGANGA_CONFIRM", text, nil, onYes)
+	if d and d.SetFrameStrata then
+		if not d.bugiHooked and d.HookScript then
+			d.bugiHooked = true
+			d:HookScript("OnHide", function(self)
+				if self.bugiStrata then self:SetFrameStrata(self.bugiStrata); self.bugiStrata = nil end
+			end)
+		end
+		d.bugiStrata = d.bugiStrata or (d.GetFrameStrata and d:GetFrameStrata()) or "DIALOG"
+		d:SetFrameStrata("FULLSCREEN_DIALOG")
+		if d.Raise then d:Raise() end
+	end
+	return d
+end
+
 -- ícone redondo da classe
 function UI.ClassIcon(tex, class)
 	tex:SetTexture("Interface\\TargetingFrame\\UI-Classes-Circles")
@@ -2300,7 +2320,7 @@ local function BuildWindow()
 		if code == cur then return end
 		NS.db.lang = code ~= "auto" and code or nil
 		LangPaint()
-		if StaticPopup_Show and ReloadUI then StaticPopup_Show("BUGIGANGA_CONFIRM", L.LANG_RELOAD, nil, ReloadUI) end
+		if ReloadUI then NS.Confirm(L.LANG_RELOAD, ReloadUI) end
 	end
 	for i, code in ipairs(NS.LANG_ORDER) do
 		local r = CreateFrame("Button", nil, menu)
