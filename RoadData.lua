@@ -224,3 +224,11 @@ NS.RoadData = {
 		e = { 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 18, 8, 19, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 30, 30, 31, 30, 35, 31, 32, 32, 33, 33, 34, 35, 36, 36, 37, 36, 43, 38, 39, 39, 40, 40, 41, 41, 42, 42, 43, 44, 45, 44, 76, 45, 46, 46, 47, 47, 48, 48, 49, 49, 50, 50, 51, 51, 52, 52, 53, 53, 54, 54, 55, 55, 56, 55, 61, 56, 57, 57, 58, 58, 59, 59, 60, 61, 62, 62, 63, 63, 64, 64, 65, 64, 66, 65, 66, 65, 67, 67, 68, 68, 69, 69, 70, 70, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76 },
 	},
 }
+
+-- Passagens que nenhum mapa desenha (entre zonas ou pedaços soltos da mesma): { mapa, x, y, mapa, x, y }
+-- liga a ponta da estrada de uma zona à da outra (os pontos têm que ser
+-- pontos da lista n de cada zona, iguais aos de cima)
+NS.RoadLinks = {
+	{ 1432, 25.6, 10.2, 1437, 53.9, 70.2 }, -- desfiladeiro de Dun Algaz: Loch Modan <-> Pantanal
+	{ 1437, 10.9, 54.6, 1437, 15.3, 45.2 }, -- Porto de Menethil <-> estrada do Pantanal (saída norte da vila)
+}

@@ -1023,6 +1023,20 @@ local function RoadGraph(c)
 			if id[gi] then gates[#gates + 1] = id[gi] end
 		end
 	end
+	-- passagens entre zonas que nenhum dos dois mapas desenha (RoadLinks:
+	-- desfiladeiro de Dun Algaz...): liga a ponta de uma estrada à da outra
+	for _, l in ipairs(NS.RoadLinks or {}) do
+		local c1, x1, y1 = WorldOf(l[1], l[2] / 100, l[3] / 100)
+		local c2, x2, y2 = WorldOf(l[4], l[5] / 100, l[6] / 100)
+		if c1 == c and c2 == c then
+			local a, b = Near(x1, y1, 0), Near(x2, y2, 0)
+			if a and b and a ~= b then
+				local d = Dist(g.x[a], g.y[a], g.x[b], g.y[b])
+				table.insert(g.adj[a], { b, d })
+				table.insert(g.adj[b], { a, d })
+			end
+		end
+	end
 	-- portão da cidade -> o ponto de estrada de fora mais perto (até 150 jardas)
 	for _, k in ipairs(gates) do
 		local best, bd
