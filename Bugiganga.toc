@@ -42,3 +42,4 @@ Lucro.lua
 Bolsas.lua
 ProfissoesDados.lua
 Profissoes.lua
+Guia.lua

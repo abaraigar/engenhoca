@@ -286,6 +286,7 @@ function UI.Check(parent, text, get, set, desc)
 	UI.Gradient(mark, "VERTICAL", C.goldBot, C.goldTop)
 	local fs = Label(b, text)
 	fs:SetPoint("TOPLEFT", box, "TOPRIGHT", 10, -2)
+	b.label = fs
 	if desc then
 		local d = Label(b, desc, "GameFontHighlightSmall", C.muted)
 		d:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -3)
@@ -528,6 +529,8 @@ local function SetCV(k, v)
 end
 
 local function ApplyOutline()
+	-- instalação nova com o contorno desligado: o jogo manda (a Engenhoca não mexe)
+	if db.enabled then db.outlineGame = nil elseif db.outlineGame then return end
 	if not (db.outline or db.circle or db.icon) then db.outline = true end
 	local on = db.enabled and "1" or "0"
 	local combat = (db.mode == "combat") and "1" or "0"
@@ -3676,10 +3679,13 @@ ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(self, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON then
+		local fresh = BugigangaDB == nil
 		BugigangaDB = BugigangaDB or {}
 		db = BugigangaDB
 		CopyDefaults(DEFAULTS, db)
 		NS.db = db
+		-- instalou agora: começa igual ao jogo, e o guia abre no primeiro login
+		if fresh and NS.Guide then NS.Guide.Fresh(db) end
 	elseif event == "PLAYER_LOGIN" then
 		ApplyOutline()
 		ApplyCamera()

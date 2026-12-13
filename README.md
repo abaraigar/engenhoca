@@ -9,6 +9,8 @@ Listen, friend. You've got forty addons, each one with its own window, each wind
 
 Type **/engenhoca** or click the little gear on your minimap. The gear does not explode. Usually.
 
+**Fresh out of the box, the Engenhoca changes nothing.** Your game stays exactly as it was. On your first login I walk you through every part in a short guide and you switch on only what you like. Skip it and nothing happens; bring it back anytime with **/engenhoca guide**.
+
 ## What's in the box
 
 **🔧 Character and frames**
@@ -66,6 +68,8 @@ Escuta aqui, freguês. Você tem quarenta addons, cada um com a sua janela, cada
 
 Digite **/engenhoca** ou clique na engrenagem do minimapa. A engrenagem não explode. Geralmente.
 
+**Saindo da caixa, a Engenhoca não muda nada.** Seu jogo fica igualzinho. No primeiro login eu te mostro cada peça num guia curto e você liga só o que gostar. Pulou? Nada acontece; o guia volta quando quiser com **/engenhoca guia**.
+
 **🔧 Personagem e quadros**
 - **Contorno do personagem** — o brilho do próprio jogo em volta de você, pra você parar de se perder no meio de um monte de gnomo igual.
 - **Cor da classe** nos quadros do jogador, do alvo e do foco. Saiba quem é quem num relance!
@@ -114,6 +118,8 @@ Digite **/engenhoca** ou clique na engrenagem do minimapa. A engrenagem não exp
 Escucha, amigo. Tienes cuarenta addons, cada uno con su ventana, cada ventana con su opinión. ¡Una vergüenza! Por el módico precio de **cero oro** (lo sé, me estoy robando a mí mismo), te llevas UN cachivache con UNA ventana que hace todos los trabajitos, con un ejemplo dibujado junto a cada palanca. Y cuando el juego ya tiene la función, la Engenhoca solo tira de la palanca del propio juego. ¿Para qué construir otro puente si el primero funciona? Los puentes son caros.
 
 Escribe **/engenhoca** o haz clic en el engranaje del minimapa. El engranaje no explota. Normalmente.
+
+**Recién salida de la caja, la Engenhoca no cambia nada.** Tu juego queda igualito. En el primer inicio de sesión te muestro cada pieza en una guía corta y enciendes solo lo que te guste. ¿La saltas? No pasa nada; la guía vuelve cuando quieras con **/engenhoca guía**.
 
 **🔧 Personaje y marcos**
 - **Contorno del personaje** — el brillo del propio juego a tu alrededor, para que dejes de perderte entre un montón de gnomos idénticos.
