@@ -624,11 +624,18 @@ local function KnownCrossings()
 	local all = {}
 	for _, k in ipairs(KNOWN_CROSSINGS) do all[#all + 1] = k end
 	for _, k in ipairs(MapCrossings()) do all[#all + 1] = k end
+	-- repetida: a que fica herda os nomes dos portos da repetida (as fixas não têm nome)
 	local function Dup(e)
 		local function Near(c1, x1, y1, c2, x2, y2) return c1 == c2 and Dist(x1, y1, x2, y2) < 120 end
 		for _, o in ipairs(list) do
-			if (Near(e.ac, e.ax, e.ay, o.ac, o.ax, o.ay) and Near(e.bc, e.bx, e.by, o.bc, o.bx, o.by))
-				or (Near(e.ac, e.ax, e.ay, o.bc, o.bx, o.by) and Near(e.bc, e.bx, e.by, o.ac, o.ax, o.ay)) then
+			local same = Near(e.ac, e.ax, e.ay, o.ac, o.ax, o.ay) and Near(e.bc, e.bx, e.by, o.bc, o.bx, o.by)
+			local back = Near(e.ac, e.ax, e.ay, o.bc, o.bx, o.by) and Near(e.bc, e.bx, e.by, o.ac, o.ax, o.ay)
+			if same or back then
+				if same then
+					o.an, o.bn = o.an or e.an, o.bn or e.bn
+				else
+					o.an, o.bn = o.an or e.bn, o.bn or e.an
+				end
 				return true
 			end
 		end
@@ -871,8 +878,19 @@ local function Plan(from, to)
 		if not dup then crossings[#crossings + 1] = k end
 	end
 	for _, e in ipairs(crossings) do
-		local A = { kind = "dock", c = e.ac, x = e.ax, y = e.ay, secs = e.secs, portal = e.portal, place = e.an }
-		local B = { kind = "dock", c = e.bc, x = e.bx, y = e.by, secs = e.secs, portal = e.portal, place = e.bn }
+		local an, bn = e.an, e.bn
+		-- aprendida andando nela: os nomes dos portos vêm da conhecida igual
+		if not an and not bn then
+			for _, k in ipairs(KnownCrossings()) do
+				if SameCrossing(e, k) then
+					if e.ac == k.ac and Dist(e.ax, e.ay, k.ax, k.ay) < 120 then an, bn = k.an, k.bn
+					else an, bn = k.bn, k.an end
+					break
+				end
+			end
+		end
+		local A = { kind = "dock", c = e.ac, x = e.ax, y = e.ay, secs = e.secs, portal = e.portal, place = an }
+		local B = { kind = "dock", c = e.bc, x = e.bx, y = e.by, secs = e.secs, portal = e.portal, place = bn }
 		A.pair, B.pair = B, A
 		nodes[#nodes + 1] = A
 		nodes[#nodes + 1] = B
@@ -1344,13 +1362,25 @@ local function Dur(secs)
 	return string.format(L("MINS"), math.floor(secs / 60 + 0.5))
 end
 
+-- "Theramore, Pântano Vadeoso" -> "Theramore (Pântano Vadeoso)": deixa claro
+-- que o segundo nome é a zona, não outro lugar
+local function PortName(s)
+	if type(s) ~= "string" then return nil end
+	local a, b = s:match("^([^,]+),%s*(.+)$")
+	if a then return a .. " (" .. b .. ")" end
+	return s
+end
+
 local function NodeText(n)
 	if n.kind == "dest" then return n.label or "?" end
 	if n.kind == "tele" then return n.place or PlaceName(n.c, n.x, n.y) end
 	if n.kind == "taxi" then return string.format(L("NODE_FM"), n.name or "?") end
 	if n.kind == "dock" then
-		local where = n.pair.place or PlaceName(n.pair.c, n.pair.x, n.pair.y)
-		return string.format(L(n.portal and "NODE_PORTAL" or "NODE_DOCK"), where)
+		local where = PortName(n.pair.place) or PlaceName(n.pair.c, n.pair.x, n.pair.y)
+		if n.portal then return string.format(L("NODE_PORTAL"), where) end
+		-- diz também onde fica o embarque: "para Theramore (Pântano Vadeoso), em Porto de Menethil"
+		local here = n.place and n.place:match("^([^,]+)") or PlaceName(n.c, n.x, n.y)
+		return string.format(L("NODE_DOCK"), where, here)
 	end
 	return "?"
 end
@@ -1360,9 +1390,9 @@ local function StepText(leg)
 		return string.format(L("STEP_TELE"), leg.to.use or "?", leg.to.place or PlaceName(leg.to.c, leg.to.x, leg.to.y))
 	end
 	if leg.mode == "fly" then return string.format(L("STEP_FLY"), leg.to.name or "?") end
-	if leg.mode == "boat" then return string.format(L("STEP_BOAT"), leg.to.place or PlaceName(leg.to.c, leg.to.x, leg.to.y)) end
+	if leg.mode == "boat" then return string.format(L("STEP_BOAT"), PortName(leg.to.place) or PlaceName(leg.to.c, leg.to.x, leg.to.y)) end
 	if leg.mode == "portal" then
-		return string.format(L("STEP_PORTAL"), leg.to.place or PlaceName(leg.to.c, leg.to.x, leg.to.y))
+		return string.format(L("STEP_PORTAL"), PortName(leg.to.place) or PlaceName(leg.to.c, leg.to.x, leg.to.y))
 	end
 	local key = leg.how and (leg.how.road and "STEP_WALK_ROAD" or "STEP_WALK_PATH") or "STEP_WALK"
 	return string.format(L(key), NodeText(leg.to))
