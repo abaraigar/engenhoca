@@ -1,0 +1,9 @@
+Fontes dos números de combate (Engenhoca)
+
+Fontes livres do Google Fonts (github.com/google/fonts), copiadas sem mudança.
+Cada uma segue a própria licença (arquivo ao lado), não a GPL da Engenhoca.
+
+Bangers.ttf      - Bangers, Vernon Adams          - SIL Open Font License 1.1 (Bangers-OFL.txt)
+LuckiestGuy.ttf  - Luckiest Guy, Astigmatic       - Apache License 2.0 (LuckiestGuy-Apache2.txt)
+LilitaOne.ttf    - Lilita One, Juan Montoreano    - SIL Open Font License 1.1 (LilitaOne-OFL.txt)
+Bungee.ttf       - Bungee, David Jonathan Ross    - SIL Open Font License 1.1 (Bungee-OFL.txt)

@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.1 (not released yet)
+
+- Combat text: the animated numbers are livelier (they pop in, hop, bounce or burst; crits burst huge, shake and flash; big hits come out bigger), a new "Bounce" motion, and four new fun fonts that also work for the game's own numbers.
+- "Take me to": walking legs are measured along the roads, so the route no longer walks you through mountains when a flight is faster (e.g. Ironforge to Menethil Harbor), and the boarding step says where the boat is and where it goes.
+
 ## 1.0.0
 
 First public release.

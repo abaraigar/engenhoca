@@ -24,7 +24,7 @@ Type **/engenhoca** or click the little gear on your minimap. The gear does not 
 - **FPS and latency counter**, and **move the game's windows** anywhere. They stay put, like a well-paid guard.
 - **Cooldown numbers** and a shiny **"ready!" glow** on the abilities you choose.
 - **Proc and DoT reminders**, proc-style **art around your character**, and an **interrupt or stun alert** for when the enemy starts mumbling.
-- **Combat text** — all the game's damage and healing number options in one place, plus optional **animated numbers** that bounce. Numbers bouncing! Who can put a price on that? (Me. It's free.)
+- **Combat text** — all the game's damage and healing number options in one place, plus optional **animated numbers** that pop, hop and bounce, in fun fonts. Numbers bouncing! Who can put a price on that? (Me. It's free.)
 - **Damage meter** — the game's own meter, polished up, with a **dungeon history** and **personal records** to show off.
 - **Discreet chat** that hides when nobody's talking. Lots of folks here write in Portuguese: their messages get a little **[PT]** tag, hover it and read it in English.
 
@@ -81,7 +81,7 @@ Digite **/engenhoca** ou clique na engrenagem do minimapa. A engrenagem não exp
 - **Contador de FPS e latência**, e **mova as janelas do jogo** pra onde quiser. Elas ficam lá, igual guarda bem pago.
 - **Número da recarga** e um **brilho de "pronta!"** nas habilidades que você escolher.
 - **Avisos de procs e DoTs**, **desenhos em volta do personagem** e **alerta pra interromper ou atordoar** quando o inimigo começa a resmungar.
-- **Texto de combate** — todas as opções de números de dano e cura do jogo num lugar só, e **números animados** opcionais que pulam. Número pulando! Quem põe preço nisso? (Eu. É de graça.)
+- **Texto de combate** — todas as opções de números de dano e cura do jogo num lugar só, e **números animados** opcionais que pulam, quicam e estouram, com letras divertidas. Número pulando! Quem põe preço nisso? (Eu. É de graça.)
 - **Medidor de dano** — o do próprio jogo, lustrado, com **histórico das masmorras** e **recordes** pra se exibir.
 - **Chat discreto**, que some quando ninguém está falando, com dicas palavra por palavra das mensagens em inglês e espanhol.
 
@@ -132,7 +132,7 @@ Escribe **/engenhoca** o haz clic en el engranaje del minimapa. El engranaje no 
 - **Contador de FPS y latencia**, y **mueve las ventanas del juego** donde quieras. Se quedan ahí, como un guardia bien pagado.
 - **Número de reutilización** y un **brillo de "¡lista!"** en las habilidades que elijas.
 - **Avisos de procs y DoTs**, **dibujos alrededor del personaje** y **alerta para interrumpir o aturdir** cuando el enemigo empieza a murmurar.
-- **Texto de combate** — todas las opciones de números de daño y sanación del juego en un solo lugar, y **números animados** opcionales que rebotan. ¡Números que rebotan! ¿Quién le pone precio a eso? (Yo. Es gratis.)
+- **Texto de combate** — todas las opciones de números de daño y sanación del juego en un solo lugar, y **números animados** opcionales que saltan, rebotan y estallan, con letras divertidas. ¡Números que rebotan! ¿Quién le pone precio a eso? (Yo. Es gratis.)
 - **Medidor de daño** — el del propio juego, bien pulido, con **historial de mazmorras** y **récords** para presumir.
 - **Chat discreto** que se oculta cuando nadie habla. Mucha gente aquí escribe en portugués: sus mensajes reciben una etiqueta **[PT]**, pasa el cursor y léelo en español.
 

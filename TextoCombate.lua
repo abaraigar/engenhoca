@@ -9,7 +9,7 @@ local UI = NS.UI
 
 local CT = {}
 NS.CText = CT
-NS.DEFAULTS.ctext = { font = "game" } -- "game" | "thin" | "bold" | "old"
+NS.DEFAULTS.ctext = { font = "game" } -- "game" | "thin" | "bold" | "old" | "comic" | "cartoon" | "round" | "block"
 
 local function D() return NS.db.ctext end
 
@@ -116,12 +116,26 @@ end
 ------------------------------------------------------------------------
 -- A fonte dos números (o jogo lê ao entrar: vale na próxima entrada)
 ------------------------------------------------------------------------
+local MEDIA = "Interface\\AddOns\\Bugiganga\\Media\\Fonts\\"
 local FONTS = {
 	thin = "Fonts\\ARIALN.TTF",
 	bold = "Fonts\\skurri.ttf",
 	old = "Fonts\\MORPHEUS.TTF",
+	-- as nossas (Media\Fonts, licenças livres: ver LEIA-ME.txt lá)
+	comic = MEDIA .. "Bangers.ttf",
+	cartoon = MEDIA .. "LuckiestGuy.ttf",
+	round = MEDIA .. "LilitaOne.ttf",
+	block = MEDIA .. "Bungee.ttf",
 }
 CT.FONTS = FONTS
+-- troca a letra; se o arquivo não carregar (fonte nova antes de reiniciar o
+-- jogo), fica a do jogo
+local function SafeFont(fs, path, size, flags)
+	local ok = pcall(fs.SetFont, fs, path, size, flags)
+	local got = ok and fs:GetFont()
+	if not got then pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", size, flags) end
+end
+CT.SafeFont = SafeFont
 function CT.FontPath(key) return FONTS[key or ""] end
 local gameFont -- a fonte do jogo antes da nossa (para o exemplo)
 local function ApplyFont()
@@ -150,7 +164,7 @@ end
 -- estavam e devolvemos ao voltar para "O jogo").
 ------------------------------------------------------------------------
 NS.DEFAULTS.ctext.anim = false       -- quem desenha: false = o jogo, true = a Engenhoca
-NS.DEFAULTS.ctext.animStyle = "arc"  -- "arc" (em arco) | "up" (sobem) | "pop" (estouram)
+NS.DEFAULTS.ctext.animStyle = "arc"  -- "arc" (em arco) | "bounce" (quicam) | "pop" (estouram) | "up" (sobem)
 NS.DEFAULTS.ctext.animScale = 1
 local TARGET_CVARS = {
 	dmg = { "floatingCombatTextCombatDamage" },
@@ -238,20 +252,37 @@ local function Origin()
 	local w, h = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
 	return w / 2 + 40, h / 2 + 110
 end
+-- "mola": começa em a, passa do ponto e balança até assentar em 1
+local function Spring(t, a, k, w)
+	return 1 + (a - 1) * math.exp(-k * t) * math.cos(w * t)
+end
 local function Pos(n, t)
 	local st, d = n.style, n.dir
+	local exp = math.exp
 	if n.crit then
-		-- estoura grande e encolhe; quase parado, sobe devagar
-		local sc = t < 0.12 and (1 + 1.6 * t / 0.12) or (t < 0.3 and (2.6 - (t - 0.12) / 0.18 * 1.1) or 1.5)
-		return d * 12 * t, 30 * t + 10, sc
+		-- estoura enorme, balança como mola e treme um pouco; depois sobe devagar
+		local sc = 1.5 * Spring(t, 2.1, 7, 16)
+		local shake = t < 0.3 and math.sin(t * 90) * 5 * (1 - t / 0.3) or 0
+		return d * 14 * t + shake, 28 * t + 12, sc
 	end
-	if st == "up" then return d * 6, 85 * t, 1 end
+	-- todos nascem com um "pulo" de tamanho (pequeno -> grande -> normal)
+	local pop = Spring(t, 0.35, 9, 20)
+	if st == "up" then return d * 6, 90 * t, pop end
 	if st == "pop" then
-		local sc = t < 0.1 and (0.6 + 6 * t) or 1.2 - math.min(0.2, t * 0.3)
-		return d * 70 * math.min(1, t * 3), 40 * math.min(1, t * 3) + 25 * t, sc
+		-- explodem para fora e freiam; nascem bem grandes
+		local f = 1 - exp(-6 * t)
+		return d * 95 * f, 55 * f + 18 * t, Spring(t, 2.2, 8, 18)
 	end
-	-- em arco: salta para o lado e cai
-	return d * 95 * t, 210 * t - 150 * t * t, 1
+	if st == "bounce" then
+		-- saltam e quicam no "chão" cada vez mais baixo, achatando ao bater
+		local x = d * 70 * (1 - exp(-2.2 * t))
+		local ph = math.abs(math.sin(t * 7.5))
+		local h = ph * 85 * exp(-1.6 * t)
+		local squash = 1 + 0.25 * math.max(0, 1 - ph * 4) * exp(-2 * t)
+		return x, 14 + h, pop * squash
+	end
+	-- em arco: salto alto para o lado e cai rápido (gravidade)
+	return d * 115 * t, 265 * t - 230 * t * t, pop
 end
 CT.AnimPos = Pos
 local function Tick(_, e)
@@ -265,10 +296,16 @@ local function Tick(_, e)
 			Free(n.f)
 		else
 			local x, y, sc = Pos(n, t)
-			n.f:SetScale(math.max(0.2, sc * base))
+			sc = math.max(0.2, sc * base * (n.mag or 1))
+			n.f:SetScale(sc)
 			n.f:ClearAllPoints()
 			-- (a escala muda as coordenadas: divide para o ponto ficar no lugar)
-			n.f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (n.x + x) / (sc * base), (n.y + y) / (sc * base))
+			n.f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (n.x + x) / sc, (n.y + y) / sc)
+			-- crítico: pisca branco ao nascer e fica dourado
+			if n.crit and n.col then
+				if t < 0.1 then n.f.text:SetTextColor(1, 1, 1)
+				else n.f.text:SetTextColor(n.col[1], n.col[2], n.col[3]) end
+			end
 			local fade = n.dur * 0.65
 			n.f:SetAlpha(t < fade and 1 or math.max(0, 1 - (t - fade) / (n.dur - fade)))
 		end
@@ -296,7 +333,7 @@ function CT.Spawn(amount, kind, crit, school, icon)
 	if not NS.db then return end
 	local f = Num1()
 	local size = crit and 20 or 16
-	pcall(f.text.SetFont, f.text, FontPath(), size, "OUTLINE")
+	SafeFont(f.text, FontPath(), size, "THICKOUTLINE")
 	local col
 	if kind == "heal" then col = { 0.35, 1, 0.35 }
 	elseif kind == "miss" then col = { 0.75, 0.75, 0.75 }
@@ -311,8 +348,15 @@ function CT.Spawn(amount, kind, crit, school, icon)
 	local x, y = Origin()
 	A.n = A.n + 1
 	local style = D().animStyle or "arc"
+	-- golpe grande sai maior, golpe pequeno menor (perto da sua média)
+	local mag = 1
+	local v = Plain(amount)
+	if type(v) == "number" and v > 0 and kind ~= "miss" then
+		A.avg = A.avg and (A.avg * 0.9 + v * 0.1) or v
+		mag = math.max(0.85, math.min(1.4, 0.75 + 0.25 * v / A.avg))
+	end
 	local n = { f = f, born = GetTime and GetTime() or 0, dur = crit and 1.7 or 1.35, crit = crit and true or false,
-		style = style, dir = (A.n % 2 == 0) and -1 or 1, x = x, y = y + ((A.n % 3) - 1) * 12 }
+		style = style, dir = (A.n % 2 == 0) and -1 or 1, x = x, y = y + ((A.n % 3) - 1) * 12, col = col, mag = mag }
 	if style == "up" then n.x = x + ((A.n % 3) - 1) * 26 end
 	A.live[#A.live + 1] = n
 	while #A.live > MAXLIVE do
@@ -455,7 +499,7 @@ local function TargetPreview(card)
 			local age = (t - (i - 1) * 0.6) % 1.8
 			fs:SetShown(on and age < 1.2)
 			if on then
-				pcall(fs.SetFont, fs, path, math.max(8, 15 * scale), "OUTLINE")
+				SafeFont(fs, path, math.max(8, 15 * scale), anim and "THICKOUTLINE" or "OUTLINE")
 				fs:SetText(k.text)
 				fs:SetTextColor(k.col[1], k.col[2], k.col[3])
 				local dx, dy = 0, age * 55
@@ -463,8 +507,10 @@ local function TargetPreview(card)
 					-- o mesmo movimento dos números de verdade (o 1º é crítico)
 					local x, y, sc = CT.AnimPos({ style = D().animStyle or "arc", dir = (i % 2 == 0) and -1 or 1, crit = i == 1 }, age)
 					dx, dy = x * 0.6, y * 0.6 + 10
-					pcall(fs.SetFont, fs, path, math.max(8, 15 * scale * sc), "OUTLINE")
-					if i == 1 then fs:SetTextColor(1, 0.85, 0.25) end
+					SafeFont(fs, path, math.max(8, 15 * scale * sc), "THICKOUTLINE")
+					if i == 1 then
+						if age < 0.1 then fs:SetTextColor(1, 1, 1) else fs:SetTextColor(1, 0.85, 0.25) end
+					end
 				elseif mode == "side" then dx = (i % 2 == 0 and -1 or 1) * age * 45
 				elseif mode == "modern" then
 					-- salta para o lado e cai; o 1º (crítico) estoura maior no começo
@@ -534,11 +580,11 @@ NS.AddPage({
 	icon = "Interface\\Icons\\Ability_Warrior_Rampage", desc = L.CT_DESC,
 	build = function(body)
 		-- 1) números sobre o alvo
-		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 320)
+		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 352)
 		-- quem desenha: o jogo (as opções dele) ou a Engenhoca (números animados nossos)
 		local wl = UI.TipLabel(c1, L.CT_WHO, L.CT_WHO_TT)
 		wl:SetPoint("TOPLEFT", 14, -44)
-		UI.Chips(c1, 90, -36, 130, { { "game", L.CT_WHO_GAME }, { "anim", L.CT_WHO_ANIM } },
+		UI.Chips(c1, 90, -36, 110, { { "game", L.CT_WHO_GAME }, { "anim", L.CT_WHO_ANIM } },
 			function() return CT.Anim() and "anim" or "game" end, function(v)
 				CT.SetAnim(v == "anim")
 				NS.Refresh()
@@ -578,7 +624,7 @@ NS.AddPage({
 		moves[#moves + 1] = { "modern", L.CT_MOVE_MODERN }
 		local gameMoves = UI.Chips(c1, 90, y, 80, moves, function() return CT.MoveMode() end, function(v) CT.SetMove(v) NS.Refresh() end)
 		-- no modo animado: o nosso movimento
-		local animMoves = UI.Chips(c1, 90, y, 80, { { "arc", L.CT_ANIM_ARC }, { "up", L.CT_ANIM_UP }, { "pop", L.CT_ANIM_POP } },
+		local animMoves = UI.Chips(c1, 90, y, 80, { { "arc", L.CT_ANIM_ARC }, { "bounce", L.CT_ANIM_BOUNCE }, { "pop", L.CT_ANIM_POP }, { "up", L.CT_ANIM_UP } },
 			function() return D().animStyle or "arc" end, function(v) D().animStyle = v NS.Refresh() end)
 		UI.track[#UI.track + 1] = {
 			Update = function()
@@ -591,20 +637,30 @@ NS.AddPage({
 		y = y - 34
 		local fl = UI.TipLabel(c1, L.CT_FONT, L.CT_FONT_TT)
 		fl:SetPoint("TOPLEFT", 14, y - 8)
-		UI.Chips(c1, 90, y, 70, { { "game", L.CT_FONT_GAME }, { "thin", L.CT_FONT_THIN }, { "bold", L.CT_FONT_BOLD }, { "old", L.CT_FONT_OLD } },
-			function() return D().font or "game" end, function(v)
-				D().font = v
-				-- (os animados trocam na hora; os do jogo só ao entrar de novo)
-				if not CT.Anim() then NS.Print(L.CT_FONT_LATER) end
-				NS.Refresh()
-			end)
+		-- duas fileiras; cada botão escrito na própria letra (dá para ver antes)
+		local function PickFont(v)
+			D().font = v
+			-- (os animados trocam na hora; os do jogo só ao entrar de novo)
+			if not CT.Anim() then NS.Print(L.CT_FONT_LATER) end
+			NS.Refresh()
+		end
+		local function GetFont() return D().font or "game" end
+		local fonts1 = UI.Chips(c1, 90, y, 80, { { "game", L.CT_FONT_GAME }, { "thin", L.CT_FONT_THIN }, { "bold", L.CT_FONT_BOLD }, { "old", L.CT_FONT_OLD } },
+			GetFont, PickFont)
+		local fonts2 = UI.Chips(c1, 90, y - 32, 80, { { "comic", L.CT_FONT_COMIC }, { "cartoon", L.CT_FONT_CARTOON }, { "round", L.CT_FONT_ROUND }, { "block", L.CT_FONT_BLOCK } },
+			GetFont, PickFont)
+		local keys = { "game", "thin", "bold", "old", "comic", "cartoon", "round", "block" }
+		for i, b in ipairs({ fonts1[1], fonts1[2], fonts1[3], fonts1[4], fonts2[1], fonts2[2], fonts2[3], fonts2[4] }) do
+			local path = FONTS[keys[i]]
+			if path and b.text then SafeFont(b.text, path, keys[i] == "block" and 11 or 13, "") end
+		end
 		local n1 = UI.Label(c1, L.CT_NOTE, "GameFontHighlightSmall", C.muted)
 		n1:SetPoint("BOTTOMLEFT", 14, 12)
 		n1:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 		TargetPreview(c1)
 
 		-- 2) texto no meio da tela (sobre você)
-		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -330, 236)
+		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -362, 236)
 		local on = CheckCVar(c2, L.CT_SELF_ON, "enableFloatingCombatText", L.CT_SELF_DESC)
 		on:SetPoint("TOPLEFT", 14, -36)
 		on:SetPoint("RIGHT", c2, "RIGHT", NS.PREV_R, 0)

@@ -62,3 +62,10 @@ A Engenhoca não traz código de outros addons. Quando estão instalados, ela us
 que eles oferecem enquanto o jogo roda: Questie (vendedores e NPCs), Forever
 Dungeon Journal (de onde cai cada item), Shortest Path Forever (rotas),
 Auctionator, Syndicator e Baganator.
+
+Fontes dos números (Media\Fonts)
+--------------------------------
+Bangers (Vernon Adams), Lilita One (Juan Montoreano) e Bungee (David Jonathan
+Ross), sob a SIL Open Font License 1.1; Luckiest Guy (Astigmatic), sob a Apache
+License 2.0. Do Google Fonts (https://github.com/google/fonts), sem mudança.
+Cada uma segue a própria licença, que vai junto na pasta (ver LEIA-ME.txt lá).
