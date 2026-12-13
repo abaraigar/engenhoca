@@ -2,7 +2,32 @@
 
 Só a primeira vez dá trabalho. Depois, cada versão nova é: mudar o número, fazer commit e criar uma tag.
 
-## Primeira vez
+## Já pronto (é só usar)
+
+- **Logo do projeto:** `ferramentas/curseforge/logo.png` (512x512, desenho próprio, sem arte da Blizzard).
+- **Zip de teste / envio manual:** `.release/Bugiganga-1.0.0.zip` (o mesmo conteúdo que o GitHub vai mandar: 37 arquivos, ~2 MB).
+- **Traduções:** os 2135 textos existem em português, inglês e espanhol.
+
+### Textos para colar no CurseForge
+
+| Campo | O que colar |
+|---|---|
+| Nome | `Engenhoca` |
+| Resumo (Summary) | `All-in-one helper for WoW Forever. Starts off: turn on only what you want.` |
+| Categoria principal | *Miscellaneous* |
+| Outras categorias | *Map & Minimap*, *Professions*, *Auction & Economy*, *Unit Frames*, *Chat & Communication* |
+| Licença | *GNU General Public License version 3 (GPLv3)* |
+| Descrição | o `README.md` inteiro (o editor aceita Markdown) |
+| Logo | `ferramentas/curseforge/logo.png` |
+
+### Fotos para tirar no jogo (a página fica bem melhor com elas)
+1. A janela da Engenhoca aberta na aba Personagem (com o exemplo do contorno).
+2. O guia do primeiro login num passo com desenho (`/engenhoca guia`).
+3. O mapa-múndi com os ícones e a seta de viagem.
+4. O chat discreto com uma mensagem traduzida (passe o mouse no [EN]).
+5. A janela de profissão com o guia pequeno ao lado.
+6. O leilão com a aba Vender/Profissões.
+
 
 ### 1. Criar o projeto no CurseForge
 1. Entre em https://authors.curseforge.com e crie um projeto novo: jogo **World of Warcraft**, categoria à sua escolha (ex.: *Miscellaneous* ou *Map & Minimap*).
