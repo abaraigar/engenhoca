@@ -857,8 +857,9 @@ end
 
 -- trecho a pé que a estrada mostrou ser bem mais longo (montanha no meio):
 -- origem>destino -> tempo pela estrada
+-- em quadrados de 100 jardas: o mestre de voo ao seu lado vale o mesmo que você
 local function PairKey(a, b)
-	local F = math.floor
+	local function F(v) return math.floor(v / 100) end
 	return tostring(a.c) .. ":" .. F(a.x) .. "," .. F(a.y) .. ">" .. tostring(b.c) .. ":" .. F(b.x) .. "," .. F(b.y)
 end
 
@@ -924,6 +925,10 @@ local function Plan(from, to, pen)
 					-- em linha reta passava por dentro da montanha: vale o tempo pela estrada
 					local p = pen and not how and pen[PairKey(a, b)]
 					if p and p > cost then cost = p end
+					-- saindo de onde você está / chegando ao destino: distância real pela estrada
+					local r = pen and not how and ((u == 1 and pen.fromStart and pen.fromStart(b))
+						or (v == 2 and pen.toDest and pen.toDest(a)))
+					if r and r / speed > cost then cost = r / speed end
 					if a.kind == "taxi" and b.kind == "taxi" then
 						local fly = Dist(a.x, a.y, b.x, b.y) * FLY_BENT / FLY_SPEED + FLY_EXTRA
 						local learned = FlightTimes()[tostring(a.id) .. "-" .. tostring(b.id)]
@@ -1339,20 +1344,81 @@ end
 -- reta, o trecho passa a custar o tempo pela estrada e o plano é refeito
 -- (aí o voo ou outro caminho pode ganhar). O caminho gravado por você vale
 -- como está (você andou por ele).
-local ROAD_WALL = 2.0
-local ROAD_ROUNDS = 8    -- refaz o plano até os trechos a pé estarem conferidos
-local ROAD_BUDGET = 60   -- ms no máximo conferindo (não trava o jogo)
--- conferidos guardam a distância pela estrada (jardas); false = a reta serve.
--- Vale entre um plano e outro (os mestres de voo e portos não mudam de lugar)
-local wallCache, wallCount = {}, 0
-function T._ResetWalls() wallCache, wallCount = {}, 0 end
-do
+do -- (dentro de do: o arquivo já está no limite de 200 locais)
+	local ROAD_WALL = 2.0
+	local REACH_MAX = 5000   -- mais longe que isso a pé não compete: nem confere
+	-- Uma busca só nas estradas a partir de um ponto (você ou o destino): dá o
+	-- caminho a pé até qualquer outro ponto. Devolve uma função: ponto -> custo
+	-- (jardas, como no WalkCost) quando a estrada dá mais que ROAD_WALL x a reta
+	-- (montanha no meio); nil quando a reta serve ou não há estrada.
+	local function RoadReach(c, x, y, layer)
+		local g = RoadGraph(c)
+		if not g then return nil end
+		local per = {}
+		for k, pa in pairs(ProjectAll(g, x, y, ROAD_REACH, layer)) do
+			local dist = Dijkstra(g, { { pa.a, Dist(pa.qx, pa.qy, g.x[pa.a], g.y[pa.a]) },
+				{ pa.b, Dist(pa.qx, pa.qy, g.x[pa.b], g.y[pa.b]) } })
+			per[k] = { pa = pa, dist = dist }
+		end
+		if next(per) == nil then return nil end
+		return function(n)
+			if not n or n.c ~= c then return nil end
+			local straight = Dist(x, y, n.x, n.y)
+			if straight < ROAD_MIN or straight > REACH_MAX then return nil end
+			local hint = n.kind == "dest" and DestHint(c, n.x, n.y) or nil
+			local best
+			for k, pb in pairs(ProjectAll(g, n.x, n.y, ROAD_REACH, LayerAt(c, n.x, n.y, hint))) do
+				local r = per[k]
+				if r then
+					local pa, len = r.pa, nil
+					if (pa.a == pb.a and pa.b == pb.b) or (pa.a == pb.b and pa.b == pb.a) then
+						len = Dist(pa.qx, pa.qy, pb.qx, pb.qy)
+					else
+						local e1 = r.dist[pb.a] and r.dist[pb.a] + Dist(g.x[pb.a], g.y[pb.a], pb.qx, pb.qy)
+						local e2 = r.dist[pb.b] and r.dist[pb.b] + Dist(g.x[pb.b], g.y[pb.b], pb.qx, pb.qy)
+						len = (e1 and e2) and math.min(e1, e2) or e1 or e2
+					end
+					if len then
+						-- uma estrada que dá pouca volta: a reta serve (sem montanha)
+						if pa.d + pb.d + len <= straight * ROAD_WALL then return nil end
+						local cost = (pa.d + pb.d) * STRAIGHT + len * ROAD
+						if not best or cost < best then best = cost end
+					end
+				end
+			end
+			return best
+		end
+	end
+	T._RoadReach = RoadReach
+	local ROAD_ROUNDS = 8    -- refaz o plano até os trechos a pé estarem conferidos
+	local ROAD_BUDGET = 120  -- ms no máximo conferindo (não trava o jogo)
+	-- conferidos guardam a distância pela estrada (jardas); false = a reta serve.
+	-- Vale entre um plano e outro (os mestres de voo e portos não mudam de lugar)
+	local wallCache, wallCount = {}, 0
+	function T._ResetWalls() wallCache, wallCount = {}, 0 end
 	local planRaw = Plan
 	Plan = function(from, to)
 		local speed = RunSpeed()
 		local pen = {}
 		local clock = rawget(_G, "debugprofilestop")
 		local t0 = clock and clock()
+		-- a pé saindo de você e chegando ao destino: pela estrada, de uma vez
+		local okA, fa = pcall(RoadReach, from.c, from.x, from.y, LayerAt(from.c, from.x, from.y, PlayerHint(from.c, from.x, from.y)))
+		local okB, fb = pcall(RoadReach, to.c, to.x, to.y, LayerAt(to.c, to.x, to.y, DestHint(to.c, to.x, to.y)))
+		-- os pontos são recriados a cada rodada: guarda pela posição
+		local function Memo(f)
+			local memo = {}
+			return function(n)
+				local k = tostring(n.c) .. ":" .. math.floor(n.x) .. "," .. math.floor(n.y)
+				if memo[k] == nil then
+					local ok, r = pcall(f, n)
+					memo[k] = ok and r or false
+				end
+				return memo[k] or nil
+			end
+		end
+		if okA and fa then pen.fromStart = Memo(fa) end
+		if okB and fb then pen.toDest = Memo(fb) end
 		local legs, total
 		for _ = 1, ROAD_ROUNDS do
 			legs, total = planRaw(from, to, pen)
@@ -1360,7 +1426,9 @@ do
 			local more = false
 			for _, leg in ipairs(legs) do
 				local a, b = leg.from, leg.to
-				if leg.mode == "walk" and not leg.how and a and b and a.c == b.c then
+				-- os que saem de você ou chegam ao destino já foram pela estrada (RoadReach)
+				local done = (a == from and pen.fromStart) or (b == to and pen.toDest)
+				if leg.mode == "walk" and not leg.how and a and b and a.c == b.c and not done then
 					local k = PairKey(a, b)
 					if pen[k] == nil then
 						local road = wallCache[k]
@@ -1377,9 +1445,24 @@ do
 				end
 			end
 			if not more then break end
-			if t0 and clock() - t0 > ROAD_BUDGET then break end
+			-- sem tempo para conferir mais: refaz uma vez com o que já se sabe
+			-- (senão ficava o plano velho, a pé pela serra)
+			if t0 and clock() - t0 > ROAD_BUDGET then
+				legs, total = planRaw(from, to, pen)
+				break
+			end
 		end
-		if legs then AddRoads(legs, pen) end
+		if legs then
+			-- montanha no trecho que sai de você / chega ao destino: a seta vai pela estrada
+			for _, leg in ipairs(legs) do
+				local a, b = leg.from, leg.to
+				if leg.mode == "walk" and a and b and not leg.how then
+					local r = (a == from and pen.fromStart and pen.fromStart(b)) or (b == to and pen.toDest and pen.toDest(a))
+					if r then pen[PairKey(a, b)] = r / speed end
+				end
+			end
+			AddRoads(legs, pen)
+		end
 		return legs, total
 	end
 end
