@@ -4,7 +4,7 @@ Só a primeira vez dá trabalho. Depois, cada versão nova é: mudar o número, 
 
 ## Já pronto (é só usar)
 
-- **Logo do projeto:** `ferramentas/curseforge/logo.png` (512x512, desenho próprio, sem arte da Blizzard).
+- **Logo do projeto:** `logo.png` (na pasta do projeto) (512x512, desenho próprio, sem arte da Blizzard).
 - **Zip de teste / envio manual:** `.release/Bugiganga-1.0.0.zip` (o mesmo conteúdo que o GitHub vai mandar: 37 arquivos, ~2 MB).
 - **Traduções:** os 2135 textos existem em português, inglês e espanhol.
 
@@ -18,7 +18,7 @@ Só a primeira vez dá trabalho. Depois, cada versão nova é: mudar o número, 
 | Outras categorias | *Map & Minimap*, *Professions*, *Auction & Economy*, *Unit Frames*, *Chat & Communication* |
 | Licença | *GNU General Public License version 3 (GPLv3)* |
 | Descrição | o `README.md` inteiro (o editor aceita Markdown) |
-| Logo | `ferramentas/curseforge/logo.png` |
+| Logo | `logo.png` (na pasta do projeto) |
 
 ### Fotos para tirar no jogo (a página fica bem melhor com elas)
 1. A janela da Engenhoca aberta na aba Personagem (com o exemplo do contorno).
