@@ -923,12 +923,11 @@ local function Plan(from, to, pen)
 					cost, how = WalkCost(a, b, speed)
 					mode = "walk"
 					-- em linha reta passava por dentro da montanha: vale o tempo pela estrada
-					local p = pen and not how and pen[PairKey(a, b)]
-					if p and p > cost then cost = p end
-					-- saindo de onde você está / chegando ao destino: distância real pela estrada
-					local r = pen and not how and ((u == 1 and pen.fromStart and pen.fromStart(b))
-						or (v == 2 and pen.toDest and pen.toDest(a)))
+					-- montanha no meio (a estrada dá muita volta): vale o tempo pela estrada
+					local r = pen and not how and pen.wall and pen.wall(a, b)
 					if r and r / speed > cost then cost = r / speed end
+					-- até o lugar da pedra/teleporte não se anda: lá só se chega teleportando
+					if b.kind == "tele" then cost = nil end
 					if a.kind == "taxi" and b.kind == "taxi" then
 						local fly = Dist(a.x, a.y, b.x, b.y) * FLY_BENT / FLY_SPEED + FLY_EXTRA
 						local learned = FlightTimes()[tostring(a.id) .. "-" .. tostring(b.id)]
@@ -1345,119 +1344,102 @@ end
 -- (aí o voo ou outro caminho pode ganhar). O caminho gravado por você vale
 -- como está (você andou por ele).
 do -- (dentro de do: o arquivo já está no limite de 200 locais)
+	-- Montanhas: a reta de Altaforja ao Porto de Menethil dá ~1.100 jardas; a pé,
+	-- pela estrada (Loch Modan, Dun Algaz), mais de 8 mil. Todo trecho a pé é
+	-- medido também pela estrada: se ela dá mais que ROAD_WALL x a reta, o
+	-- trecho custa o tempo pela estrada (aí o voo ou outro caminho ganha).
+	-- Uma busca nas estradas por ponto de saída (guardada: mestres de voo e
+	-- portos não mudam de lugar), então replanejar fica barato.
 	local ROAD_WALL = 2.0
-	local REACH_MAX = 5000   -- mais longe que isso a pé não compete: nem confere
-	-- Uma busca só nas estradas a partir de um ponto (você ou o destino): dá o
-	-- caminho a pé até qualquer outro ponto. Devolve uma função: ponto -> custo
-	-- (jardas, como no WalkCost) quando a estrada dá mais que ROAD_WALL x a reta
-	-- (montanha no meio); nil quando a reta serve ou não há estrada.
-	local function RoadReach(c, x, y, layer)
-		local g = RoadGraph(c)
-		if not g then return nil end
-		local per = {}
-		for k, pa in pairs(ProjectAll(g, x, y, ROAD_REACH, layer)) do
-			local dist = Dijkstra(g, { { pa.a, Dist(pa.qx, pa.qy, g.x[pa.a], g.y[pa.a]) },
-				{ pa.b, Dist(pa.qx, pa.qy, g.x[pa.b], g.y[pa.b]) } })
-			per[k] = { pa = pa, dist = dist }
+	local REACH_MAX = 6000 -- mais longe que isso a pé não compete: nem confere
+	local projCache, reachCache, cacheN = {}, {}, 0
+	function T._ResetWalls() projCache, reachCache, cacheN = {}, {}, 0 end
+	local function NodeKey(n)
+		if n._layer == nil then
+			local hint = (n.kind == "start" and PlayerHint(n.c, n.x, n.y)) or (n.kind == "dest" and DestHint(n.c, n.x, n.y)) or nil
+			n._layer = LayerAt(n.c, n.x, n.y, hint)
 		end
-		if next(per) == nil then return nil end
-		return function(n)
-			if not n or n.c ~= c then return nil end
-			local straight = Dist(x, y, n.x, n.y)
-			if straight < ROAD_MIN or straight > REACH_MAX then return nil end
-			local hint = n.kind == "dest" and DestHint(c, n.x, n.y) or nil
-			local best
-			for k, pb in pairs(ProjectAll(g, n.x, n.y, ROAD_REACH, LayerAt(c, n.x, n.y, hint))) do
-				local r = per[k]
-				if r then
-					local pa, len = r.pa, nil
-					if (pa.a == pb.a and pa.b == pb.b) or (pa.a == pb.b and pa.b == pb.a) then
-						len = Dist(pa.qx, pa.qy, pb.qx, pb.qy)
-					else
-						local e1 = r.dist[pb.a] and r.dist[pb.a] + Dist(g.x[pb.a], g.y[pb.a], pb.qx, pb.qy)
-						local e2 = r.dist[pb.b] and r.dist[pb.b] + Dist(g.x[pb.b], g.y[pb.b], pb.qx, pb.qy)
-						len = (e1 and e2) and math.min(e1, e2) or e1 or e2
-					end
-					if len then
-						-- uma estrada que dá pouca volta: a reta serve (sem montanha)
-						if pa.d + pb.d + len <= straight * ROAD_WALL then return nil end
-						local cost = (pa.d + pb.d) * STRAIGHT + len * ROAD
-						if not best or cost < best then best = cost end
-					end
+		return tostring(n.c) .. ":" .. math.floor(n.x) .. "," .. math.floor(n.y) .. ":" .. tostring(n._layer)
+	end
+	-- o trecho de estrada mais perto em cada pedaço de estrada
+	local function Proj(g, n)
+		local k = NodeKey(n)
+		local p = projCache[k]
+		if p == nil then
+			p = ProjectAll(g, n.x, n.y, ROAD_REACH, n._layer)
+			projCache[k], cacheN = p, cacheN + 1
+		end
+		return p
+	end
+	-- distâncias pela estrada a partir do ponto (uma busca por pedaço)
+	local function Reach(g, n)
+		local k = NodeKey(n)
+		local r = reachCache[k]
+		if r == nil then
+			r = {}
+			for comp, pa in pairs(Proj(g, n)) do
+				local dist = Dijkstra(g, { { pa.a, Dist(pa.qx, pa.qy, g.x[pa.a], g.y[pa.a]) },
+					{ pa.b, Dist(pa.qx, pa.qy, g.x[pa.b], g.y[pa.b]) } })
+				r[comp] = { pa = pa, dist = dist }
+			end
+			reachCache[k], cacheN = r, cacheN + 1
+		end
+		return r
+	end
+	-- custo (jardas, como o WalkCost) de a até b pela estrada quando há montanha
+	-- no meio; nil quando a reta serve ou não há estrada
+	local function RoadWall(a, b)
+		if a.c ~= b.c then return nil end
+		local straight = Dist(a.x, a.y, b.x, b.y)
+		if straight < ROAD_MIN or straight > REACH_MAX then return nil end
+		local g = RoadGraph(a.c)
+		if not g then return nil end
+		if cacheN > 3000 then T._ResetWalls() end
+		local ra = Reach(g, a)
+		if next(ra) == nil then return nil end
+		local best
+		for comp, pb in pairs(Proj(g, b)) do
+			local r = ra[comp]
+			if r then
+				local pa, len = r.pa, nil
+				if (pa.a == pb.a and pa.b == pb.b) or (pa.a == pb.b and pa.b == pb.a) then
+					len = Dist(pa.qx, pa.qy, pb.qx, pb.qy)
+				else
+					local e1 = r.dist[pb.a] and r.dist[pb.a] + Dist(g.x[pb.a], g.y[pb.a], pb.qx, pb.qy)
+					local e2 = r.dist[pb.b] and r.dist[pb.b] + Dist(g.x[pb.b], g.y[pb.b], pb.qx, pb.qy)
+					len = (e1 and e2) and math.min(e1, e2) or e1 or e2
+				end
+				if len then
+					-- uma estrada com pouca volta: a reta serve (não há montanha)
+					if pa.d + pb.d + len <= straight * ROAD_WALL then return nil end
+					local cost = (pa.d + pb.d) * STRAIGHT + len * ROAD
+					if not best or cost < best then best = cost end
 				end
 			end
-			return best
 		end
+		return best
 	end
-	T._RoadReach = RoadReach
-	local ROAD_ROUNDS = 8    -- refaz o plano até os trechos a pé estarem conferidos
-	local ROAD_BUDGET = 120  -- ms no máximo conferindo (não trava o jogo)
-	-- conferidos guardam a distância pela estrada (jardas); false = a reta serve.
-	-- Vale entre um plano e outro (os mestres de voo e portos não mudam de lugar)
-	local wallCache, wallCount = {}, 0
-	function T._ResetWalls() wallCache, wallCount = {}, 0 end
+	T._RoadWall = RoadWall
 	local planRaw = Plan
 	Plan = function(from, to)
 		local speed = RunSpeed()
+		local memo = {}
 		local pen = {}
-		local clock = rawget(_G, "debugprofilestop")
-		local t0 = clock and clock()
-		-- a pé saindo de você e chegando ao destino: pela estrada, de uma vez
-		local okA, fa = pcall(RoadReach, from.c, from.x, from.y, LayerAt(from.c, from.x, from.y, PlayerHint(from.c, from.x, from.y)))
-		local okB, fb = pcall(RoadReach, to.c, to.x, to.y, LayerAt(to.c, to.x, to.y, DestHint(to.c, to.x, to.y)))
-		-- os pontos são recriados a cada rodada: guarda pela posição
-		local function Memo(f)
-			local memo = {}
-			return function(n)
-				local k = tostring(n.c) .. ":" .. math.floor(n.x) .. "," .. math.floor(n.y)
-				if memo[k] == nil then
-					local ok, r = pcall(f, n)
-					memo[k] = ok and r or false
-				end
-				return memo[k] or nil
+		pen.wall = function(a, b)
+			local k = NodeKey(a) .. ">" .. NodeKey(b)
+			if memo[k] == nil then
+				local ok, r = pcall(RoadWall, a, b)
+				memo[k] = ok and r or false
 			end
+			return memo[k] or nil
 		end
-		if okA and fa then pen.fromStart = Memo(fa) end
-		if okB and fb then pen.toDest = Memo(fb) end
-		local legs, total
-		for _ = 1, ROAD_ROUNDS do
-			legs, total = planRaw(from, to, pen)
-			if not legs then break end
-			local more = false
-			for _, leg in ipairs(legs) do
-				local a, b = leg.from, leg.to
-				-- os que saem de você ou chegam ao destino já foram pela estrada (RoadReach)
-				local done = (a == from and pen.fromStart) or (b == to and pen.toDest)
-				if leg.mode == "walk" and not leg.how and a and b and a.c == b.c and not done then
-					local k = PairKey(a, b)
-					if pen[k] == nil then
-						local road = wallCache[k]
-						if road == nil then
-							road = false
-							local ok, pts, rc = pcall(RoadPath, a.c, a.x, a.y, b.x, b.y, nil, true)
-							if ok and pts and rc and PathLen(pts) > Dist(a.x, a.y, b.x, b.y) * ROAD_WALL then road = rc end
-							if wallCount > 500 then wallCache, wallCount = {}, 0 end
-							wallCache[k], wallCount = road, wallCount + 1
-						end
-						pen[k] = road and road / speed or false
-						if pen[k] and pen[k] > (leg.secs or 0) then more = true end
-					end
-				end
-			end
-			if not more then break end
-			-- sem tempo para conferir mais: refaz uma vez com o que já se sabe
-			-- (senão ficava o plano velho, a pé pela serra)
-			if t0 and clock() - t0 > ROAD_BUDGET then
-				legs, total = planRaw(from, to, pen)
-				break
-			end
-		end
+		local legs, total = planRaw(from, to, pen)
 		if legs then
-			-- montanha no trecho que sai de você / chega ao destino: a seta vai pela estrada
+			-- trecho a pé com montanha no meio: a seta vai pela estrada (não pela reta)
 			for _, leg in ipairs(legs) do
 				local a, b = leg.from, leg.to
-				if leg.mode == "walk" and a and b and not leg.how then
-					local r = (a == from and pen.fromStart and pen.fromStart(b)) or (b == to and pen.toDest and pen.toDest(a))
+				if leg.mode == "walk" and a and b and not leg.how and a.c == b.c then
+					local r = pen.wall(a, b)
 					if r then pen[PairKey(a, b)] = r / speed end
 				end
 			end
