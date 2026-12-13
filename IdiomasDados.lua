@@ -446,7 +446,7 @@ vou a=I'm going to the;vou ao=I'm going to the;vou pra=I'm going to the;vou pro=
 
 ]]
 LD.PT_EN = [[
-pego=I'll take;pegou=took;vier=comes;cair=drop;caiu=dropped;
+carro=car;carros=cars;pego=I'll take;pegou=took;vier=comes;cair=drop;caiu=dropped;
 tais=you're;tas=you're;ti=you;teu=your;tua=your;teus=your;sacanagem=dirty trick;roll=roll;
 chegar=arrive;chegou=arrived;chegando=coming;demorar=take long;demora=delay;senao=otherwise;
 dg=dungeon;dung=dungeon;ta=it's;demais=too much;saiu=left;vem=come;pocao=potion;pocoes=potions;
@@ -572,7 +572,7 @@ vou a=voy a la;vou ao=voy al;vou pra=voy a la;vou pro=voy al;vai a=va a la;vamos
 
 ]]
 LD.PT_ES = [[
-pego=cojo;pegou=tomó;vier=venga;cair=caer;caiu=cayó;
+boss=jefe;bosses=jefes;mim=mí;pego=cojo;pegou=tomó;vier=venga;cair=caer;caiu=cayó;
 comigo=conmigo;contigo=contigo;
 cara=tío;mano=hermano;
 tais=estás;tas=estás;ti=ti;teu=tu;tua=tu;sacanagem=broma;roll=tirada;

@@ -736,7 +736,8 @@ function LG.IsPTWord(w)
 	local n = Norm(w or "")
 	if n == "" then return false end
 	if PT1.en[n] or PT1.es[n] or PTACC.en[w] or MARK.pt[w] then return true end
-	return Big("pt_en", n) ~= nil
+	return Big("pt_en", n) ~= nil or (LG.SlangVerb and LG.SlangVerb("en", n) ~= nil)
+		or (LG.PluralVerb and LG.PluralVerb("en", n) ~= nil)
 end
 
 -- o texto é uma das frases prontas? (sem ligar para acento e pontuação)
@@ -784,6 +785,127 @@ function LG.IsLaugh(w)
 	if w:match("^h[hue]+$") and w:find("hue") then return true end -- huehue, huehuehue
 	return false
 end
+
+-- Verbos que o dicionário grande não tem
+-- 1) "eles/vocês" no passado e no imperfeito ("terminaram", "morreram",
+--    "fizeram", "jogavam"): parte da forma "ele" (terminou) e põe no plural
+local PAST_PL_IRR = { fizeram = "fez", vieram = "veio", tiveram = "teve", disseram = "disse", puseram = "pos",
+	quiseram = "quis", puderam = "pode", trouxeram = "trouxe", deram = "deu", estiveram = "esteve", souberam = "soube",
+	houveram = "houve", foram = "foi", viram = "viu" }
+local ES_PL_IRR = { hizo = "hicieron", vino = "vinieron", tuvo = "tuvieron", dijo = "dijeron", puso = "pusieron",
+	quiso = "quisieron", pudo = "pudieron", trajo = "trajeron", dio = "dieron", estuvo = "estuvieron", supo = "supieron",
+	hubo = "hubo", fue = "fueron", vio = "vieron", ["fue a"] = "fueron a" }
+local EN_PL = { was = "were", is = "are", has = "have", does = "do" }
+local ES_SKIP = { se = 1, me = 1, te = 1, lo = 1, la = 1, le = 1, nos = 1, les = 1, los = 1, las = 1, no = 1 }
+local O_ACC, IO_ACC = "\195\179", "i\195\179" -- "ó", "ió"
+local function PluralES(w, past)
+	if ES_PL_IRR[w] then return ES_PL_IRR[w] end
+	if past then
+		if w:sub(-#IO_ACC) == IO_ACC then return w:sub(1, -#IO_ACC - 1) .. "ieron" end
+		if w:sub(-#O_ACC) == O_ACC then return w:sub(1, -#O_ACC - 1) .. "aron" end
+		return nil
+	end
+	return w .. "n" -- terminaba -> terminaban, terminaría -> terminarían
+end
+-- direto (a forma "ele" é outra coisa: "partiu" = "bora")
+local PL_DIRECT = { partiram = { en = "left", es = "se fueron" }, sairam = { en = "left", es = "salieron" } }
+local function PluralVerb(lang, nk)
+	if PL_DIRECT[nk] then return PL_DIRECT[nk][lang] end
+	local sg, past = PAST_PL_IRR[nk], true
+	if not sg then
+		local stem = nk:match("^(..+)aram$")
+		if stem then sg = stem .. "ou" end
+		stem = not sg and nk:match("^(..+)eram$")
+		if stem then sg = stem .. "eu" end
+		stem = not sg and nk:match("^(..+)iram$")
+		if stem then sg = stem .. "iu" end
+		if not sg then
+			past = false
+			stem = nk:match("^(..+)avam$")
+			if stem then sg = stem .. "ava" end
+			stem = not sg and nk:match("^(..+r)iam$") -- terminariam
+			if stem then sg = stem .. "ia" end
+			stem = not sg and nk:match("^(..+)iam$") -- comiam
+			if stem then sg = stem .. "ia" end
+		end
+	end
+	if not sg then return nil end
+	local g = Big("pt_" .. lang, sg)
+	if not g then return nil end
+	g = First(g)
+	if lang == "en" then
+		-- (o dicionário às vezes traz "I finished": tira o pronome)
+		g = g:gsub("^[Ii] ", ""):gsub("^he ", ""):gsub("^she ", "")
+		local w1, rest = g:match("^(%S+)(.*)$")
+		if w1 and EN_PL[w1] then g = EN_PL[w1] .. rest end
+		return g
+	end
+	-- espanhol: o verbo é a primeira palavra que não é pronome ("se fue")
+	local words = {}
+	for w in g:gmatch("%S+") do words[#words + 1] = w end
+	for i, w in ipairs(words) do
+		if not ES_SKIP[w] then
+			local pl = PluralES(w, past)
+			if not pl then return nil end
+			words[i] = pl
+			return table.concat(words, " ")
+		end
+	end
+	return nil
+end
+LG.PluralVerb = PluralVerb
+
+-- 2) verbos de jogador vindos do inglês: upar, dropar, farmar, tankar...
+-- forma do português -> qual forma (inf, eu, ele, nós, eles, passado, -ndo, particípio, imperfeito)
+local SLANG = {
+	up = { en = { "level up", "levels up", "leveled up", "leveling up" }, es = { "sub", "ir", " de nivel" } },
+	drop = { en = { "drop", "drops", "dropped", "dropping" }, es = { "drope", "ear" } },
+	farm = { en = { "farm", "farms", "farmed", "farming" }, es = { "farme", "ear" } },
+	tank = { en = { "tank", "tanks", "tanked", "tanking" }, es = { "tanque", "ear" } },
+	tanc = "tank",
+	pull = { en = { "pull", "pulls", "pulled", "pulling" }, es = { "pulle", "ear" } },
+	buff = { en = { "buff", "buffs", "buffed", "buffing" }, es = { "bufe", "ear" } },
+	nerf = { en = { "nerf", "nerfs", "nerfed", "nerfing" }, es = { "nerfe", "ear" } },
+	loot = { en = { "loot", "loots", "looted", "looting" }, es = { "loote", "ear" } },
+	kit = { en = { "kite", "kites", "kited", "kiting" }, es = { "kite", "ear" } },
+}
+-- fim do português -> { forma inglesa (1 base, 2 ele, 3 passado, 4 -ing), forma espanhola }
+local SLANG_END = {
+	ar = { 1, "inf" }, o = { 1, "yo" }, a = { 2, "el" }, amos = { 1, "nos" }, am = { 1, "ellos" }, ei = { 3, "pret1" },
+	ou = { 3, "pret3" }, aram = { 3, "pret3pl" }, ando = { 4, "ger" }, ado = { 3, "part" }, ava = { 3, "imp" },
+	avam = { 3, "impl" }, e = { 1, "subj" },
+}
+local ES_EAR = { tu = "as", inf = "ar", yo = "o", el = "a", nos = "amos", ellos = "an", pret1 = "\195\169", pret3 = "\195\179",
+	pret3pl = "aron", ger = "ando", part = "ado", imp = "aba", impl = "aban", subj = "e" }
+local ES_IR = { tu = "es", inf = "ir", yo = "o", el = "e", nos = "imos", ellos = "en", pret1 = "\195\173", pret3 = "i\195\179",
+	pret3pl = "ieron", ger = "iendo", part = "ido", imp = "\195\173a", impl = "\195\173an", subj = "a" }
+local function SlangVerb(lang, nk, prevNorm)
+	for stem, d in pairs(SLANG) do
+		if nk:sub(1, #stem) == stem then
+			local ending = nk:sub(#stem + 1)
+			-- "upp", "dropp" (letra dobrada: "droppou")
+			if ending:sub(1, 1) == stem:sub(-1) then ending = ending:sub(2) end
+			local slot = SLANG_END[ending]
+			if type(d) == "string" then d = SLANG[d] end
+			if slot then
+				if lang == "en" then
+					local i = slot[1]
+					-- "você upa" = "you level up" (não "levels up")
+					if i == 2 and prevNorm and (YOU_PT[prevNorm] or prevNorm == "eu" or prevNorm == "nos") then i = 1 end
+					return d.en[i]
+				end
+				local es = d.es
+				local tbl = es[2] == "ir" and ES_IR or ES_EAR
+				local form = slot[2]
+				-- "você upa" = "tú subes"
+				if form == "el" and prevNorm and YOU_PT[prevNorm] then form = "tu" end
+				return es[1] .. tbl[form] .. (es[3] or "")
+			end
+		end
+	end
+	return nil
+end
+LG.SlangVerb = SlangVerb
 
 -- devolve: texto para mandar, texto da prévia (desconhecidas em cinza),
 -- quantas palavras conhecidas, se veio de frase pronta
@@ -881,7 +1003,10 @@ function LG.Translate(text, lang)
 				local pn = pv and not pv.link and Norm(pv.core) or nil
 				-- "você tem" = you have / tú tienes (o verbo é de "você", não de "ele")
 				if pn and YOU_PT[pn] then g = Big("pt_" .. lang, "~" .. nk) end
+				-- gíria de jogo antes do dicionário ("upa" não é a interjeição)
+				g = g or SlangVerb(lang, nk, pn)
 				g = g or Big("pt_" .. lang, nk)
+				g = g or PluralVerb(lang, nk)
 			end
 			-- pronome repetido: "nós somos" não vira "we we are"
 			if g and tk.core ~= "" then
