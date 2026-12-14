@@ -280,7 +280,43 @@ local function Origin()
 	end
 	local w, h = UIParent:GetWidth() or 1024, UIParent:GetHeight() or 768
 	return w / 2 + 40, h / 2 + 110
-end
+	end
+	-- de onde sai a cura num amigo: a placa dele, senão o quadro dele no grupo
+	-- (da Engenhoca ou do jogo), senão o lugar de sempre
+	local function CenterOf(fr)
+		if not (fr and fr.IsVisible and fr:IsVisible()) then return nil end
+		local ok, x, y = pcall(fr.GetCenter, fr)
+		if not (ok and Plain(x) and Plain(y)) then return nil end
+		local s = (fr:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+		return x * s, y * s
+	end
+	local function UnitOf(fr)
+		local u = rawget(fr, "unit")
+		if not u and fr.GetAttribute then
+			local ok, v = pcall(fr.GetAttribute, fr, "unit")
+			u = ok and v or nil
+		end
+		return u
+	end
+	local function OriginFor(unit)
+		local NP = C_NamePlate
+		if NP and NP.GetNamePlateForUnit then
+			local ok, plate = pcall(NP.GetNamePlateForUnit, unit)
+			local x, y = CenterOf(ok and plate or nil)
+			if x then return x, y + 20 end
+		end
+		for i = 1, 40 do
+			for _, name in ipairs({ "BugigangaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }) do
+				local fr = rawget(_G, name .. i)
+				if fr and UnitOf(fr) == unit then
+					local x, y = CenterOf(fr)
+					if x then return x, y + 10 end
+				end
+			end
+		end
+		return Origin()
+	end
+	CT.OriginFor = OriginFor
 -- "mola": começa em a, passa do ponto e balança até assentar em 1
 local function Spring(t, a, k, w)
 	return 1 + (a - 1) * math.exp(-k * t) * math.cos(w * t)
@@ -370,7 +406,7 @@ local function NumText(v)
 end
 -- mostra um número: kind = "dmg" | "heal" | "miss"
 -- kind: "dmg" | "heal" | "miss" (sobre o alvo); "hurt" | "heal" | "miss" | "state" com self = true
-function CT.Spawn(amount, kind, crit, school, icon, other, self)
+function CT.Spawn(amount, kind, crit, school, icon, other, self, ox, oy)
 	if not NS.db then return end
 	local f = Num1()
 	local size = crit and 20 or 16
@@ -392,7 +428,9 @@ function CT.Spawn(amount, kind, crit, school, icon, other, self)
 	if not ok then pcall(f.text.SetText, f.text, txt) end
 	if icon and Plain(icon) then f.icon:SetTexture(icon); f.icon:Show() else f.icon:Hide() end
 	local x, y
-	if self then x, y = SelfOrigin() else x, y = Origin() end
+	if self then x, y = SelfOrigin()
+	elseif ox then x, y = ox, oy
+	else x, y = Origin() end
 	A.n = A.n + 1
 	local style = self and (SELF_STYLE[tonumber(D().selfDir) or 1] or "sup") or D().animStyle or "arc"
 	-- golpe grande sai maior, golpe pequeno menor (perto da sua média)
@@ -494,6 +532,7 @@ end
 -- Por isso, em grupo, cada número espera um instante antes de aparecer.
 -- Os que não batem são dos outros: somem, ou aparecem menores e cinza.
 local SWING_WIN, CAST_WIN, WAIT = 0.3, 1.5, 0.25
+local HEAL_WIN = 0.8 -- cura chega logo depois de sair (e pode pegar vários: a marca não se gasta)
 A.marks, A.wait, A.ucMine, A.ucOther = {}, {}, 0, 0
 local function Now() return GetTime and GetTime() or 0 end
 local function InGroup() return IsInGroup and IsInGroup() and true or false end
@@ -503,14 +542,30 @@ function CT.Mark(kind)
 	-- (só os recentes)
 	while A.marks[1] and now - A.marks[1].t > 3 do table.remove(A.marks, 1) end
 end
--- o golpe da hora h é seu? (gasta a marca que bateu)
-local function TakeMark(h)
+-- o golpe (ou a cura) da hora h é seu? (o golpe gasta a marca que bateu)
+local function TakeMark(h, heal)
 	for i, m in ipairs(A.marks) do
 		local dt = h - m.t
-		local ok = (m.kind == "swing" and math.abs(dt) <= SWING_WIN) or (m.kind == "cast" and dt >= -SWING_WIN and dt <= CAST_WIN)
-		if ok then table.remove(A.marks, i) return true end
+		if heal then
+			if m.kind == "heal" and dt >= -SWING_WIN and dt <= HEAL_WIN then return true end
+		elseif (m.kind == "swing" and math.abs(dt) <= SWING_WIN) or (m.kind == "cast" and dt >= -SWING_WIN and dt <= CAST_WIN) then
+			table.remove(A.marks, i)
+			return true
+		end
 	end
 	return false
+end
+-- sua habilidade saiu: de cura (marca "heal") ou não ("cast")
+local function IsHelpful(id)
+	id = Plain(id)
+	if not id then return false end
+	local fn = (C_Spell and C_Spell.IsSpellHelpful) or rawget(_G, "IsHelpfulSpell")
+	if not fn then return false end
+	local ok, v = pcall(fn, id)
+	return ok and Plain(v) == true
+end
+function CT.OnCast(spellID)
+	CT.Mark(IsHelpful(spellID) and "heal" or "cast")
 end
 function CT.Flush()
 	local now = Now()
@@ -518,7 +573,15 @@ function CT.Flush()
 		local w = A.wait[i]
 		if now - w.t >= WAIT - 0.01 then
 			table.remove(A.wait, i)
-			if TakeMark(w.t) then
+			if w.heal then
+				if TakeMark(w.t, true) then
+					A.ucMine = A.ucMine + 1
+					CT.Spawn(w.amount, "heal", w.crit, nil, nil, nil, nil, w.x, w.y)
+				else
+					A.ucOther = A.ucOther + 1
+					if D().others then CT.Spawn(w.amount, "heal", w.crit, nil, nil, true, nil, w.x, w.y) end
+				end
+			elseif TakeMark(w.t) then
 				A.ucMine = A.ucMine + 1
 				CT.Spawn(w.amount, "dmg", w.crit, w.school, nil)
 			else
@@ -550,9 +613,36 @@ function CT.OnSelfState(entering)
 	local txt = entering and (rawget(_G, "ENTERING_COMBAT") or "+Combat") or (rawget(_G, "LEAVING_COMBAT") or "-Combat")
 	CT.Spawn(txt, "state", false, entering and { 1, 0.35, 0.3 } or { 0.5, 1, 0.5 }, nil, nil, true)
 end
+-- curas nos outros (sem o registro): o membro do grupo que recebeu; é sua se
+-- bate com uma habilidade de cura sua que acabou de sair. Sozinho: o alvo.
+local function IsMe(unit)
+	local ok, v = pcall(UnitIsUnit, unit, "player")
+	return ok and Plain(v) == true
+end
+function CT.OnUnitHeal(unit, crit, amount)
+	if not CT.Shows("heal") or Plain(amount) == 0 or type(unit) ~= "string" then return end
+	local grp = InGroup()
+	if grp then
+		if not (unit:find("^party%d") or unit:find("^raid%d")) then return end
+	elseif unit ~= "target" then
+		return
+	end
+	if IsMe(unit) then return end -- (em você: o texto sobre você)
+	local x, y = OriginFor(unit)
+	if not grp then
+		CT.Spawn(amount, "heal", crit, nil, nil, nil, nil, x, y)
+		return
+	end
+	A.wait[#A.wait + 1] = { t = Now(), amount = amount, crit = crit, heal = true, x = x, y = y }
+	if C_Timer and C_Timer.After then C_Timer.After(WAIT, CT.Flush) else CT.Flush() end
+end
 function CT.OnUnitCombat(unit, action, flag, amount, school)
-	if not CT.Anim() or A.src == "log" then return end
-	if unit ~= "target" or IsSecret(action) or action ~= "WOUND" or not CT.Shows("dmg") then return end
+	if not CT.Anim() or A.src == "log" or IsSecret(action) or IsSecret(unit) then return end
+	if action == "HEAL" then
+		CT.OnUnitHeal(unit, not IsSecret(flag) and flag == "CRITICAL", amount)
+		return
+	end
+	if unit ~= "target" or action ~= "WOUND" or not CT.Shows("dmg") then return end
 	A.ucHits = A.ucHits + 1
 	A.src = A.src or "unit"
 	local crit = not IsSecret(flag) and flag == "CRITICAL"
@@ -586,7 +676,7 @@ do
 		elseif event == "PLAYER_SWING" then
 			if CT.Anim() then CT.Mark("swing") end
 		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-			if CT.Anim() and (...) == "player" then CT.Mark("cast") end
+			if CT.Anim() and (...) == "player" then CT.OnCast(select(3, ...)) end
 		else
 			playerGUID = UnitGUID and UnitGUID("player")
 		end
