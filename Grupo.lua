@@ -32,6 +32,7 @@ NS.DEFAULTS.party = {
 	hpMode = "pct",     -- vida: "pct" (72%) | "num" (2,2 mil) | "both"
 	showLevel = true,   -- nível antes do nome, só quando é diferente do seu
 	debuffIcon = true,  -- ícone do debuff que você tira (canto de baixo da barra)
+	myBuffs = false,    -- seus buffs no membro do grupo (canto inferior direito, ex.: Contracorrente)
 	-- pos = { x, y } depois de arrastar; sem pos = lugar padrão (no meio,
 	-- logo abaixo dos quadros do jogador e do alvo)
 }
@@ -137,6 +138,12 @@ local function BuildVisual(b)
 	b.fakeDebuff:SetPoint("BOTTOMLEFT", hp, "BOTTOMLEFT", 2, 2)
 	b.fakeDebuff:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	b.fakeDebuff:Hide()
+	b.fakeBuff = dbf:CreateTexture(nil, "OVERLAY")
+	b.fakeBuff:SetSize(14, 14)
+	b.fakeBuff:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2, 2)
+	b.fakeBuff:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.fakeBuff:SetTexture("Interface\\Icons\\spell_nature_riptide")
+	b.fakeBuff:Hide()
 	local pw = CreateFrame("StatusBar", nil, c)
 	pw:SetStatusBarTexture(BAR_TEX)
 	pw:SetMinMaxValues(0, 1)
@@ -294,6 +301,16 @@ local function Fonts(b, h)
 	b.name:SetHeight(fs + 3)
 	if b.fakeDebuff then b.fakeDebuff:SetSize(fs + 4, fs + 4) end
 	if b.debuffBox then b.debuffBox:SetSize(fs + 4, fs + 4) end
+	if b.fakeBuff then b.fakeBuff:SetSize(fs + 4, fs + 4) end
+	if b.buffBox and b.buffSlots then
+		local sz = fs + 4
+		b.buffBox:SetSize(sz * #b.buffSlots + (#b.buffSlots - 1) * 2, sz)
+		for k, s in ipairs(b.buffSlots) do
+			s:SetSize(sz, sz)
+			s:ClearAllPoints()
+			s:SetPoint("BOTTOMRIGHT", b.buffBox, "BOTTOMRIGHT", -((k - 1) * (sz + 2)), 0)
+		end
+	end
 end
 
 -- vida em cima, mana embaixo; sem mana a vida ocupa o quadro todo
@@ -548,6 +565,52 @@ local function DebuffIcon(b)
 end
 G.DebuffIcon = DebuffIcon
 
+-- seus buffs no membro do grupo (Contracorrente, Rejuvenescer, Renovar, Escudo da Terra...):
+-- usa o mesmo AuraContainer nativo do jogo ("HELPFUL|PLAYER"), então funciona em combate
+-- mesmo com auras secretas e sem bloquear os cliques de cura.
+local MAX_MY_BUFFS = 3
+local function BuffIcons(b)
+	if b.buffBox or Locked() then return end
+	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+	if load then pcall(load, "Blizzard_AuraContainer") end
+	local okC, c = pcall(CreateFrame, "AuraContainer", nil, b.content, "CustomAuraContainerTemplate")
+	if not (okC and c) then return end
+	local slots = {}
+	local ok = pcall(function()
+		local sz = 14
+		c:SetSize(sz * MAX_MY_BUFFS + (MAX_MY_BUFFS - 1) * 2, sz)
+		c:SetPoint("BOTTOMRIGHT", b.health, "BOTTOMRIGHT", -2, 2)
+		c:SetFrameLevel(b.health:GetFrameLevel() + 6)
+		if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
+		c:SetUnit(b.unit)
+		for k = 1, MAX_MY_BUFFS do
+			local f = c:AddAuraSlot("b" .. k, "HELPFUL|PLAYER")
+			f:SetSize(sz, sz)
+			f:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -((k - 1) * (sz + 2)), 0)
+			local tex = f:CreateTexture(nil, "ARTWORK")
+			tex:SetAllPoints()
+			tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			f:SetIcon(tex)
+			if f.SetCooldown then
+				local cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
+				cd:SetAllPoints()
+				cd:SetDrawEdge(false)
+				cd:SetReverse(true)
+				pcall(f.SetCooldown, f, cd)
+			end
+			UI.Border(f, { 0.35, 0.95, 0.45, 0.9 }, 0, "OVERLAY")
+			if f.EnableMouse then pcall(f.EnableMouse, f, false) end
+			slots[k] = f
+		end
+		if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+	end)
+	if not ok then pcall(c.Hide, c) return end
+	b.buffBox = c
+	b.buffSlots = slots
+	c:SetShown(D().myBuffs == true)
+end
+G.BuffIcons = BuffIcons
+
 -- mana só de quem usa mana (tipo secreto ou desconhecido = mostra)
 local function UpdatePower(b)
 	local u = b.unit
@@ -667,6 +730,7 @@ local function NewButton(i)
 	LayoutBars(b, true)
 	pcall(DispelWatch, b)
 	pcall(DebuffIcon, b)
+	pcall(BuffIcons, b)
 	b:SetScript("OnEnter", function(self)
 		if not GameTooltip_SetDefaultAnchor then return end
 		GameTooltip_SetDefaultAnchor(GameTooltip, self)
@@ -863,6 +927,8 @@ function G.Layout()
 	for _, b in ipairs(buttons) do
 		pcall(DebuffIcon, b)
 		if b.debuffBox then b.debuffBox:SetShown(D().debuffIcon ~= false) end
+		pcall(BuffIcons, b)
+		if b.buffBox then b.buffBox:SetShown(D().myBuffs == true) end
 		UpdateButton(b)
 	end
 	if G.PlaceMover then G.PlaceMover() end
@@ -1050,6 +1116,9 @@ local function PaintFake(f, fk, i, game)
 		local show = ours and fk.debuff and D().debuffIcon ~= false
 		if show then f.fakeDebuff:SetTexture(fk.debuff) end
 		f.fakeDebuff:SetShown(show and true or false)
+	end
+	if f.fakeBuff then
+		f.fakeBuff:SetShown(ours and (fk.role == "TANK" or i == 1) and D().myBuffs == true or false)
 	end
 	local dc = ours and fk.dispel and DISPEL[fk.dispel]
 	if dc then
@@ -1384,7 +1453,7 @@ NS.AddPage({
 		PartyPreview(card)
 
 		-- o que aparece em cada quadro (só nos da Engenhoca)
-		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -306, 182)
+		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -306, 210)
 		ChipRow(show, -36, L.PARTY_NAME, 100, { { "full", L.PARTY_NAME_FULL }, { "short", L.PARTY_NAME_SHORT } }, "nameMode")
 		ChipRow(show, -68, L.PARTY_HP, 100, { { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "both", L.PARTY_HP_BOTH } }, "hpMode")
 		local lv = UI.Check(show, L.PARTY_LEVEL, function() return D().showLevel ~= false end, function(v)
@@ -1401,17 +1470,24 @@ NS.AddPage({
 		end)
 		di:SetPoint("TOPLEFT", 14, -132)
 		di:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
+		local mb = UI.Check(show, L.PARTY_BUFFS, function() return D().myBuffs == true end, function(v)
+			D().myBuffs = v and true or false
+			Changed()
+			if DemoShown() then G.ShowDemo() end
+		end)
+		mb:SetPoint("TOPLEFT", 14, -160)
+		mb:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
 		local tip = UI.Label(show, L.PARTY_SHOW_TIP, "GameFontHighlightSmall", C.muted)
-		tip:SetPoint("TOPLEFT", 14, -158)
+		tip:SetPoint("TOPLEFT", 14, -186)
 		tip:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
 		local off = UI.Label(show, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
 		off:SetPoint("TOPLEFT", 14, -40)
 		off:SetPoint("RIGHT", show, "RIGHT", -14, 0)
 		UI.track[#UI.track + 1] = { Update = function()
 			local tio = D().kind == "tio"
-			lv:SetShown(tio); di:SetShown(tio); tip:SetShown(tio); off:SetShown(not tio)
+			lv:SetShown(tio); di:SetShown(tio); mb:SetShown(tio); tip:SetShown(tio); off:SetShown(not tio)
 		end }
-		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -498, 224)
+		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -526, 224)
 		local function Dim(label, key, min, max, x)
 			local s = UI.Slider(pos, label, min, max, 2,
 				function() return D()[key] end,

@@ -516,8 +516,18 @@ function CT.OnLog(...)
 			amt = amt - over
 			if amt <= 0 then return end
 		end
+		local ox, oy
+		local dg = Plain(t[8])
+		if dg and UnitGUID then
+			local grp = IsInRaid and IsInRaid() and "raid" or "party"
+			local lim = grp == "raid" and 40 or 4
+			for idx = 1, lim do
+				local u = grp .. idx
+				if Plain(UnitGUID(u)) == dg then ox, oy = OriginFor(u) break end
+			end
+		end
 		A.logHits = A.logHits + 1
-		CT.Spawn(amt, "heal", Plain(t[18]) == true, nil, SpellIcon(t[12]))
+		CT.Spawn(amt, "heal", Plain(t[18]) == true, nil, SpellIcon(t[12]), nil, nil, ox, oy)
 	elseif sub == "SWING_MISSED" or sub == "SPELL_MISSED" or sub == "RANGE_MISSED" then
 		if not CT.Shows("dmg") then return end
 		local miss = Plain(sub == "SWING_MISSED" and t[12] or t[15])
@@ -533,9 +543,60 @@ end
 -- Os que não batem são dos outros: somem, ou aparecem menores e cinza.
 local SWING_WIN, CAST_WIN, WAIT = 0.3, 1.5, 0.25
 local HEAL_WIN = 0.8 -- cura chega logo depois de sair (e pode pegar vários: a marca não se gasta)
-A.marks, A.wait, A.ucMine, A.ucOther = {}, {}, 0, 0
+-- curas contínuas (HoTs e totens de cura): janela em segundos em que os ticks em grupo contam como seus
+local HOT_IDS = {
+	[5394] = 65, [6375] = 65, [6377] = 65, [10462] = 65, [10463] = 65, -- Totem de Torrente Curativa
+	[61295] = 22, [974] = 60,                                          -- Contracorrente, Escudo da Terra
+	[139] = 20, [33076] = 30,                                          -- Renovar, Prece da Recomposição
+	[774] = 20, [8936] = 24, [33763] = 14, [740] = 12, [48438] = 12,   -- Rejuvenescer, Recrescimento, Brotar da Vida, Tranquilidade, Crescimento Silvestre
+}
+-- danos contínuos (DoTs e totens de fogo): { duração, escola } para casar pela escola do dano em grupo
+local DOT_IDS = {
+	[8050] = { 18, 4 }, [3599] = { 55, 4 }, [8190] = { 22, 4 },             -- Choque Flamejante, Totem Calcinante, Totem de Magma
+	[589] = { 24, 32 }, [2944] = { 24, 32 }, [34914] = { 18, 32 }, [14914] = { 10, 2 }, -- Sacerdote
+	[172] = { 20, 32 }, [980] = { 26, 32 }, [18265] = { 30, 32 }, [348] = { 18, 4 }, [30108] = { 18, 32 }, -- Bruxo
+	[8921] = { 14, 64 }, [5570] = { 14, 8 }, [1822] = { 10, 1 }, [1079] = { 14, 1 }, -- Druida
+	[1978] = { 18, 8 },                                                     -- Caçador: Picada de Serpente
+	[772] = { 22, 1 },                                                      -- Guerreiro: Dilacerar
+	[1943] = { 18, 1 }, [703] = { 20, 1 },                                  -- Ladino: Ruptura, Garrote
+	[11366] = { 14, 4 }, [2120] = { 10, 4 }, [44457] = { 14, 4 },           -- Mago: Ignimpacto, Golpe Flamejante, Bomba Viva
+}
+local hotByName, dotByName
+local function LookupPeriodic(id, tableById, cacheRef)
+	id = Plain(id)
+	if not id then return nil, cacheRef end
+	if tableById[id] then return tableById[id], cacheRef end
+	local getName = (C_Spell and C_Spell.GetSpellName) or rawget(_G, "GetSpellInfo")
+	if not cacheRef and getName then
+		cacheRef = {}
+		for sid, val in pairs(tableById) do
+			local ok, n = pcall(getName, sid)
+			if ok and type(n) == "string" and not IsSecret(n) then cacheRef[n] = val end
+		end
+	end
+	if cacheRef and getName then
+		local ok, n = pcall(getName, id)
+		if ok and type(n) == "string" and not IsSecret(n) and cacheRef[n] then return cacheRef[n], cacheRef end
+	end
+	return nil, cacheRef
+end
+local function HotDuration(id)
+	local v
+	v, hotByName = LookupPeriodic(id, HOT_IDS, hotByName)
+	return v
+end
+local function DotInfo(id)
+	local v
+	v, dotByName = LookupPeriodic(id, DOT_IDS, dotByName)
+	return v
+end
+A.marks, A.wait, A.ucMine, A.ucOther, A.hotUntil, A.healActive = {}, {}, 0, 0, 0, 0
+A.dotSchool, A.dotAnyUntil = {}, 0
 local function Now() return GetTime and GetTime() or 0 end
 local function InGroup() return IsInGroup and IsInGroup() and true or false end
+local function AmHealer()
+	return UnitGroupRolesAssigned and Plain(UnitGroupRolesAssigned("player")) == "HEALER"
+end
 function CT.Mark(kind)
 	local now = Now()
 	A.marks[#A.marks + 1] = { t = now, kind = kind }
@@ -543,7 +604,7 @@ function CT.Mark(kind)
 	while A.marks[1] and now - A.marks[1].t > 3 do table.remove(A.marks, 1) end
 end
 -- o golpe (ou a cura) da hora h é seu? (o golpe gasta a marca que bateu)
-local function TakeMark(h, heal)
+local function TakeMark(h, heal, school)
 	for i, m in ipairs(A.marks) do
 		local dt = h - m.t
 		if heal then
@@ -551,6 +612,17 @@ local function TakeMark(h, heal)
 		elseif (m.kind == "swing" and math.abs(dt) <= SWING_WIN) or (m.kind == "cast" and dt >= -SWING_WIN and dt <= CAST_WIN) then
 			table.remove(A.marks, i)
 			return true
+		end
+	end
+	-- ticks de cura contínua (HoT / totem) ou dano contínuo (DoT / totem de fogo) quando "Dano e cura contínuos" está ligado
+	if CT.Shows("dot") then
+		if heal then
+			if h <= (A.hotUntil or 0) then return true end
+			if AmHealer() and h <= (A.healActive or 0) then return true end
+		else
+			local sc = Plain(school)
+			if sc and h <= (A.dotSchool[sc] or 0) then return true end
+			if not sc and h <= (A.dotAnyUntil or 0) then return true end
 		end
 	end
 	return false
@@ -565,7 +637,18 @@ local function IsHelpful(id)
 	return ok and Plain(v) == true
 end
 function CT.OnCast(spellID)
-	CT.Mark(IsHelpful(spellID) and "heal" or "cast")
+	local now = Now()
+	local hot = HotDuration(spellID)
+	local dot = DotInfo(spellID)
+	local help = hot ~= nil or IsHelpful(spellID)
+	if hot then A.hotUntil = math.max(A.hotUntil or 0, now + hot) end
+	if help then A.healActive = math.max(A.healActive or 0, now + 20) end
+	if dot then
+		local dur, sc = dot[1], dot[2]
+		A.dotSchool[sc] = math.max(A.dotSchool[sc] or 0, now + dur)
+		A.dotAnyUntil = math.max(A.dotAnyUntil or 0, now + dur)
+	end
+	CT.Mark(help and "heal" or "cast")
 end
 function CT.Flush()
 	local now = Now()
@@ -581,7 +664,7 @@ function CT.Flush()
 					A.ucOther = A.ucOther + 1
 					if D().others then CT.Spawn(w.amount, "heal", w.crit, nil, nil, true, nil, w.x, w.y) end
 				end
-			elseif TakeMark(w.t) then
+			elseif TakeMark(w.t, false, w.school) then
 				A.ucMine = A.ucMine + 1
 				CT.Spawn(w.amount, "dmg", w.crit, w.school, nil)
 			else

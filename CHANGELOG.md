@@ -1,5 +1,16 @@
 # Engenhoca
 
+## 1.0.3
+
+- Upgrades: Dual Wield support evaluates one-handed weapons for both **Main hand** and **Off hand** (Warrior, Rogue, Hunter, Death Knight, Enhancement Shaman) across the Upgrades list, Auction House, and quest rewards.
+- Upgrades: new armor-type filter button in the panel header (defaults to your class's best armor; click to include lighter armors like Leather or Cloth).
+- Upgrades: global item tooltips now show where equippable items come from (dungeon boss/quest via Forever Dungeon Journal, world quest/drop/vendor via Questie, and Auction House availability) plus `%` upgrade vs. your equipped gear — including both Main hand and Off hand `%` for one-handed weapons.
+- Party frames: new option to show your active buffs (up to 3 icons with cooldown sweep, e.g., Riptide, Renew, shields) directly on party bars.
+- Combat text: animated numbers now properly display healing-over-time (HoT) and damage-over-time (DoT) ticks in groups.
+- Chat translation: customizable preview bar font size, padding, and highlight color (White, Gold, Green, Cyan).
+- Cooldowns: "Remind buffs" now lists known buffs for all classes (including Warrior buffs) immediately, even before casting them out of combat.
+- Settings UI: fixed button and label overlaps in Map, Take me to, Automation, and Nameplates pages.
+
 ## 1.0.2
 
 - Clean package rename: the addon folder, manifest (`Engenhoca.toc`), SavedVariables (`EngenhocaDB`), internal frames, and slash commands (`/engenhoca`, `/eng`) are now fully unified under **Engenhoca**.

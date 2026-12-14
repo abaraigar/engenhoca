@@ -1581,6 +1581,39 @@ function LG.Translate(text, lang)
 	return res, pv, known, false
 end
 
+LG.PV_COLORS = {
+	white = { text = { 1, 1, 1 }, edge = C.dim },
+	gold = { text = { 1, 0.85, 0.25 }, edge = C.gold },
+	green = { text = { 0.45, 1, 0.55 }, edge = { 0.3, 0.85, 0.4, 1 } },
+	cyan = { text = { 0.45, 0.88, 1 }, edge = { 0.3, 0.72, 0.95, 1 } },
+}
+local function ApplyPreviewStyle(pv)
+	local d = NS.db and NS.db.chat or {}
+	local fs = math.max(10, math.min(22, tonumber(d.pvFont) or 12))
+	local pad = math.max(4, math.min(20, tonumber(d.pvPad) or 6))
+	local col = LG.PV_COLORS[d.pvColor] or LG.PV_COLORS.white
+	local font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+	pcall(pv.text.SetFont, pv.text, font, fs, "")
+	pcall(pv.lang.SetFont, pv.lang, font, fs, "")
+	pv.text:SetTextColor(col.text[1], col.text[2], col.text[3])
+	if pv.edge then UI.Paint(pv.edge, col.edge) end
+	pv.lang:ClearAllPoints()
+	pv.lang:SetPoint("TOPLEFT", 8, -pad)
+	local bh = math.max(18, fs + 6)
+	local bw = math.max(54, math.floor(fs * 3.8 + 10))
+	pv.use:SetSize(bw, bh)
+	pv.use:ClearAllPoints()
+	pv.use:SetPoint("TOPRIGHT", -4, -math.max(3, pad - 2))
+	pcall(pv.use.text.SetFont, pv.use.text, font, math.min(16, fs), "")
+	return fs, pad
+end
+function LG.StylePreviews()
+	for eb, pv in pairs(previews) do
+		ApplyPreviewStyle(pv)
+		if pv:IsShown() then LG.UpdatePreview(eb) end
+	end
+end
+
 local function PreviewFor(eb)
 	if previews[eb] then return previews[eb] end
 	local pv = CreateFrame("Frame", nil, UIParent)
@@ -1618,6 +1651,7 @@ local function PreviewFor(eb)
 	pv.text:SetPoint("RIGHT", pv.use, "LEFT", -6, 0)
 	pv.text:SetWordWrap(true)
 	if pv.text.SetMaxLines then pv.text:SetMaxLines(3) end
+	ApplyPreviewStyle(pv)
 	pv:Hide()
 	previews[eb] = pv
 	return pv
@@ -1647,13 +1681,14 @@ function LG.UpdatePreview(eb)
 	end
 	-- nada conhecido (ou já está na outra língua): sem prévia
 	if not res or (known or 0) == 0 or Bare(res) == Bare(text) then pv:Hide() return end
+	local fs, pad = ApplyPreviewStyle(pv)
 	pv.out = res
 	pv.unknown = LG.lastUnknown
 	pv.lang:SetText(lang:upper() .. (fromPhrase and " |TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12:12|t" or "") .. "  ›")
 	pv.text:SetText(view)
 	local h = pv.text:GetStringHeight()
-	if not (type(h) == "number" and h > 0) then h = 12 end
-	pv:SetHeight(math.max(24, math.min(h, 40) + 12))
+	if not (type(h) == "number" and h > 0) then h = fs end
+	pv:SetHeight(math.max(fs + pad * 2 + 4, math.min(h, fs * 3 + 12) + pad * 2))
 	pv:Show()
 end
 

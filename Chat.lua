@@ -41,6 +41,9 @@ NS.DEFAULTS.chat = {
 	notebook = true,      -- caderno do chat: guarda as mensagens (sem o nome de quem escreveu) para lapidar a tradução
 	phrases = true,       -- botão de frases prontas na caixa de digitar
 	phraseLang = "en",    -- traduzir o que você escreve para: "off" | "en" | "es" | "pt"
+	pvFont = 12,          -- tamanho da fonte da faixa de prévia (10..22)
+	pvPad = 6,            -- espaço interno vertical da faixa de prévia (4..20)
+	pvColor = "white",    -- cor do texto/borda da faixa de prévia: "white" | "gold" | "green" | "cyan"
 }
 
 local function D() return NS.db.chat end
@@ -1785,6 +1788,18 @@ TermsPreview = function(card)
 	td:SetPoint("TOPLEFT", tt, "BOTTOMLEFT", 0, -2)
 	td:SetPoint("RIGHT", tip, "RIGHT", -6, 0)
 	local off = UI.PreviewOff(p)
+	-- exemplo vivo da faixa de prévia da tradução (fonte, espaço e cor)
+	local pvBox = CreateFrame("Frame", nil, p)
+	pvBox:SetPoint("BOTTOMLEFT", 8, 12)
+	pvBox:SetPoint("BOTTOMRIGHT", -8, 12)
+	pvBox:SetHeight(24)
+	UI.Box(pvBox, C.dim, { 0.04, 0.035, 0.03, 0.95 })
+	local pvLbl = UI.Label(pvBox, "EN ›", "GameFontNormalSmall", C.gold)
+	pvLbl:SetPoint("LEFT", 6, 0)
+	local pvTxt = UI.Label(pvBox, "Almost", "GameFontHighlightSmall", C.white)
+	pvTxt:SetPoint("LEFT", pvLbl, "RIGHT", 5, 0)
+	pvTxt:SetPoint("RIGHT", -6, 0)
+	pvTxt:SetWordWrap(false)
 	local t = 0
 	p:SetScript("OnUpdate", function(_, e)
 		t = (t + e) % 4
@@ -1792,6 +1807,19 @@ TermsPreview = function(card)
 		off:SetShown(not on)
 		line:SetText(L.CHAT_PV_TERMS:gsub("LFM", TERM_COLOR .. "LFM|r"):gsub("BRD", TERM_COLOR .. "BRD|r"))
 		tip:SetShown(on and t > 1)
+		local fs = math.max(10, math.min(22, tonumber(D().pvFont) or 12))
+		local pad = math.max(4, math.min(20, tonumber(D().pvPad) or 6))
+		local cols = NS.Lang and NS.Lang.PV_COLORS
+		local col = cols and (cols[D().pvColor] or cols.white)
+		local font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+		pcall(pvTxt.SetFont, pvTxt, font, fs, "")
+		pcall(pvLbl.SetFont, pvLbl, font, fs, "")
+		if col then
+			pvTxt:SetTextColor(col.text[1], col.text[2], col.text[3])
+			if pvBox.edge then UI.Paint(pvBox.edge, col.edge) end
+		end
+		pvBox:SetHeight(math.min(68, fs + pad * 2 + 4))
+		pvBox:SetShown((D().phraseLang or "en") ~= "off")
 	end)
 end
 
@@ -1884,7 +1912,7 @@ NS.AddPage({
 		RollPreview(c4)
 
 		-- 5) outras línguas: termos, sentido das mensagens, frases prontas, copiar
-		local c5 = NS.CardAt(body, L.CHAT_SEC_TERMS, -836, 368)
+		local c5 = NS.CardAt(body, L.CHAT_SEC_TERMS, -836, 464)
 		y = -36
 		for _, o in ipairs({
 			{ "terms", L.CHAT_TERMS, L.CHAT_TERMS_DESC },
@@ -1942,8 +1970,34 @@ NS.AddPage({
 		UI.Chips(c5, 130, y, 72, { { "off", L.LG_OFF }, { "en", L.LG_EN }, { "es", L.LG_ES }, { "pt", L.LG_PT } },
 			function() return D().phraseLang or "en" end,
 			function(v) if NS.Lang then NS.Lang.SetLang(v) else D().phraseLang = v end; NS.Refresh() end)
+		local styleRow = CreateFrame("Frame", nil, c5)
+		styleRow:SetPoint("TOPLEFT", 14, y - 36)
+		styleRow:SetPoint("RIGHT", c5, "RIGHT", NS.PREV_R, 0)
+		styleRow:SetHeight(44)
+		local pvf = UI.Slider(styleRow, L.CHAT_PV_FONT, 10, 22, 1,
+			function() return tonumber(D().pvFont) or 12 end,
+			function(v) D().pvFont = v; if NS.Lang and NS.Lang.StylePreviews then NS.Lang.StylePreviews() end end,
+			function(v) return v .. " px" end)
+		pvf:SetPoint("TOPLEFT", 0, 0)
+		pvf:SetPoint("RIGHT", styleRow, "CENTER", -8, 0)
+		local pvp = UI.Slider(styleRow, L.CHAT_PV_PAD, 4, 20, 2,
+			function() return tonumber(D().pvPad) or 6 end,
+			function(v) D().pvPad = v; if NS.Lang and NS.Lang.StylePreviews then NS.Lang.StylePreviews() end end,
+			function(v) return v .. " px" end)
+		pvp:SetPoint("TOPLEFT", styleRow, "TOP", 8, 0)
+		pvp:SetPoint("RIGHT", styleRow, "RIGHT", 0, 0)
+		local pcl = UI.Label(c5, L.CHAT_PV_COLOR, "GameFontHighlightSmall", C.text)
+		pcl:SetPoint("TOPLEFT", 14, y - 92)
+		UI.Chips(c5, 114, y - 84, 74, {
+			{ "white", L.CHAT_PV_C_WHITE }, { "gold", L.CHAT_PV_C_GOLD },
+			{ "green", L.CHAT_PV_C_GREEN }, { "cyan", L.CHAT_PV_C_CYAN },
+		}, function() return D().pvColor or "white" end, function(v)
+			D().pvColor = v
+			if NS.Lang and NS.Lang.StylePreviews then NS.Lang.StylePreviews() end
+			NS.Refresh()
+		end)
 		local cb = UI.Button(c5, 190, 26, L.CHAT_COPY_BTN, "primary")
-		cb:SetPoint("TOPLEFT", 14, y - 40)
+		cb:SetPoint("TOPLEFT", 14, y - 122)
 		cb:SetScript("OnClick", function() CH.OpenCopy() end)
 		local cn = UI.Label(c5, L.CHAT_COPY_NOTE, "GameFontHighlightSmall", C.muted)
 		cn:SetPoint("LEFT", cb, "RIGHT", 12, 0)

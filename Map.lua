@@ -3132,8 +3132,8 @@ NS.AddPage({
 			Tip(tg, L.MAP_G_TAGS, L.MAP_G_TAGS_TT):SetPoint("TOPLEFT", 14, y)
 			y = y - 26
 			local sl = UI.Label(icons, L.MAP_TAGSTYLE, "GameFontHighlightSmall", C.muted)
-			sl:SetPoint("TOPLEFT", 42, y - 6)
-			UI.Chips(icons, 100, y, 120, { { "side", L.MAP_TAGSTYLE_SIDE }, { "over", L.MAP_TAGSTYLE_OVER } },
+			sl:SetPoint("TOPLEFT", 28, y - 6)
+			UI.Chips(icons, 84, y, 166, { { "side", L.MAP_TAGSTYLE_SIDE }, { "over", L.MAP_TAGSTYLE_OVER } },
 				function() return D().tagStyle == "over" and "over" or "side" end,
 				function(v)
 					D().tagStyle = v

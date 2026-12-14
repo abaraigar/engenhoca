@@ -1837,7 +1837,7 @@ NS.AddPage({
 			local row = CreateFrame("Frame", nil, card)
 			row:SetHeight(26)
 			TipLabel(row, label, tip):SetPoint("LEFT", 0, 0)
-			UI.Chips(row, 56, 0, w, options, get, set)
+			UI.Chips(row, 76, 0, w, options, get, set)
 			return row
 		end
 		local function Opt(key)
@@ -1862,7 +1862,7 @@ NS.AddPage({
 
 		-- Placa
 		Add(Section(L.NP_SEC_PLATE), 20)
-		Add(ChipRow(L.NP_KIND, L.NP_KIND_TIP, 118,
+		Add(ChipRow(L.NP_KIND, L.NP_KIND_TIP, 112,
 			{ { "game", L.NP_MODE_GAME }, { "split", L.NP_MODE_SPLIT }, { "tio", L.NP_MODE_TIO } },
 			NpMode, SetNpMode), 30)
 		local hintRow = CreateFrame("Frame", nil, card)
@@ -1882,7 +1882,7 @@ NS.AddPage({
 		Add(ChipRow(L.NP_TIME, L.NP_TIME_TIP, 96, { { true, L.NP_SHOW }, { false, L.NP_HIDE } }, get, set), 30, notGame)
 		get, set = Opt("npBuffs")
 		Add(ChipRow(L.NP_BUFFS, L.NP_TIO_HINT, 110,
-			{ { "important", L.NP_BUFFS_IMP }, { "all", L.NP_BUFFS_ALL } }, get, set), 30, isTio)
+			{ { "important", L.NP_BUFFS_IMP }, { "all", L.NP_BUFFS_ALL } }, get, set), 34, isTio)
 		local s1 = UI.Slider(card, L.NP_SIZE, 50, 250, 10,
 			function() return math.floor(NpScale() * 100 + 0.5) end,
 			function(v)

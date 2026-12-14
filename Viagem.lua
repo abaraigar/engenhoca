@@ -3237,6 +3237,8 @@ NS.AddPage({
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
 				empty:SetShown(#list == 0)
+				local rows = math.max(1, math.ceil(#list / 2))
+				card:SetHeight(math.max(330, 104 + rows * 28 + 14))
 			end,
 		}
 		FindPreview(card)

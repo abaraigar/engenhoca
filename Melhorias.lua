@@ -36,6 +36,8 @@ NS.DEFAULTS.up = {
 	rich = false,    -- filtro Leilão: true = maior melhoria (ignora o preço)
 	budget = false,  -- filtro Leilão: true = "Gastar até" (a melhor combinação que cabe no valor)
 	spend = 0,       -- "Gastar até", em ouro (0 = todo o seu ouro)
+	armorMode = "best", -- "best" (só melhor armadura), "step" (+1 abaixo), "all" (até a melhor)
+	itemTip = true,  -- origem e % de melhoria na dica global de itens
 }
 local function D() return NS.db.up end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -81,6 +83,47 @@ local WEAPONS = {
 }
 local SHIELD = Set("WARRIOR", "PALADIN", "SHAMAN")
 local DUAL_WIELD = Set("WARRIOR", "ROGUE", "HUNTER", "DEATHKNIGHT")
+function M.ArmorMin(maxA)
+	local m = NS.db and D().armorMode or "best"
+	if m == "all" then return 1 end
+	if m == "step" then return math.max(1, maxA - 1) end
+	return maxA
+end
+function M.ArmorOptions(maxA)
+	if maxA <= 1 then return { "best" } end
+	if maxA == 2 then return { "best", "all" } end
+	return { "best", "step", "all" }
+end
+function M.ArmorLabel(class, level)
+	local maxA = BestArmor(class, level)
+	local m = NS.db and D().armorMode or "best"
+	local top = L["UP_ARMOR_" .. maxA] or ""
+	if m == "all" then
+		if maxA == 2 then return string.format(L.UP_ARMOR_PLUS, L.UP_ARMOR_2, L.UP_ARMOR_1) end
+		return string.format(L.UP_ARMOR_UPTO, top)
+	end
+	if m == "step" and maxA > 2 then
+		return string.format(L.UP_ARMOR_PLUS, top, L["UP_ARMOR_" .. (maxA - 1)] or "")
+	end
+	return string.format(L.UP_ARMOR_ONLY, top)
+end
+function M.CanDualWield(class, role)
+	if DUAL_WIELD[class] then return true end
+	if class == "SHAMAN" then
+		if role == "str" or (not role and NS.db and D().role == "str") then return true end
+		if IsSpellKnown and (IsSpellKnown(30798) or IsSpellKnown(674)) then return true end
+		if GetInventoryItemLink then
+			local ok, oh = pcall(GetInventoryItemLink, "player", 17)
+			oh = ok and Plain(oh, "string") or nil
+			local inst = (C_Item and C_Item.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
+			if oh and inst then
+				local okI, _, _, _, _, _, cid = pcall(inst, oh)
+				if okI and cid == 2 then return true end
+			end
+		end
+	end
+	return false
+end
 
 -- função de cada árvore (na ordem do jogo), quando o nome não diz
 local CLASS_ROLES = {
@@ -175,7 +218,13 @@ local LOC_SLOTS = {
 }
 local SLOT_ORDER = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17, 18 }
 local EQ_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }
-local function SlotName(slot) return L["UP_SLOT_" .. slot] end
+local function SlotName(slot)
+	if slot == 16 and UnitClass then
+		local _, cls = UnitClass("player")
+		if cls and M.CanDualWield(cls) then return L.UP_MH end
+	end
+	return L["UP_SLOT_" .. slot]
+end
 M.SlotName = SlotName
 
 ------------------------------------------------------------------------
@@ -395,9 +444,14 @@ local function Candidates(class, level)
 	local db = FDJ()
 	if not db then return nil end
 	local ahead = tonumber(D().ahead) or 2
-	local key = level .. ":" .. ahead .. ":" .. tostring(D().quests)
+	local amode = D().armorMode or "best"
+	local key = level .. ":" .. ahead .. ":" .. tostring(D().quests) .. ":" .. amode
 	if candCache[key] then return candCache[key] end
-	local okArmor = { [BestArmor(class, level)] = true, [BestArmor(class, level + ahead)] = true }
+	local okArmor = {}
+	for _, lv in ipairs({ level, level + ahead }) do
+		local maxA = BestArmor(class, lv)
+		for sid = M.ArmorMin(maxA), maxA do okArmor[sid] = true end
+	end
 	local list, seen = {}, {}
 	local function Add(id, where, quest, dname, dshow, short, boss, dlevel)
 		if type(id) ~= "number" or seen[id] then return end
@@ -448,18 +502,22 @@ local function ResetCandidates()
 end
 M.ResetCandidates = ResetCandidates
 
-local function CanUse(class, info, level)
+local function CanUse(class, info, level, role, anyArmor)
 	local cid, sid, loc = info.classID, info.subID, info.loc
 	if cid == 2 then
 		local w = WEAPONS[class]
 		if not (w and w[sid]) then return false end
-		if loc == "INVTYPE_WEAPONOFFHAND" then return DUAL_WIELD[class] and true or false end
+		if loc == "INVTYPE_WEAPONOFFHAND" then return M.CanDualWield(class, role) end
 		return true
 	end
 	if cid == 4 then
 		if loc == "INVTYPE_CLOAK" or sid == 0 then return true end -- capa, pescoço, anel, berloque, segurar
 		if sid == 6 then return SHIELD[class] and true or false end
-		if sid >= 1 and sid <= 4 then return sid == BestArmor(class, math.max(level, info.minLv or 0)) end
+		if sid >= 1 and sid <= 4 then
+			local maxA = BestArmor(class, math.max(level, info.minLv or 0))
+			if anyArmor then return sid <= maxA end
+			return sid >= M.ArmorMin(maxA) and sid <= maxA
+		end
 	end
 	return false
 end
@@ -471,7 +529,7 @@ local function AHCandidates(class, level, ahead)
 	local AH = NS.Leilao
 	local g = AH and AH.GearStore and AH.GearStore()
 	if not (g and type(g.items) == "table") then return {} end
-	local key = tostring(g.t) .. ":" .. class .. ":" .. level .. ":" .. ahead
+	local key = tostring(g.t) .. ":" .. class .. ":" .. level .. ":" .. ahead .. ":" .. tostring(D().armorMode or "best")
 	if ahCache.key == key then return ahCache.list end
 	local list = {}
 	local inst = (C_Item and C_Item.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
@@ -665,6 +723,7 @@ function M.Compute(filterOverride)
 	-- um custo fixo pequeno (cresce com o nível) para a peça de 1 cobre que
 	-- quase não melhora não ganhar sempre
 	local floorC = math.max(2000, level * level * 15)
+	local dw = M.CanDualWield(class, role)
 	res.over = {}
 	for _, c in ipairs(list) do
 		local info = ItemInfo(c.link or c.id)
@@ -674,30 +733,36 @@ function M.Compute(filterOverride)
 		local src = c.src or (c.quest and "quest" or "boss")
 		local pass = filter == "all" or filter == src or (isAH and buy)
 		if info and pass and info.minLv <= level + ahead and not held[c.id] then
-			local slot = LOC_SLOTS[info.loc]
-			if slot and not (slot == 17 and twoHand) and CanUse(class, info, level) then
-				local sc = Score(c.link or info.link, weights)
-				local base, vs, bagLink = Base(slot, info.loc)
-				if sc > 0 and sc > base and sc - base >= minPts then
-					if limit and pr and pr > limit then
-						-- acima do limite: guarda só o mais barato ("a partir de")
-						if not res.over[slot] or pr < res.over[slot] then res.over[slot] = pr end
-					else
-						local s = res.bySlot[slot]
-						if not s then
-							s = { list = {} }
-							res.bySlot[slot] = s
+			local baseSlot = LOC_SLOTS[info.loc]
+			if baseSlot and CanUse(class, info, level, role) then
+				local sc
+				local trySlots = (info.loc == "INVTYPE_WEAPON" and dw and not twoHand) and { 16, 17 } or { baseSlot }
+				for _, slot in ipairs(trySlots) do
+					if not (slot == 17 and twoHand) then
+						sc = sc or Score(c.link or info.link, weights)
+						local base, vs, bagLink = Base(slot, info.loc)
+						if sc > 0 and sc > base and sc - base >= minPts then
+							if limit and pr and pr > limit then
+								-- acima do limite: guarda só o mais barato ("a partir de")
+								if not res.over[slot] or pr < res.over[slot] then res.over[slot] = pr end
+							else
+								local s = res.bySlot[slot]
+								if not s then
+									s = { list = {} }
+									res.bySlot[slot] = s
+								end
+								s.list[#s.list + 1] = {
+									info = info, where = c.where or L.UP_FROM_AH, short = c.short or L.UP_FROM_AH,
+									quest = c.quest, dname = c.dname, dshow = c.dshow,
+									boss = c.boss, dlevel = c.dlevel, slot = slot, ahKey = c.key,
+									src = src, buy = buy, vsBag = bagLink,
+									score = sc, base = base, vs = vs, empty = EquippedLink(vs) == nil and not bagLink,
+									gain = total > 0 and ((sc - base) / total * 100) or nil,
+									price = pr,
+									value = pr and ((sc - base) / ((pr + floorC) / 10000)) or 0,
+								}
+							end
 						end
-						s.list[#s.list + 1] = {
-							info = info, where = c.where or L.UP_FROM_AH, short = c.short or L.UP_FROM_AH,
-							quest = c.quest, dname = c.dname, dshow = c.dshow,
-							boss = c.boss, dlevel = c.dlevel, slot = slot, ahKey = c.key,
-							src = src, buy = buy, vsBag = bagLink,
-							score = sc, base = base, vs = vs, empty = EquippedLink(vs) == nil and not bagLink,
-							gain = total > 0 and ((sc - base) / total * 100) or nil,
-							price = pr,
-							value = pr and ((sc - base) / ((pr + floorC) / 10000)) or 0,
-						}
 					end
 				end
 			end
@@ -803,13 +868,16 @@ function M.Compute(filterOverride)
 			end
 		end
 	end
+	local pick16 = res.bySlot[16] and not res.bySlot[16].off and res.bySlot[16].list[res.bySlot[16].def or 1]
+	local pick2H = pick16 and pick16.info and pick16.info.loc == "INVTYPE_2HWEAPON"
 	for _, slot in ipairs(SLOT_ORDER) do
 		local s = res.bySlot[slot]
 		local it = s and not s.off and s.list[s.def or 1]
-		if it then
+		if it and not (slot == 17 and pick2H) then
 			sum = sum + (it.gain or 0)
 			AddStats(it.info.link, 1)
 			AddStats(EquippedLink(it.vs), -1)
+			if slot == 16 and pick2H then AddStats(EquippedLink(17), -1) end
 		end
 	end
 	res.sumGain = sum > 0 and sum or nil
@@ -2754,7 +2822,7 @@ end
 -- o que muda a conta (sem nada disso mudar e sem evento novo, a última conta vale)
 local function ComputeKey()
 	local d = D()
-	return table.concat({ panel.embedded and "ah" or "-", tostring(d.filter), tostring(d.role), tostring(d.ahead),
+	return table.concat({ panel.embedded and "ah" or "-", tostring(d.filter), tostring(d.role), tostring(d.armorMode), tostring(d.ahead),
 		tostring(d.perSlot), tostring(d.minTotal), tostring(d.rich), tostring(d.budget), tostring(d.spend), tostring(d.quests),
 		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or "") }, "|")
 end
@@ -2788,6 +2856,28 @@ function M.Paint(layoutOnly)
 	panel.sub:SetText(string.format(L.UP_SUB, cname, res.level))
 	panel.role.text:SetText(RoleLabel(res))
 	panel.role:SetWidth(math.max(60, (panel.role.text:GetStringWidth() or 60) + 16))
+	if panel.armor then
+		local maxA = BestArmor(class, res.level)
+		if maxA > 1 then
+			local am = D().armorMode or "best"
+			panel.armor.text:SetText(M.ArmorLabel(class, res.level))
+			panel.armor:SetWidth(math.max(60, (panel.armor.text:GetStringWidth() or 60) + 16))
+			if panel.armor.edge then UI.Paint(panel.armor.edge, am ~= "best" and C.gold or C.line) end
+			local tc = am ~= "best" and C.gold or C.text
+			panel.armor.text:SetTextColor(tc[1], tc[2], tc[3])
+			panel.armor:Show()
+		else
+			panel.armor:Hide()
+		end
+		if panel.embedded then
+			local AH = NS.Leilao
+			local btn = AH and AH.ScanButton and AH.ScanButton()
+			if btn then
+				btn:ClearAllPoints()
+				btn:SetPoint("TOPRIGHT", panel.armor:IsShown() and panel.armor or panel.role, "TOPLEFT", -10, 2)
+			end
+		end
+	end
 	for _, b in ipairs(panel.chips or {}) do b.Update() end
 	if res.sumGain then
 		panel.sum:SetText(string.format(L.UP_SUM, "|cff59f259" .. GainText({ gain = res.sumGain }) .. "|r"))
@@ -3186,6 +3276,37 @@ local function CreatePanel()
 	end)
 	role:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	panel.role = role
+	-- filtro de armadura (padrão: só a melhor da classe; clique inclui mais leves)
+	local armor = UI.Button(panel, 80, 20, "")
+	armor:SetPoint("TOPRIGHT", role, "TOPLEFT", -6, 0)
+	armor.text:SetFontObject("GameFontHighlightSmall")
+	armor:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	armor:SetScript("OnClick", function(_, button)
+		local _, cls = UnitClass("player")
+		local maxA = BestArmor(cls, UnitLevel("player") or 1)
+		local opts = M.ArmorOptions(maxA)
+		local cur = D().armorMode or "best"
+		local nxt = "best"
+		local step = button == "RightButton" and -1 or 1
+		for i, k in ipairs(opts) do
+			if k == cur then nxt = opts[(i - 1 + step) % #opts + 1] break end
+		end
+		D().armorMode = nxt
+		ResetCandidates()
+		dirty = true
+		offset = 0
+		M.Paint()
+	end)
+	armor:SetScript("OnEnter", function(self)
+		local _, cls = UnitClass("player")
+		local maxA = BestArmor(cls, UnitLevel("player") or 1)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.UP_ARMOR_T, 1, 0.82, 0.2)
+		GameTooltip:AddLine(string.format(L.UP_ARMOR_TT, L["UP_ARMOR_" .. maxA] or ""), 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	armor:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	panel.armor = armor
 	-- filtro: tudo / só de chefe / só de missão / só o que dá para comprar no leilão
 	local FILTERS = { { "all", L.UP_F_ALL }, { "boss", L.UP_F_BOSS }, { "quest", L.UP_F_QUEST }, { "ah", L.UP_F_AH } }
 	-- visão: a lista de itens ou como ficariam os atributos
@@ -3648,7 +3769,7 @@ local function Embed()
 		btn:SetParent(ahHolder)
 		btn:SetFrameLevel((panel:GetFrameLevel() or 1) + 10)
 		btn:ClearAllPoints()
-		btn:SetPoint("TOPRIGHT", panel.role, "TOPLEFT", -10, 2)
+		btn:SetPoint("TOPRIGHT", (panel.armor and panel.armor:IsShown()) and panel.armor or panel.role, "TOPLEFT", -10, 2)
 		btn:Show()
 		if AH.UpdateButton then AH.UpdateButton() end
 	end
@@ -4289,10 +4410,14 @@ function M.RewardMarks(choices)
 			if v > bestV then bestV, out.gold = v, i end
 			local slot = LOC_SLOTS[info.loc]
 			-- (o porquê, para a dica: não serve para você / não é melhor que o que você usa)
-			if slot and total > 0 and not CanUse(class, info, level) then out.why[i] = "cant" end
-			if slot and total > 0 and not (slot == 17 and twoHand) and CanUse(class, info, level) then
+			if slot and total > 0 and not CanUse(class, info, level, role) then out.why[i] = "cant" end
+			if slot and total > 0 and not (slot == 17 and twoHand) and CanUse(class, info, level, role) then
 				local sc = Score(c.link, weights)
-				local base = Base(slot, info.loc)
+				local cmpSlot, base = slot, Base(slot, info.loc)
+				if info.loc == "INVTYPE_WEAPON" and M.CanDualWield(class, role) and not twoHand then
+					local b17 = Base(17, info.loc)
+					if b17 < base then cmpSlot, base = 17, b17 end
+				end
 				if sc > base then
 					local g = (sc - base) / total * 100
 					out.gains[i] = g
@@ -4300,7 +4425,7 @@ function M.RewardMarks(choices)
 				else
 					out.why[i] = "worse"
 					if base > sc then out.loss[i] = (base - sc) / total * 100 end
-					local l, inBag = Owned(slot, base)
+					local l, inBag = Owned(cmpSlot, base)
 					if l then out.vs[i] = { link = l, bag = inBag } end
 				end
 			end
@@ -4385,6 +4510,285 @@ do
 	end
 	if GameTooltip and GameTooltip.HookScript then
 		GameTooltip:HookScript("OnTooltipCleared", function(tt) tt.bugiRewDone = nil end)
+	end
+end
+
+------------------------------------------------------------------------
+-- Dica global de itens: origem (chefe/masmorra, missão, saque, leilão)
+-- e % de melhoria frente ao que está equipado (incluindo MH e OH)
+------------------------------------------------------------------------
+do
+	local fdjIndex
+	local srcCache = {}
+	local eqSnap
+
+	local function IsChildOf(f, root)
+		if not (f and root) then return false end
+		local cur, n = f, 0
+		while cur and n < 10 do
+			if cur == root then return true end
+			local ok, p = pcall(cur.GetParent, cur)
+			cur = ok and p or nil
+			n = n + 1
+		end
+		return false
+	end
+
+	local function FDJIndex()
+		if fdjIndex then return fdjIndex end
+		local db = FDJ()
+		if not db then return nil end
+		fdjIndex = {}
+		for dname, d in pairs(db) do
+			if type(dname) == "string" and type(d) == "table" then
+				local dshow = FDJText("dungeons", dname) or dname
+				for _, boss in ipairs(type(d.bosses) == "table" and d.bosses or {}) do
+					local bname = tostring(boss.name or "?")
+					local bshow = FDJText("bosses", bname) or bname
+					for _, it in ipairs(type(boss.loot) == "table" and boss.loot or {}) do
+						local id = it[1]
+						if type(id) == "number" and not fdjIndex[id] then
+							fdjIndex[id] = { kind = "boss", dshow = dshow, boss = bshow }
+						end
+					end
+				end
+				for _, q in ipairs(type(d.quests) == "table" and d.quests or {}) do
+					local qname = FDJText("quests", q.id) or tostring(q.name or "?")
+					for _, it in ipairs(type(q.rewardItems) == "table" and q.rewardItems or {}) do
+						local id = it[1]
+						if type(id) == "number" and not fdjIndex[id] then
+							fdjIndex[id] = { kind = "quest", dshow = dshow, quest = qname }
+						end
+					end
+				end
+			end
+		end
+		return fdjIndex
+	end
+
+	local function ZoneName(area)
+		local map = type(area) == "number" and UiMapOf(area)
+		if not (map and C_Map and C_Map.GetMapInfo) then return nil end
+		local ok, mi = pcall(C_Map.GetMapInfo, map)
+		return ok and type(mi) == "table" and Plain(mi.name, "string") or nil
+	end
+
+	local function FirstZone(spawns)
+		if type(spawns) ~= "table" then return nil end
+		for area in pairs(spawns) do
+			local z = ZoneName(area)
+			if z and z ~= "" then return z end
+		end
+	end
+
+	-- Devolve (texto, needQuestie) sem o sufixo de leilão (leilão é conferido na hora)
+	local function BaseSource(id, info)
+		local hit = srcCache[id]
+		if hit ~= nil then
+			if hit == false then return nil, false end
+			return hit[1], hit[2]
+		end
+		local idx = FDJIndex()
+		local fe = idx and idx[id]
+		if fe then
+			local txt
+			if fe.kind == "boss" then
+				txt = string.format(L.UP_SRC_BOSS, fe.dshow, fe.boss)
+			else
+				txt = string.format(L.UP_SRC_QUEST_D, fe.quest, fe.dshow)
+			end
+			srcCache[id] = { txt, false }
+			return txt, false
+		end
+		if HasQuestie() then
+			local QDB = Mod("QuestieDB")
+			local qItem = QDB and QDB.QueryItemSingle
+			if type(qItem) == "function" then
+				local okQ, qlist = pcall(qItem, id, "questRewards")
+				if okQ and type(qlist) == "table" and #qlist > 0 then
+					for _, qid in ipairs(qlist) do
+						local qname = QGet("Quest", qid, "name")
+						if type(qname) == "string" and qname ~= "" then
+							local spots = QuestGiverSpots(qid)
+							local z = spots and spots[1] and ZoneName(spots[1][1])
+							local txt = z and string.format(L.UP_SRC_QUEST_D, qname, z) or string.format(L.UP_SRC_QUEST, qname)
+							srcCache[id] = { txt, false }
+							return txt, false
+						end
+					end
+				end
+				local okN, nlist = pcall(qItem, id, "npcDrops")
+				if okN and type(nlist) == "table" and #nlist > 0 then
+					if #nlist > 3 then
+						srcCache[id] = { L.UP_SRC_WORLD, false }
+						return L.UP_SRC_WORLD, false
+					end
+					local nname = QGet("NPC", nlist[1], "name")
+					if type(nname) == "string" and nname ~= "" then
+						local z = FirstZone(QGet("NPC", nlist[1], "spawns"))
+						local txt = z and string.format(L.UP_SRC_DROP_Z, nname, z) or string.format(L.UP_SRC_DROP, nname)
+						srcCache[id] = { txt, false }
+						return txt, false
+					end
+				end
+				local okV, vlist = pcall(qItem, id, "vendors")
+				if okV and type(vlist) == "table" and #vlist > 0 then
+					for _, npc in ipairs(vlist) do
+						local friendly = true
+						if QDB.QueryNPCSingle and QDB.IsFriendlyToPlayer then
+							local okF, fac = pcall(QDB.QueryNPCSingle, npc, "friendlyToFaction")
+							if okF then
+								local okI, yes = pcall(QDB.IsFriendlyToPlayer, fac)
+								if okI then friendly = yes and true or false end
+							end
+						end
+						if friendly then
+							local vname = QGet("NPC", npc, "name")
+							if type(vname) == "string" and vname ~= "" then
+								local z = FirstZone(QGet("NPC", npc, "spawns"))
+								local txt = z and string.format(L.UP_SRC_VENDOR_Z, vname, z) or string.format(L.UP_SRC_VENDOR, vname)
+								srcCache[id] = { txt, false }
+								return txt, false
+							end
+						end
+					end
+				end
+			end
+			srcCache[id] = false
+			return nil, false
+		end
+		-- Sem Questie e não estava no FDJ: só avisa em equipamento vinculado ao apanhar
+		if info and LOC_SLOTS[info.loc] and (info.quality or 0) >= 2 and info.bind == 1 then
+			return L.UP_SRC_NEED_Q, true
+		end
+		return nil, false
+	end
+
+	local function EqSnap()
+		local now = GetTime and GetTime() or 0
+		local role = M.Role()
+		local level = UnitLevel and UnitLevel("player") or 1
+		if eqSnap and eqSnap.role == role and eqSnap.level == level and now - eqSnap.t < 1.5 then
+			return eqSnap
+		end
+		local _, class = UnitClass("player")
+		local weights = WeightsFor(class, role)
+		local eq, total = {}, 0
+		for _, s in ipairs(EQ_SLOTS) do
+			local sc = Score(EquippedLink(s), weights)
+			eq[s] = sc
+			total = total + sc
+		end
+		local mh = EquippedID(16)
+		local mhInfo = mh and ItemInfo(mh)
+		eqSnap = {
+			t = now, class = class, level = level, role = role, weights = weights,
+			roleName = M.RoleName and M.RoleName(role) or L["UP_ROLE_" .. role] or role,
+			eq = eq, total = total, twoHand = mhInfo and mhInfo.loc == "INVTYPE_2HWEAPON" or false,
+		}
+		return eqSnap
+	end
+
+	local function FmtPct(pct)
+		if math.abs(pct) < 0.05 then return "|cff9a8f7a" .. L.UP_TT_SAME .. "|r" end
+		local a = math.abs(pct)
+		local s = a < 9.95 and string.format("%.1f", a) or string.format("%d", math.floor(a + 0.5))
+		if L.DECIMAL == "," then s = s:gsub("%.", ",") end
+		if pct > 0 then return "|cff59f259+" .. s .. "%|r" end
+		return "|cffe66666-" .. s .. "%|r"
+	end
+
+	local function ItemTip(tt, data)
+		if not (NS.db and D().itemTip ~= false) then return end
+		if tt ~= GameTooltip and tt ~= rawget(_G, "ItemRefTooltip") then return end
+		local okO, owner = pcall(tt.GetOwner, tt)
+		owner = okO and owner or nil
+		if owner and type(owner) == "table" and owner.bugiRew then return end
+		if owner and panel and IsChildOf(owner, panel) then return end
+		local okG, _, link = pcall(tt.GetItem, tt)
+		link = (okG and Plain(link, "string")) or (data and Plain(data.hyperlink, "string")) or nil
+		local id = (link and tonumber(link:match("item:(%d+)"))) or (data and Plain(data.id, "number")) or nil
+		if not id then return end
+		local key = link or id
+		if tt.engUpTip == key then return end
+		tt.engUpTip = key
+		local info = ItemInfo(link or id)
+		if not (info and LOC_SLOTS[info.loc]) then return end
+		local added = false
+		-- 1) Origem do item (chefe/masmorra, missão, saque, comerciante, leilão)
+		local src, needQ = BaseSource(id, info)
+		local AH = NS.Leilao
+		local pr = AH and AH.Price and AH.Price(id)
+		local canAH = pr ~= nil or info.bind == 2
+		if src then
+			if not needQ and pr then
+				src = src .. " |cff66dd66· " .. L.UP_SRC_AH .. "|r"
+			end
+			local r, g, b = 1, 0.82, 0.4
+			if needQ then r, g, b = 0.6, 0.58, 0.52 end
+			tt:AddDoubleLine(L.UP_TT_SRC, src, 0.8, 0.8, 0.8, r, g, b)
+			added = true
+		elseif canAH then
+			tt:AddDoubleLine(L.UP_TT_SRC, L.UP_SRC_AH, 0.8, 0.8, 0.8, 0.45, 0.85, 0.45)
+			added = true
+		end
+		-- 2) % de melhoria referente ao equipado (exceto ao passar o mouse na sua própria ficha)
+		local cf = rawget(_G, "CharacterFrame")
+		if not (cf and IsChildOf(owner, cf)) then
+			local snap = EqSnap()
+			if snap.total > 0 and CanUse(snap.class, info, snap.level, snap.role, true) then
+				local sc = Score(link or info.link, snap.weights)
+				if sc > 0 or (info.quality or 0) >= 2 then
+					local slot = LOC_SLOTS[info.loc]
+					local roleTag = " |cff9a8f7a(" .. snap.roleName .. ")|r"
+					if info.loc == "INVTYPE_WEAPON" and M.CanDualWield(snap.class, snap.role) then
+						if not snap.twoHand then
+							local mhPct = (sc - (snap.eq[16] or 0)) / snap.total * 100
+							local ohPct = (sc - (snap.eq[17] or 0)) / snap.total * 100
+							tt:AddDoubleLine(L.UP_MH, FmtPct(mhPct) .. roleTag, 0.8, 0.8, 0.8, 1, 1, 1)
+							tt:AddDoubleLine(L.UP_OH, FmtPct(ohPct), 0.8, 0.8, 0.8, 1, 1, 1)
+							added = true
+						else
+							local mhPct = (sc - (snap.eq[16] or 0)) / snap.total * 100
+							tt:AddDoubleLine(L.UP_MH, FmtPct(mhPct) .. " |cff9a8f7a(" .. L.UP_TT_VS2H .. " · " .. snap.roleName .. ")|r",
+								0.8, 0.8, 0.8, 1, 1, 1)
+							added = true
+						end
+					elseif not (slot == 17 and snap.twoHand) then
+						local base
+						if slot == 11 or slot == 13 then
+							base = math.min(snap.eq[slot] or 0, snap.eq[slot + 1] or 0)
+						elseif info.loc == "INVTYPE_2HWEAPON" then
+							base = (snap.eq[16] or 0) + (snap.eq[17] or 0)
+						else
+							base = snap.eq[slot] or 0
+						end
+						local pct = (sc - base) / snap.total * 100
+						tt:AddDoubleLine(L.UP_TT_UP, FmtPct(pct) .. roleTag, 0.8, 0.8, 0.8, 1, 1, 1)
+						added = true
+					end
+				end
+			end
+		end
+		if added then tt:Show() end
+	end
+
+	local TDP = rawget(_G, "TooltipDataProcessor")
+	if TDP and TDP.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+		TDP.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+			pcall(ItemTip, tt, data)
+		end)
+	elseif GameTooltip and GameTooltip.HookScript then
+		GameTooltip:HookScript("OnTooltipSetItem", function(tt) pcall(ItemTip, tt) end)
+		local ir = rawget(_G, "ItemRefTooltip")
+		if ir and ir.HookScript then ir:HookScript("OnTooltipSetItem", function(tt) pcall(ItemTip, tt) end) end
+	end
+	if GameTooltip and GameTooltip.HookScript then
+		GameTooltip:HookScript("OnTooltipCleared", function(tt) tt.engUpTip = nil end)
+	end
+	local ir = rawget(_G, "ItemRefTooltip")
+	if ir and ir.HookScript then
+		ir:HookScript("OnTooltipCleared", function(tt) tt.engUpTip = nil end)
 	end
 end
 
@@ -4551,7 +4955,7 @@ NS.AddPage({
 	key = "upgrades", order = 63, title = L.UP_TITLE, sub = L.UP_SUB_TAB, group = "items", short = L.UP_TITLE,
 	icon = "Interface\\Icons\\INV_Chest_Chain_05", desc = L.UP_DESC,
 	build = function(body)
-		local card = NS.CardAt(body, L.UP_TITLE, 0, 462)
+		local card = NS.CardAt(body, L.UP_TITLE, 0, 512)
 		local tb = UI.Check(card, L.UP_OPT_TAB, function() return D().tab ~= false end, function(v)
 			D().tab = v and true or false
 			M.UpdateTab()
@@ -4580,15 +4984,21 @@ NS.AddPage({
 		end, L.UP_OPT_QMARK_DESC)
 		qm:SetPoint("TOPLEFT", 14, -156)
 		qm:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		local itip = UI.Check(card, L.UP_OPT_ITEMTIP, function() return D().itemTip ~= false end, function(v)
+			D().itemTip = v and true or false
+			NS.Refresh()
+		end, L.UP_OPT_ITEMTIP_DESC)
+		itip:SetPoint("TOPLEFT", 14, -200)
+		itip:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sa = UI.Slider(card, L.UP_OPT_AHEAD, 0, 5, 1, function() return tonumber(D().ahead) or 2 end,
 			function(v) D().ahead = v; ResetCandidates(); dirty = true end,
 			function(v) return string.format(L.UP_OPT_AHEAD_FMT, v) end)
-		sa:SetPoint("TOPLEFT", 14, -206)
+		sa:SetPoint("TOPLEFT", 14, -256)
 		sa:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sp = UI.Slider(card, L.UP_OPT_PER_SLOT, 1, 5, 1, function() return tonumber(D().perSlot) or 3 end,
 			function(v) D().perSlot = v; dirty = true end,
 			function(v) return tostring(v) end)
-		sp:SetPoint("TOPLEFT", 14, -258)
+		sp:SetPoint("TOPLEFT", 14, -308)
 		sp:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sm = UI.Slider(card, L.UP_OPT_MIN, 0, 30, 1, function() return tonumber(D().minTotal) or 5 end,
 			function(v) D().minTotal = v; dirty = true end,
@@ -4597,10 +5007,10 @@ NS.AddPage({
 				if L.DECIMAL == "," then s = s:gsub("%.", ",") end
 				return s
 			end)
-		sm:SetPoint("TOPLEFT", 14, -310)
+		sm:SetPoint("TOPLEFT", 14, -360)
 		sm:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local how = UI.Label(card, L.UP_HOW, "GameFontHighlightSmall", C.muted)
-		how:SetPoint("TOPLEFT", 14, -362)
+		how:SetPoint("TOPLEFT", 14, -412)
 		how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		how:SetJustifyH("LEFT")
 		local pv = UPPreview(card)

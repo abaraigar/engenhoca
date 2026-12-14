@@ -567,21 +567,21 @@ NS.AddPage({
 		})
 		MerchantPreview(merchant)
 		-- convites de grupo
-		local inv = CardAt(body, L.SEC_INVITE, -398, 132)
+		local inv = CardAt(body, L.SEC_INVITE, -398, 138)
 		local il = UI.TipLabel(inv, L.A_INVITE, L.A_INVITE_TT)
-		il:SetPoint("TOPLEFT", 14, -44)
-		UI.Chips(inv, 96, -36, 108, { { "off", L.A_INVITE_OFF }, { "friends", L.A_INVITE_FRIENDS }, { "guild", L.A_INVITE_GUILD } },
+		il:SetPoint("TOPLEFT", 14, -34)
+		UI.Chips(inv, 14, -54, 132, { { "off", L.A_INVITE_OFF }, { "friends", L.A_INVITE_FRIENDS }, { "guild", L.A_INVITE_GUILD } },
 			function() return NS.db.auto.invite or "off" end,
 			function(v)
 				NS.db.auto.invite = v
 				NS.Refresh()
 			end)
 		local inote = UI.Label(inv, L.A_INVITE_DESC, "GameFontHighlightSmall", C.muted)
-		inote:SetPoint("TOPLEFT", 14, -74)
+		inote:SetPoint("TOPLEFT", 14, -90)
 		inote:SetPoint("RIGHT", inv, "RIGHT", NS.PREV_R, 0)
 		InvitePreview(inv)
 		local note = UI.Label(body, "", "GameFontHighlightSmall", C.warn)
-		note:SetPoint("TOPLEFT", 2, -540)
+		note:SetPoint("TOPLEFT", 2, -546)
 		note:SetPoint("RIGHT", body, "RIGHT", 0, 0)
 		note:SetSpacing(2)
 		UI.track[#UI.track + 1] = {

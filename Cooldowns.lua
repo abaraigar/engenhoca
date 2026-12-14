@@ -1242,19 +1242,44 @@ local function RemindInfo(id)
 	return aura, (aura == nil and IsImbue(id))
 end
 
+-- buffs conhecidos por classe (por ID base; confere pelo nome, então vale qualquer patente e idioma).
+-- Assim os buffs da classe já aparecem em "Lembrar buffs" assim que estiverem na barra,
+-- sem precisar apertar fora de combate antes.
+local KNOWN_BUFFS = {
+	WARRIOR = { 6673, 1719, 12292, 18499, 2687, 12328, 20230, 871, 2565, 12975, 469 },
+	SHAMAN = { 324, 52127, 974 },
+	MAGE = { 1459, 23028, 168, 7302, 6117, 1463, 11426, 12042, 12472, 11129 },
+	PRIEST = { 1243, 21562, 588, 14752, 976, 17, 15286, 10060 },
+	DRUID = { 1126, 21849, 467, 16864, 22812, 5217, 5229, 17116 },
+	PALADIN = { 19740, 19742, 20217, 1038, 20911, 25780, 20154, 20375, 21082, 20165, 20166, 31884 },
+	WARLOCK = { 687, 706, 28176, 19028, 18788, 132, 5697 },
+	HUNTER = { 13165, 13163, 5118, 13159, 20043, 34074, 19506, 3045, 19574 },
+	ROGUE = { 5171, 5277, 13750, 13877, 2983, 14177 },
+}
+local function KnownBuffNames()
+	local _, class = UnitClass("player")
+	local by = {}
+	for _, sid in ipairs(KNOWN_BUFFS[class or ""] or {}) do
+		local n = SpellName(sid)
+		if n then by[n] = sid end
+	end
+	return by
+end
+
 -- habilidades das suas barras que dá para lembrar: põem um buff em você
--- (o nome bate com um buff que você já teve) ou encantam a arma (xamã)
+-- (buff conhecido da classe, ou o nome bate com um buff que você já teve) ou encantam a arma (xamã)
 function CD.RemindCandidates()
 	local seenBy = {}
 	for _, s in ipairs(Seen()) do
 		if s.name then seenBy[s.name] = s.id end
 	end
+	local knownBy = KnownBuffNames()
 	local rem = Reminders()
 	local out = {}
 	for _, id in ipairs(CD.BarSpells()) do
 		local n = SpellName(id)
-		if n and (seenBy[n] or IsImbue(id) or rem[id]) then
-			out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or nil }
+		if n and (seenBy[n] or knownBy[n] or IsImbue(id) or rem[id]) then
+			out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or nil }
 		end
 	end
 	return out
@@ -1578,6 +1603,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		inCombat = true
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		inCombat = false
+		if CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
 	elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
 		inCombat = InCombatLockdown and InCombatLockdown() or false
 		CD.Refresh()

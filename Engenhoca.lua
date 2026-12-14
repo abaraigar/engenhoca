@@ -6,7 +6,7 @@
 -- Botão flutuante: clique abre a janela, direito liga/desliga o contorno.
 local ADDON, NS = ...
 local L = NS.L
-NS.VERSION = "1.0.2" -- (igual ao "## Version" do .toc: mudar os dois juntos)
+NS.VERSION = "1.0.3" -- (igual ao "## Version" do .toc: mudar os dois juntos)
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local ICON = "Interface\\Icons\\Trade_Engineering" -- (engrenagem: "Engenhoca")
