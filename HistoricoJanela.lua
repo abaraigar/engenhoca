@@ -425,6 +425,7 @@ end
 -- acesos (borda dourada = completo, verde = pontos parciais), os outros apagados
 local function TalentGrid(parent)
 	local t = CreateFrame("Frame", nil, parent)
+	if t.SetClipsChildren then t:SetClipsChildren(true) end
 	t.cols = {}
 	local GAP = 4
 	function t.Set(trees, width, maxH)
@@ -443,6 +444,8 @@ local function TalentGrid(parent)
 		local colW = math.floor((width - (n - 1) * 12) / math.max(n, 1))
 		local cell = math.floor(math.min((colW - (ncols - 1) * GAP) / ncols, ((maxH or 230) - 30 - (rows - 1) * GAP) / rows))
 		cell = math.max(14, math.min(30, cell))
+		local colH = 30 + rows * (cell + GAP)
+		if maxH and colH > maxH then colH = maxH end
 		local gridW = ncols * cell + (ncols - 1) * GAP
 		for i = 1, math.max(n, #t.cols) do
 			local col, tr = t.cols[i], trees[i]
@@ -500,7 +503,7 @@ local function TalentGrid(parent)
 					col.tree, col.nodes = tr, list
 					col:ClearAllPoints()
 					col:SetPoint("TOPLEFT", t, "TOPLEFT", (i - 1) * (colW + 12), 0)
-					col:SetSize(colW, 30 + rows * (cell + GAP))
+					col:SetSize(colW, colH)
 					col.head:SetText(tr.n or "?")
 					col.num:SetText(tostring(tr.p or 0))
 					local hc = main and C.gold or C.muted
@@ -559,7 +562,8 @@ local function TalentGrid(parent)
 				end
 			end
 		end
-		return 30 + rows * (cell + GAP)
+		t:SetHeight(colH)
+		return colH
 	end
 	return t
 end
@@ -576,9 +580,9 @@ function HW.Talents(parent)
 	w.cols = w.list.cols
 	-- gravado nesta versão: grade; de antes: só os ícones escolhidos
 	function w.Set(trees, width, maxH)
-		local useGrid = false
+		local useGrid = type(trees) == "table" and #trees > 0
 		for _, tr in ipairs(type(trees) == "table" and trees or {}) do
-			if HI().GridNodes(tr) then useGrid = true end
+			if not HI().GridNodes(tr) then useGrid = false break end
 		end
 		w.grid:SetShown(useGrid)
 		w.list:SetShown(not useGrid)

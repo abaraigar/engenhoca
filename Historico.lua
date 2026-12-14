@@ -247,27 +247,47 @@ local function TreePoints(cfg)
 			end
 		end
 	end
-	-- a "casa" da grade: a menor distância entre posições diferentes
+	-- a "casa" da grade: agrupa posições quase iguais (pequenos desalinhamentos
+	-- de poucos pixels na mesma linha/coluna) antes de medir o passo entre casas
 	local function Step(values)
+		if #values < 2 then return nil end
 		table.sort(values)
-		local step
+		local span = values[#values] - values[1]
+		if span <= 0.5 then return nil end
+		local tol = math.max(0.5, span * 0.03)
+		local centers = {}
+		local sum, cnt = values[1], 1
 		for i = 2, #values do
-			local gap = values[i] - values[i - 1]
-			if gap > 0.5 and (not step or gap < step) then step = gap end
+			if values[i] - (sum / cnt) <= tol then
+				sum, cnt = sum + values[i], cnt + 1
+			else
+				centers[#centers + 1] = sum / cnt
+				sum, cnt = values[i], 1
+			end
 		end
-		return step or 1
+		centers[#centers + 1] = sum / cnt
+		local step
+		for i = 2, #centers do
+			local gap = centers[i] - centers[i - 1]
+			if gap > tol and (not step or gap < step) then step = gap end
+		end
+		return step or span
 	end
-	local stepX, stepY = Step(xs), Step(ys)
+	local globalStepX, globalStepY = Step(xs) or 1, Step(ys) or 1
 	table.sort(list, function(a, b) return a.o < b.o end)
 	local out = {}
 	for i, g in ipairs(list) do
 		local minX, minY
+		local gxs, gys = {}, {}
 		for _, t in ipairs(g.all) do
 			if t.x and t.y then
 				minX = math.min(minX or t.x, t.x)
 				minY = math.min(minY or t.y, t.y)
+				gxs[#gxs + 1], gys[#gys + 1] = t.x, t.y
 			end
 		end
+		local stepX = Step(gxs) or globalStepX
+		local stepY = Step(gys) or globalStepY
 		local tal, cells = nil, {}
 		for _, t in ipairs(g.all) do
 			t.row = (t.y and minY) and (math.floor((t.y - minY) / stepY + 0.5) + 1) or 99
@@ -294,7 +314,9 @@ function HI.GridNodes(tree)
 	if type(s) ~= "string" then return nil end
 	local out = {}
 	for row, col, r, m, sp in s:gmatch("(%d+)%.(%d+)%.(%d+)%.(%d+)%.(%d+)") do
-		out[#out + 1] = { row = tonumber(row), col = tonumber(col), r = tonumber(r), m = tonumber(m), s = tonumber(sp) ~= 0 and tonumber(sp) or nil }
+		local rn, cn = tonumber(row), tonumber(col)
+		if not rn or not cn or rn < 1 or rn > 15 or cn < 1 or cn > 8 then return nil end
+		out[#out + 1] = { row = rn, col = cn, r = tonumber(r), m = tonumber(m), s = tonumber(sp) ~= 0 and tonumber(sp) or nil }
 	end
 	return #out > 0 and out or nil
 end
@@ -305,7 +327,7 @@ function HI.LearnLayout(class, trees)
 	if type(class) ~= "string" or type(trees) ~= "table" or #trees == 0 then return end
 	local out = {}
 	for i, t in ipairs(trees) do
-		if type(t.g) ~= "string" then return end
+		if not HI.GridNodes(t) then return end
 		out[i] = { n = t.n, g = (t.g:gsub("(%d+%.%d+%.)%d+(%.%d+%.%d+)", "%10%2")) }
 	end
 	local h = NS.db and NS.db.hist
@@ -315,10 +337,17 @@ function HI.LearnLayout(class, trees)
 end
 function HI.WithLayout(trees, class)
 	if type(trees) ~= "table" or #trees == 0 then return trees end
-	for _, t in ipairs(trees) do if type(t.g) == "string" then return trees end end
+	local allOk = true
+	for _, t in ipairs(trees) do
+		if not HI.GridNodes(t) then allOk = false break end
+	end
+	if allOk then return trees end
 	local h = NS.db and NS.db.hist
 	local lay = class and h and h.layouts and h.layouts[class]
 	if type(lay) ~= "table" then return trees end
+	for _, base in ipairs(lay) do
+		if not HI.GridNodes(base) then return trees end
+	end
 	local out = {}
 	for i, base in ipairs(lay) do
 		local src = trees[i]
@@ -446,6 +475,16 @@ local function ReadLoop(cur, n)
 end
 
 local function OnInspect(guid)
+	-- mesmo fora de masmorra: ao inspecionar alguém, aprende o desenho da árvore da classe
+	local f0 = rawget(_G, "InspectFrame")
+	local u0 = f0 and f0:IsShown() and f0.unit
+	if u0 then
+		local okC, _, cls = pcall(UnitClass, u0)
+		local INS = Constants and Constants.TraitConsts and Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID
+		if okC and Plain(cls, "string") then
+			pcall(HI.LearnLayout, Plain(cls, "string"), TreePoints(INS or -1))
+		end
+	end
 	if not run then return end
 	-- a inspeção da Engenhoca (uma por vez). Dentro da masmorra o jogo pode
 	-- esconder o código do jogador: aí confia na fila em vez de comparar

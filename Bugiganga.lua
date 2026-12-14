@@ -6,7 +6,7 @@
 -- Botão flutuante: clique abre a janela, direito liga/desliga o contorno.
 local ADDON, NS = ...
 local L = NS.L
-NS.VERSION = "1.0.0" -- (igual ao "## Version" do .toc: mudar os dois juntos)
+NS.VERSION = "1.0.1" -- (igual ao "## Version" do .toc: mudar os dois juntos)
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local ICON = "Interface\\Icons\\Trade_Engineering" -- (engrenagem: "Engenhoca")
@@ -590,6 +590,7 @@ local function Changed()
 	ApplyPerf()
 	if ApplySwing then ApplySwing() end
 	if NS.PlaceLeave then NS.PlaceLeave() end
+	if NS.PlaceLoot then NS.PlaceLoot() end
 	NS.Refresh()
 end
 
@@ -3704,6 +3705,101 @@ Movers.Register({
 	end,
 })
 
+-- Janela de rolagem de saque em grupo (Necessidade / Ganância / Passar):
+-- cresce para cima a partir da base da moldura quando caem vários itens juntos.
+do
+	local LOOT_W, LOOT_H = 277, 84
+	local lootBusy, lootHooked
+	local function LootTarget()
+		return rawget(_G, "GroupLootContainer") or rawget(_G, "GroupLootFrame1")
+	end
+	function NS.PlaceLoot()
+		local f = LootTarget()
+		if not f or lootBusy or not db then return end
+		if InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected() then return end
+		if not lootHooked then
+			lootHooked = true
+			if hooksecurefunc then
+				hooksecurefunc(f, "SetPoint", function(self)
+					if lootBusy then return end
+					if not self.tioMoved then
+						local pt = { self:GetPoint(1) }
+						if pt[1] then self.tioGame = pt end
+					end
+					if db and db.lootPos then
+						if C_Timer and C_Timer.After then C_Timer.After(0, NS.PlaceLoot) else NS.PlaceLoot() end
+					end
+				end)
+				if rawget(_G, "GroupLootContainer_Update") then
+					hooksecurefunc("GroupLootContainer_Update", function()
+						if db and db.lootPos then NS.PlaceLoot() end
+					end)
+				end
+				local af = rawget(_G, "AlertFrame")
+				if type(af) == "table" and af.UpdateAnchors then
+					hooksecurefunc(af, "UpdateAnchors", function()
+						if db and db.lootPos then NS.PlaceLoot() end
+					end)
+				end
+			end
+			if f.HookScript then
+				f:HookScript("OnShow", function()
+					if db and db.lootPos then NS.PlaceLoot() end
+				end)
+			end
+		end
+		local lp = db.lootPos
+		if not (type(lp) == "table" and Num(lp.x) and Num(lp.y)) then return end
+		if not f.tioMoved and not f.tioGame then
+			local pt = { f:GetPoint(1) }
+			if pt[1] then f.tioGame = pt end
+		end
+		local s = (f.GetScale and f:GetScale()) or 1
+		if not Num(s) or s <= 0 then s = 1 end
+		lootBusy = true
+		pcall(function()
+			f:ClearAllPoints()
+			f:SetPoint("BOTTOM", UIParent, "CENTER", lp.x / s, (lp.y - LOOT_H / 2) / s)
+		end)
+		f.tioMoved = true
+		lootBusy = false
+	end
+	Movers.Register({
+		key = "loot", name = L.MV_LOOT, order = 93,
+		active = function() return LootTarget() ~= nil end,
+		size = function() return LOOT_W, LOOT_H end,
+		get = function()
+			local lp = db.lootPos
+			if type(lp) == "table" and Num(lp.x) and Num(lp.y) then return lp.x, lp.y end
+			local f = LootTarget()
+			local x, y = Center(f)
+			if x and f:IsShown() then return x, y end
+			return 0, -(UIParent:GetHeight() or 768) / 2 + 160
+		end,
+		set = function(x, y)
+			db.lootPos = { x = x, y = y }
+			NS.PlaceLoot()
+		end,
+		reset = function()
+			db.lootPos = nil
+			local f = LootTarget()
+			if f and f.tioMoved then
+				lootBusy = true
+				if f.tioGame and not (InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected()) then
+					pcall(function()
+						f:ClearAllPoints()
+						f:SetPoint(unpack(f.tioGame))
+					end)
+				end
+				f.tioMoved = nil
+				lootBusy = false
+				local af = rawget(_G, "AlertFrame")
+				if type(af) == "table" and af.UpdateAnchors then pcall(af.UpdateAnchors, af) end
+			end
+		end,
+	})
+end
+
 -- A caixa de dica do jogo (a que aparece no canto ao passar o mouse num
 -- monstro, pessoa ou item sem dono próprio): vira peça do "Mover peças".
 -- Guarda o canto da moldura mais perto da borda (embaixo à esquerda = a dica
@@ -4380,7 +4476,7 @@ local NAMES = {
 	"LFGParentFrame", "DressUpFrame", "InspectFrame", "MacroFrame", "KeyBindingFrame", "ItemTextFrame",
 	"TabardFrame", "GuildRegistrarFrame", "PetitionFrame", "TimeManagerFrame", "PetStableFrame", "StableFrame",
 	"HelpFrame", "AchievementFrame", "CollectionsJournal", "EncounterJournal", "CalendarFrame", "ItemSocketingFrame",
-	"BarberShopFrame", "LootFrame", "BattlefieldFrame", "WorldStateScoreFrame", "QuestLogDetailFrame",
+	"BarberShopFrame", "LootFrame", "GroupLootHistoryFrame", "BattlefieldFrame", "WorldStateScoreFrame", "QuestLogDetailFrame",
 	"SettingsPanel", "AddonList", "ChannelFrame", "RaidParentFrame", "GuildBankFrame", "ScrappingMachineFrame",
 	"WorldMapFrame",
 }

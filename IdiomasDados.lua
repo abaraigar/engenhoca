@@ -173,14 +173,17 @@ summon pls=me invoca, por favor;i died=eu morri;we died=nós morremos;he died=el
 years old=anos;year old=anos;uncle team=time dos tios;the uncles=os tios;we are the=nós somos o;we're the=nós somos o;
 worked out=deu certo;everything worked out=deu tudo certo;it worked=deu certo;this place=este lugar;my internet=minha internet;the internet=a internet;
 u guys=vocês;waiting for=esperando;wait for you=espera vocês;for yall=vocês;for y'all=vocês;we joined=nós entramos;i joined=eu entrei;when we joined=quando entramos;were at=estávamos na;was at=estava na;dont need=não precisa de;don't need=não precisa de;do not need=não precisa de;we dont need=não precisamos de;we don't need=não precisamos de;need plate=precisa de placa;you're not gonna=você não vai;youre not gonna=você não vai;not gonna=não vai;gonna=vai;i'm gonna=eu vou;im gonna=eu vou;will ress=vou ressuscitar;will res=vou ressuscitar;will rez=vou ressuscitar;take care with=cuidado com;do the cleave=dão cleave;why u=por que você;why you=por que você;why do you=por que você;you already got=você já tem;already got=já tem;you got=você tem;got one=tem um;you're not even=você nem está;youre not even=você nem está;not even=nem;sor back=desculpa, voltei;sorry back=desculpa, voltei;sry back=desculpa, voltei;have more=tem mais;have now=tem agora;the quest boss=o chefe da missão;mark target=marca o alvo;adds first=monstros extras primeiro;add first=monstro extra primeiro;lets finish=vamos terminar;let's finish=vamos terminar;need to kill fast=precisam morrer rápido;kill fast=matar rápido;
+out of mana=sem mana;out of range=fora de alcance;line of sight=linha de visão;ready check=checagem de pronto;pulling now=puxando agora;wait a sec=espera um segundo;wait a bit=espera um pouco;one sec=um segundo;give me a sec=me dá um segundo;gimme a sec=me dá um segundo;almost there=quase lá;almost done=quase terminando;not yet=ainda não;good to go=pronto para ir;all set=tudo pronto;omw back=voltando;on the way=a caminho;what happened=o que aconteceu;what do you mean=o que você quer dizer;makes sense=faz sentido;fair enough=justo;sounds good=parece bom;never mind=deixa pra lá;nevermind=deixa pra lá;my fault=culpa minha;no idea=não faço ideia;for sure=com certeza;right away=agora mesmo;right here=bem aqui;right there=bem ali;next to=perto de;wait up=espera aí;hold up=espera aí;keep up=acompanha;catch up=alcançar;head back=voltar;port me=me dá portal;mage port=portal de mago;need port=preciso de portal;need summon=preciso de invocação;share quest=compartilha a missão;share pls=compartilha, por favor;got dc=caiu a net;lagging hard=travando muito;did someone have=alguém tinha;did anyone have=alguém tinha;does someone have=alguém tem;we're gonna=vamos;they're gonna=eles vão;you're gonna=você vai;youre gonna=você vai;he's gonna=ele vai;she's gonna=ela vai;im not gonna=não vou;i'm not gonna=não vou;we're not gonna=não vamos;
 
 ]]
 
 LD.EN_CONTRACT = [[
-don't=não;dont=não;can't=não pode;cant=não pode;won't=não vai;wont=não vai;isn't=não é;isnt=não é;aren't=não são;
-didn't=não;didnt=não;doesn't=não;doesnt=não;wasn't=não era;i'm=eu estou;im=eu estou;you're=você está;youre=você está;
+don't=não;dont=não;can't=não pode;cant=não pode;won't=não vai;wont=não vai;isn't=não é;isnt=não é;aren't=não são;arent=não são;
+didn't=não;didnt=não;doesn't=não;doesnt=não;wasn't=não era;wasnt=não era;weren't=não estavam;werent=não estavam;
+shouldn't=não deveria;shouldnt=não deveria;wouldn't=não iria;wouldnt=não iria;couldn't=não poderia;couldnt=não poderia;
+i'm=eu estou;im=eu estou;you're=você está;youre=você está;we'll=vamos;they'll=eles vão;he'll=ele vai;she'll=ela vai;
 it's=é/está;thats=isso é;that's=isso é;let's=vamos;lets=vamos;we're=nós estamos;they're=eles estão;i'll=eu vou;
-i've=eu tenho;ive=eu tenho;you'll=você vai;he's=ele é;she's=ela é;there's=tem;what's=o que é;whats=o que é;where's=onde está;
+i've=eu tenho;ive=eu tenho;we've=temos;you've=você tem;they've=eles têm;you'll=você vai;he's=ele é;she's=ela é;there's=tem;what's=o que é;whats=o que é;where's=onde está;
 ]]
 
 LD.ES = [[
@@ -280,6 +283,7 @@ que alguien me cure=alguém me cura;alguien me cure=alguém me cura;mata al=mata
 otra mas=mais uma;otra más=mais uma;a este ritmo=neste ritmo;en este ritmo=neste ritmo;de maná=de mana;
 espera que bebo=espera que vou beber;quien tanquea=quem tanqueia;yo tanqueo=eu tanqueio;me invitas=me convida;
 se me cayó=caiu;se me cayo=caiu;qué lugar=que lugar;que lugar=que lugar;el internet=a internet;mi internet=minha internet;
+sin mana=sem mana;un segundo=um segundo;espera un poco=espera um pouco;todavia no=ainda não;todavía no=ainda não;ya voy=já estou indo;en camino=a caminho;que paso=o que aconteceu;qué pasó=o que aconteceu;no pasa nada=não tem problema;por supuesto=claro;esta bien=tudo bem;está bien=tudo bem;no tengo idea=não faço ideia;casi listo=quase pronto;estoy listo=estou pronto;alguien mas=mais alguém;alguien más=mais alguém;cuanto cuesta=quanto custa;cuánto cuesta=quanto custa;comparte mision=compartilha a missão;comparte misión=comparte a missão;
 
 ]]
 
@@ -443,6 +447,10 @@ a gente=we;a gente vai=we're going;a gente ta=we're;deu tudo certo=it all worked
 todo mundo=everyone;de todo mundo=from everyone;o drop de todo mundo=everyone's loot;ou não=or not;ou nao=or not;
 pow cara=dude;po cara=dude;poxa cara=man;pow mano=bro;po mano=bro;
 vou a=I'm going to the;vou ao=I'm going to the;vou pra=I'm going to the;vou pro=I'm going to the;vai a=he's going to the;vamos a=let's go to the;vamos ao=let's go to the;vamos pra=let's go to the;vamos pro=let's go to the;fui a=I went to the;fui ao=I went to the;fui pra=I went to the;
+fora de alcance=out of range;sem alcance=out of range;quase la=almost there;quase pronto=almost ready;tudo pronto=all set;nao faco ideia=no idea;culpa minha=my bad;compartilha a missao=share the quest;compartilha missao=share quest;preciso de portal=I need a portal;me da portal=port me;travando muito=lagging hard;o que aconteceu=what happened;bem aqui=right here;bem ali=right there;perto de=next to;
+nao ta afim de=aren't you down to;nao esta afim de=aren't you down to;nao ta a fim de=aren't you down to;nao esta a fim de=aren't you down to;ta afim de=down to;esta afim de=down to;ta a fim de=down to;esta a fim de=down to;to afim de=I'm down to;estou afim de=I'm down to;nao to afim de=I'm not down to;afim de=down to;a fim de=down to;vamo logo=let's hurry;vamos logo=let's hurry;bora logo=let's hurry;
+tamo junto=we got this;calma ai=hold on;calma ae=hold on;segura ai=hold on;segura ae=hold on;espera ae=wait a sec;pera ae=wait a sec;falta pouco=almost done;quase morri=almost died;deu ruim=it went wrong;deu bom=it worked out;sem querer=by accident;manda inv=send invite;me da inv=invite me;me da res=res me;me da buff=buff me;bolsa cheia=bags full;vou reparar=gonna repair;vou vender=gonna sell;alguem on=anyone on;partiu dg=let's do a dungeon;
+poderia nos convidar=could you invite us;poderia me convidar=could you invite me;poderia nos ajudar=could you help us;poderia me ajudar=could you help me;nos convidar=invite us;nos ajudar=help us;nos curar=heal us;nos invocar=summon us;nos ressuscitar=res us;me convidar=invite me;me ajudar=help me;me curar=heal me;me invocar=summon me;
 
 ]]
 LD.PT_EN = [[
@@ -505,9 +513,11 @@ outro=other;outra=other;pronto=ready;prontos=ready;cansado=tired;ocupado=busy;ce
 dois=two;tres=three;quatro=four;cinco=five;dez=ten;minuto=minute;minutos=minutes;segundo=second;segundos=seconds;
 quebrar=break;quebra=break;quebrou=broke;quebrado=broken;quebrei=I broke;hora=hour;horas=hours;dia=day;noite=night;vez=time;vezes=times;kkk=lol;kkkk=lol;kkkkk=lol;rs=lol;haha=haha;ter=have;tenho=I have;temos=we have;filho=kid;filhos=kids;exigencia=requirement;exigencias=requirements;requisito=requirement;
 somos=we are;sou=I am;sao=are;estamos=we are;tio=uncle;tios=uncles;tia=aunt;tias=aunts;
-nova=new;novas=new;novos=new;atrasado=late;atrasada=late;atrasados=late;lago=lake;querem=they want;
+nova=new;novas=new;novos=new;atrasado=late;atrasada=late;atrasados=late;lago=lake;querem=they want;vamo=let's go;
 drop=loot;drops=loot;pegando=taking;pegamos=we took;pegaram=they took;
 poxa=man;
+tamo=we're;tamu=we're;vamu=let's go;vdd=true;ctz=for sure;glr=guys;mlk=dude;demoro=let's do it;cheguei=I'm here;voltei=I'm back;tavam=they were;tavamo=we were;nois=we;ae=hey;aew=hey;perae=wait a sec;aguenta=hang on;tankando=tanking;curando=healing;farmando=farming;upando=leveling;rolando=rolling;wipei=I wiped;wipou=wiped;wipamo=we wiped;agrei=I pulled aggro;kitando=kiting;buffa=buff;ressa=res;morremo=we died;matamo=we killed it;precisamo=we need;queremo=we want;
+poderia=could you;dps=dps;
 
 ]]
 LD.PT_ES2 = [[
@@ -569,6 +579,10 @@ a gente=nosotros;deu tudo certo=salió todo bien;deu certo=salió bien;fica pert
 todo mundo=todo el mundo;de todo mundo=de todos;o drop de todo mundo=el botín de todos;ou não=o no;ou nao=o no;
 pow cara=tío;po cara=tío;poxa cara=vaya tío;pow mano=tío;po mano=tío;serio mesmo=en serio;
 vou a=voy a la;vou ao=voy al;vou pra=voy a la;vou pro=voy al;vai a=va a la;vamos a=vamos a la;vamos ao=vamos al;vamos pra=vamos a la;vamos pro=vamos al;fui a=fui a la;fui ao=fui al;
+quase pronto=casi listo;tudo pronto=todo listo;nao faco ideia=no tengo idea;culpa minha=culpa mía;o que aconteceu=qué pasó;compartilha a missao=comparte la misión;preciso de portal=necesito portal;travando muito=con mucho lag;bem aqui=justo aquí;bem ali=justo allí;
+nao ta afim de=no tienes ganas de;nao esta afim de=no tienes ganas de;nao ta a fim de=no tienes ganas de;ta afim de=tienes ganas de;esta afim de=tienes ganas de;ta a fim de=tienes ganas de;to afim de=tengo ganas de;estou afim de=tengo ganas de;nao to afim de=no tengo ganas de;afim de=ganas de;a fim de=ganas de;vamo logo=apurémonos;vamos logo=apurémonos;bora logo=apurémonos;
+tamo junto=estamos juntos;calma ai=espera un poco;calma ae=espera un poco;segura ai=aguanta;segura ae=aguanta;espera ae=espera un segundo;pera ae=espera un segundo;falta pouco=falta poco;quase morri=casi muero;deu ruim=salió mal;deu bom=salió bien;sem querer=sin querer;manda inv=manda invitación;me da inv=invítame;me da res=resucítame;me da buff=dame buff;bolsa cheia=bolsas llenas;vou reparar=voy a reparar;vou vender=voy a vender;alguem on=¿alguien conectado;partiu dg=vamos a mazmorra;
+poderia nos convidar=podrías invitarnos;poderia me convidar=podrías invitarme;poderia nos ajudar=podrías ayudarnos;poderia me ajudar=podrías ayudarme;nos convidar=invitarnos;nos ajudar=ayudarnos;nos curar=curarnos;nos invocar=invocarnos;me convidar=invitarme;me ajudar=ayudarme;me curar=curarme;
 
 ]]
 LD.PT_ES = [[
@@ -613,9 +627,11 @@ quebrar=romper;quebra=rompe;quebrou=rompió;quebrado=roto;quebrei=rompí;montari
 legal=genial;ruim=malo;melhor=mejor;pior=peor;rapido=rápido;devagar=despacio;facil=fácil;dificil=difícil;novo=nuevo;
 outro=otro;pronto=listo;prontos=listos;dois=dos;tres=tres;minuto=minuto;minutos=minutos;kkk=jaja;kkkk=jajaja;rs=jaja;ter=tener;filho=hijo;filhos=hijos;exigencia=requisito;exigencias=requisitos;requisito=requisito;
 somos=somos;sou=soy;sao=son;estamos=estamos;tio=tío;tios=tíos;tia=tía;tias=tías;
-guilda=hermandad;nova=nueva;novas=nuevas;novos=nuevos;atrasado=tarde;atrasada=tarde;perto=cerca;lago=lago;quer=quiere;querem=quieren;queremos=queremos;
+guilda=hermandad;nova=nueva;novas=nuevas;novos=nuevos;atrasado=tarde;atrasada=tarde;perto=cerca;lago=lago;quer=quiere;querem=quieren;queremos=queremos;vamo=vamos;
 drop=botín;drops=botín;pegando=tomando;peguei=tomé;pega=toma;pegamos=tomamos;pegaram=tomaron;pegue=toma;
 poxa=vaya;puxa=vaya;
+tamo=estamos;tamu=estamos;vamu=vamos;vdd=verdad;ctz=seguro;glr=gente;mlk=tío;demoro=dale;cheguei=llegué;voltei=volví;tavam=estaban;tavamo=estábamos;nois=nosotros;ae=hola;aew=hola;perae=espera un segundo;aguenta=aguanta;tankando=tanqueando;curando=curando;farmando=farmeando;upando=subiendo de nivel;rolando=tirando;wipei=morí;wipou=murió;wipamo=morimos;agrei=agarré aggro;kitando=kiteando;buffa=da buff;ressa=resucita;morremo=morimos;matamo=lo matamos;precisamo=necesitamos;queremo=queremos;
+poderia=podrías;dps=dps;
 
 ]]
 
@@ -656,6 +672,7 @@ yourself=você mesmo;myself=eu mesmo;sacrifice=sacrificar;anotgher=outro;invite=
 unless=a não ser que;power=poder;drop=dropar;havent=não;haven't=não;hasnt=não;hasn't=não;wanted=queria|queria|queríamos|queriam;
 wants=quer;shit=merda;fuck=porra;graveyard=cemitério;us=a gente;nameless=sem nome;amulet=amuleto;spanish=espanhol;
 buff=buff;buffs=buffs;grabbing=pegando;pop=fazer aparecer;combine=juntar;offline=offline;online=online;somewhere=algum lugar;these=esses;
+spriest=sacerdote sombra;mallet=marreta;
 ]]
 
 -- só na tradução (não ajudam a adivinhar a língua: também são português ou siglas)

@@ -138,6 +138,12 @@ def prio(key): return PRIORITY.index(key.split(".")[0])
 BAD_SENSE = {"archaic", "obsolete", "rare", "dated", "historical", "Classical", "Medieval", "Old", "dialectal", "Portugal",
              "Spain", "Mexico", "Argentina", "Chile", "vulgar", "derogatory", "offensive", "ethnic", "slur"}
 
+BAD_GLOSS_RE = re.compile(
+    r"\b(given name|surname|only used in|found in|tag question|indefinite pronoun|pronominal verb|"
+    r"of|form|plural|feminine|masculine|alternative|spelling|abbreviation|initialism)\b",
+    re.I,
+)
+
 def clean_gloss(g):
     g = re.sub(r"\([^)]*\)", "", g)
     g = re.sub(r"\[[^]]*\]", "", g)
@@ -147,7 +153,7 @@ def clean_gloss(g):
     if not g or len(g) > MAX_LEN: return None
     if re.search(r"[=|\"/\\]", g): return None
     if g[0].isupper() and g.lower() not in ("i",): return None  # nome próprio / explicação
-    if re.search(r"\b(of|form|plural|feminine|masculine|alternative|spelling|abbreviation|initialism)\b", g) and len(g.split()) > 2:
+    if BAD_GLOSS_RE.search(g) and (len(g.split()) > 2 or re.search(r"(surname|given name|pronoun|pronominal|tag question)", g, re.I)):
         return None
     return g
 
