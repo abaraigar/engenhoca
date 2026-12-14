@@ -1,11 +1,11 @@
 local _, NS = ...
 
 ------------------------------------------------------------------------
--- Viagem (Bugiganga; veio do TioUI, código nosso)
+-- Viagem (Engenhoca; veio do TioUI, código nosso)
 --
 -- Planeja e guia ate um ponto do mundo:
 --   A) plano de viagem: andar, voar (so os pontos de voo que ESTE
---      personagem ja conhece: a Bugiganga aprende quando voce abre o mapa de
+--      personagem ja conhece: a Engenhoca aprende quando voce abre o mapa de
 --      voo) e barco ou zepelim (aprendidos sozinhos quando voce usa um);
 --   B) caminhos gravados: o trajeto que voce anda em cada trecho a pe e
 --      gravado e vira o caminho daquele trecho da proxima vez.
@@ -18,7 +18,7 @@ local _, NS = ...
 -- Com o Shortest Path Forever ligado (addon gratis), quem guia e ele, pela
 -- API publica dele; nada dele e copiado para ca.
 --
--- O que e aprendido fica em BugigangaDB.travel (fora das opcoes do modulo,
+-- O que e aprendido fica em EngenhocaDB.travel (fora das opcoes do modulo,
 -- para "restaurar padrao" nao apagar).
 ------------------------------------------------------------------------
 local T = {}
@@ -568,7 +568,7 @@ local KNOWN_CROSSINGS = {
 }
 local knownCache
 
--- Barcos, zepelins, metrô e portais do mapa da Bugiganga (MapData, tipo
+-- Barcos, zepelins, metrô e portais do mapa da Engenhoca (MapData, tipo
 -- "travel"): cada um diz o mapa de destino. Junta o par (A -> B com B -> A);
 -- no mesmo mapa (balsa de Plumaluna), as duas pontas do mapa.
 local function TravelPlace(e)
@@ -670,7 +670,7 @@ end
 -- Atalhos: Pedra de Regresso, Chamado Astral (xamã), teleportes do mago e do
 -- druida. Só entram no plano se você tem, está pronto (recarga) e o jogo
 -- deixa usar. "extra" = quanto precisa economizar para valer gastar.
--- Para onde a pedra leva o jogo não diz (só o nome): a Bugiganga aprende
+-- Para onde a pedra leva o jogo não diz (só o nome): a Engenhoca aprende
 -- quando você marca a pedra no taberneiro ou quando usa uma vez.
 ------------------------------------------------------------------------
 local HEARTH_ITEM = 6948
@@ -966,7 +966,7 @@ local function Plan(from, to, pen)
 end
 
 ------------------------------------------------------------------------
--- Estradas (RoadData.lua): pontos e trechos traçados pela Bugiganga a partir
+-- Estradas (RoadData.lua): pontos e trechos traçados pela Engenhoca a partir
 -- do desenho do mapa de cada zona (posições em % do mapa, como o MapData).
 -- O trecho a pé vai pela estrada quando ela existe: sai do ponto mais perto
 -- dela, segue os trechos e deixa a estrada no ponto mais perto do destino.
@@ -1542,7 +1542,7 @@ local function Stop()
 	if arrow then arrow:Hide() end
 end
 
--- próximo ponto para a seta (sem marcador do jogo: só a seta da Bugiganga
+-- próximo ponto para a seta (sem marcador do jogo: só a seta da Engenhoca
 -- e a linha tracejada no mapa)
 local function Target(c, x, y)
 	local g = route.goal
@@ -1877,7 +1877,7 @@ local function MarkTaxi()
 		return false
 	end
 	if not taxiMark then
-		local m = CreateFrame("Frame", "BugigangaTaxiMark", UIParent)
+		local m = CreateFrame("Frame", "EngenhocaTaxiMark", UIParent)
 		m:SetSize(40, 40)
 		m:SetFrameStrata("DIALOG")
 		m.glow = m:CreateTexture(nil, "OVERLAY")
@@ -1887,7 +1887,7 @@ local function MarkTaxi()
 		m.glow:SetSize(62, 62)
 		m.glow:SetPoint("CENTER")
 		m.arrow = m:CreateTexture(nil, "OVERLAY")
-		m.arrow:SetTexture("Interface\\AddOns\\Bugiganga\\Media\\NavArrow")
+		m.arrow:SetTexture("Interface\\AddOns\\Engenhoca\\Media\\NavArrow")
 		m.arrow:SetSize(30, 30)
 		m.arrow:SetVertexColor(0.55, 1, 0.45)
 		pcall(m.arrow.SetRotation, m.arrow, math.pi) -- apontando para baixo
@@ -2072,12 +2072,12 @@ end
 -- Seta na tela: aponta para o proximo ponto do caminho, com a distancia e
 -- o passo atual. Arrastar move; botao direito para a viagem.
 ------------------------------------------------------------------------
-local ARROW_TEX = "Interface\\AddOns\\Bugiganga\\Media\\NavArrow"
+local ARROW_TEX = "Interface\\AddOns\\Engenhoca\\Media\\NavArrow"
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 -- Seta 3D: folha 8x8 com 64 desenhos da seta deitada no chao (com luz e
 -- sombra), cada um girado 5,6 graus a mais (anti-horario). Em cinza: a cor
 -- vem daqui (verde = de frente, amarelo = de lado, vermelho = de costas).
-local ARROW3D_TEX = "Interface\\AddOns\\Bugiganga\\Media\\NavArrow3D"
+local ARROW3D_TEX = "Interface\\AddOns\\Engenhoca\\Media\\NavArrow3D"
 local ARROW3D_N, ARROW3D_COLS = 64, 8
 
 Facing = function()
@@ -2152,7 +2152,7 @@ end
 
 local function CreateArrow()
 	if arrow then return arrow end
-	arrow = CreateFrame("Button", "BugigangaTravelArrow", UIParent)
+	arrow = CreateFrame("Button", "EngenhocaTravelArrow", UIParent)
 	arrow:SetSize(220, 104)
 	arrow:SetFrameStrata("HIGH")
 	arrow:SetClampedToScreen(true)
@@ -2198,7 +2198,7 @@ local function CreateArrow()
 		end
 		if spfGoal and not route then
 			local api = SPF()
-			if api and api.Cancel then pcall(api.Cancel, "Bugiganga") end
+			if api and api.Cancel then pcall(api.Cancel, "Engenhoca") end
 			spfGoal, spfTitle = nil, nil
 		end
 		Stop()
@@ -2391,7 +2391,7 @@ end)
 local spfHidden
 local function SPFHideArrow(api)
 	if spfHidden or not (api and api.SetArrowShown) then return end
-	local ok, res = pcall(api.SetArrowShown, "Bugiganga", false)
+	local ok, res = pcall(api.SetArrowShown, "Engenhoca", false)
 	spfHidden = ok and res == true
 end
 
@@ -2455,7 +2455,7 @@ local taxiTip
 function T:Go(dest, kind)
 	local api = SPF()
 	if api then
-		local ok, accepted = pcall(api.Navigate, "Bugiganga", dest.map, dest.x, dest.y, dest.label, kind)
+		local ok, accepted = pcall(api.Navigate, "Engenhoca", dest.map, dest.x, dest.y, dest.label, kind)
 		if ok and accepted then
 			Stop()
 			SPFHideArrow(api)
@@ -2466,7 +2466,7 @@ function T:Go(dest, kind)
 			NS.Print(L("ROUTE_COMBAT"))
 			return false
 		end
-		-- recusou por outro motivo: segue com o guia da Bugiganga
+		-- recusou por outro motivo: segue com o guia da Engenhoca
 	end
 	local dc, dwx, dwy = WorldOf(dest.map, dest.x, dest.y)
 	if not dc then
@@ -2531,7 +2531,7 @@ function T:Stop() Stop() end
 -- "Levar até o mais perto": botão redondo na borda do minimapa. Clicou,
 -- abre uma lista (vendedor, ferreiro, instrutor da classe, instrutores
 -- das suas profissões, estalajadeiro, mestre de voo, banco, correio,
--- leiloeiro...). Escolheu: a seta da Bugiganga leva até o mais perto
+-- leiloeiro...). Escolheu: a seta da Engenhoca leva até o mais perto
 -- daquele tipo (com estrada, voo e barco, como nas missões).
 -- Os lugares vêm do Questie (só as funções públicas dele, sem copiar
 -- nada); sem o Questie, o botão não aparece. Só NPCs amigos da sua facção.
@@ -2542,7 +2542,7 @@ local F = {}
 T.Find = F
 NS.DEFAULTS.findBtn = true    -- botão "Levar até o mais perto" no minimapa
 -- (lugar em volta do minimapa, graus: db.findAngle; sem escolha, fica logo
--- ao lado do ícone da Bugiganga, para os dois não ficarem um em cima do outro)
+-- ao lado do ícone da Engenhoca, para os dois não ficarem um em cima do outro)
 
 local TRK = "Interface\\Minimap\\Tracking\\"
 -- tipos: chave, texto, ícone, de onde vem a lista
@@ -2906,7 +2906,7 @@ end
 -- abre o submenu das profissões ao lado da linha
 local function ShowSub(row)
 	if not sub then
-		sub = CreateFrame("Frame", "BugigangaFindSubMenu", UIParent)
+		sub = CreateFrame("Frame", "EngenhocaFindSubMenu", UIParent)
 		sub:SetFrameStrata("DIALOG")
 		sub:SetFrameLevel((menu:GetFrameLevel() or 1) + 5)
 		sub:EnableMouse(true)
@@ -2938,14 +2938,14 @@ function F.ToggleMenu(anchor)
 		return
 	end
 	if not menu then
-		menu = CreateFrame("Frame", "BugigangaFindMenu", UIParent)
+		menu = CreateFrame("Frame", "EngenhocaFindMenu", UIParent)
 		menu:SetFrameStrata("DIALOG")
 		menu:EnableMouse(true)
 		NS.UI.Box(menu, NS.C.line, { 0.06, 0.05, 0.04, 0.96 })
 		menu.title = NS.UI.Label(menu, LL.FIND_TITLE, "GameFontNormal", NS.C.gold)
 		menu.title:SetPoint("TOPLEFT", 10, -8)
 		menu:SetScript("OnHide", HideSub)
-		tinsert(UISpecialFrames, "BugigangaFindMenu") -- Esc fecha
+		tinsert(UISpecialFrames, "EngenhocaFindMenu") -- Esc fecha
 	end
 	menu.anchor = anchor
 	local list = F.MenuRows()
@@ -3019,7 +3019,7 @@ local function Place()
 	if not (btn and Minimap) then return end
 	local deg = tonumber(NS.db.findAngle)
 	if not deg then
-		-- ao lado do ícone da Bugiganga (se ele está no minimapa); senão, embaixo à esquerda
+		-- ao lado do ícone da Engenhoca (se ele está no minimapa); senão, embaixo à esquerda
 		local at = NS.db.iconAt or "map"
 		deg = (at == "map" or at == "both") and ((tonumber(NS.db.mapAngle) or 200) + 20) or 228
 	end
@@ -3031,7 +3031,7 @@ end
 
 local function Build()
 	if btn or not Minimap then return end
-	btn = CreateFrame("Button", "BugigangaFindButton", Minimap)
+	btn = CreateFrame("Button", "EngenhocaFindButton", Minimap)
 	btn:SetSize(31, 31)
 	btn:SetFrameStrata("MEDIUM")
 	btn:SetFrameLevel((Minimap:GetFrameLevel() or 1) + 8)
@@ -3103,7 +3103,7 @@ do
 	end)
 end
 
--- /bugiganga perto: quantos de cada tipo e qual o mais perto
+-- /engenhoca perto: quantos de cada tipo e qual o mais perto
 NS.Slash = NS.Slash or {}
 NS.Slash.perto = function()
 	NS.Print(LL.FIND_TITLE .. ":")
@@ -3161,7 +3161,7 @@ local function FindPreview(card)
 		rows[i] = r
 	end
 	local arrow = p:CreateTexture(nil, "OVERLAY")
-	arrow:SetTexture("Interface\\AddOns\\Bugiganga\\Media\\NavArrow")
+	arrow:SetTexture("Interface\\AddOns\\Engenhoca\\Media\\NavArrow")
 	arrow:SetSize(30, 30)
 	arrow:SetPoint("BOTTOM", p, "BOTTOM", 0, 34)
 	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
@@ -3246,7 +3246,7 @@ end
 
 ------------------------------------------------------------------------
 -- O "X" do Diário de Masmorras (ForeverDungeonJournal) no mapa: clique
--- esquerdo nele = a seta da Bugiganga leva até lá (com estrada, voo e
+-- esquerdo nele = a seta da Engenhoca leva até lá (com estrada, voo e
 -- barco). O clique direito continua sendo dele (apaga o X). Só usa o que
 -- o marcador dele já mostra (o lugar marcado); nada é copiado.
 ------------------------------------------------------------------------

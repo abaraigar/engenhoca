@@ -1681,14 +1681,14 @@ function LG.SetLang(l)
 end
 local function BuildPicker()
 	if picker then return picker end
-	picker = CreateFrame("Frame", "BugigangaLangPicker", UIParent)
+	picker = CreateFrame("Frame", "EngenhocaLangPicker", UIParent)
 	picker:SetSize(150, 4 * 24 + 30)
 	picker:SetFrameStrata("DIALOG")
 	picker:SetClampedToScreen(true)
 	picker:EnableMouse(true)
 	UI.Box(picker, C.line, { 0.05, 0.045, 0.04, 0.97 })
 	UI.Shadow(picker)
-	if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "BugigangaLangPicker") end
+	if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "EngenhocaLangPicker") end
 	local t = UI.Label(picker, L.LG_PICK, "GameFontNormalSmall", C.gold)
 	t:SetPoint("TOPLEFT", 10, -8)
 	picker.rows = {}

@@ -4624,7 +4624,7 @@ local esES = {
 	GD_END_SAME = "Nada cambió: la Engenhoca queda igual que el juego. Todo sigue en /engenhoca o en el engranaje del minimapa.",
 }
 
--- Idioma: "auto" (o do jogo) ou o escolhido na janela (BugigangaDB.lang).
+-- Idioma: "auto" (o do jogo) ou o escolhido na janela (EngenhocaDB.lang).
 -- O salvo só chega no ADDON_LOADED, depois de os arquivos rodarem: o que algum
 -- arquivo guardou na carga (nome de aba, de peça...) é trocado aqui (NS.LocTrack).
 local LANGS = { pt = ptBR, en = enUS, es = esES }
@@ -4684,7 +4684,7 @@ do
 		f:SetScript("OnEvent", function(self, _, name)
 			if name ~= ADDON_NAME then return end
 			self:UnregisterEvent("ADDON_LOADED")
-			local db = rawget(_G, "BugigangaDB")
+			local db = rawget(_G, "EngenhocaDB")
 			NS.SetLang(type(db) == "table" and db.lang or nil)
 		end)
 	end

@@ -1,4 +1,4 @@
--- Bugiganga
+-- Engenhoca
 -- Janela com abas na lateral:
 --   Cliques  = curar/dissipar/marcar clicando na barra de vida (Clicks.lua)
 --   Contorno = destaque nativo do personagem (CVars findYourself*)
@@ -6,7 +6,7 @@
 -- Botão flutuante: clique abre a janela, direito liga/desliga o contorno.
 local ADDON, NS = ...
 local L = NS.L
-NS.VERSION = "1.0.1" -- (igual ao "## Version" do .toc: mudar os dois juntos)
+NS.VERSION = "1.0.2" -- (igual ao "## Version" do .toc: mudar os dois juntos)
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local ICON = "Interface\\Icons\\Trade_Engineering" -- (engrenagem: "Engenhoca")
@@ -46,19 +46,19 @@ local DEFAULTS = {
 	outline = true,
 	circle = false,
 	icon = false,
-	-- show = false: a Bugiganga fica no minimapa (botão de addons do jogo);
+	-- show = false: a Engenhoca fica no minimapa (botão de addons do jogo);
 	-- o botão flutuante virou opção (um atalho a mais na tela)
 	button = { show = false, locked = false, point = "LEFT", rel = "LEFT", x = 12, y = -60 },
 	fps = true,
 	ping = true,
 	perf = { point = "TOPLEFT", rel = "TOPLEFT", x = 12, y = -12 },
 	lag = true, -- atraso do servidor e tempo do lançamento na barra do jogo
-	iconAt = "map", -- ícone da Bugiganga: "map" (borda do minimapa) | "float" (solto na tela) | "both"
+	iconAt = "map", -- ícone da Engenhoca: "map" (borda do minimapa) | "float" (solto na tela) | "both"
 	mapAngle = 200, -- lugar do ícone em volta do minimapa (graus)
 	perfScale = 1, -- tamanho do contador de FPS e ping
 	barScale = 1,  -- tamanho das barras de combate (barrinha de ataque e textos)
-	castbar = "game", -- barra de lançamento: "game" (a do jogo) | "tio" (a da Bugiganga)
-	castPos = { x = 8, y = -219 }, -- centro da barra da Bugiganga em relação ao centro da tela
+	castbar = "game", -- barra de lançamento: "game" (a do jogo) | "tio" (a da Engenhoca)
+	castPos = { x = 8, y = -219 }, -- centro da barra da Engenhoca em relação ao centro da tela
 	swing = true, -- barra do ataque automático
 	leaveBeside = true, -- botão de sair do voo na linha da barra de posturas (auras, formas...)
 	-- barras da classe: on = no lugar escolhido; x = do meio da tela, y = do chão da tela
@@ -480,7 +480,7 @@ end
 -- abria escondida atrás da janela (trocar o idioma "não fazia nada")
 function NS.Confirm(text, onYes)
 	if not StaticPopup_Show then return nil end
-	local d = StaticPopup_Show("BUGIGANGA_CONFIRM", text, nil, onYes)
+	local d = StaticPopup_Show("ENGENHOCA_CONFIRM", text, nil, onYes)
 	if d and d.SetFrameStrata then
 		if not d.bugiHooked and d.HookScript then
 			d.bugiHooked = true
@@ -719,7 +719,7 @@ end
 -- No minimapa: o botão de addons do próprio jogo (compartimento). O .toc
 -- aponta para estas funções. Clique abre a janela; direito liga/desliga o
 -- contorno (o mesmo do botão flutuante).
-function Bugiganga_OnAddonCompartmentClick(_, mouse)
+function Engenhoca_OnAddonCompartmentClick(_, mouse)
 	if mouse == "RightButton" then
 		ToggleOutline()
 	else
@@ -727,7 +727,7 @@ function Bugiganga_OnAddonCompartmentClick(_, mouse)
 	end
 end
 
-function Bugiganga_OnAddonCompartmentEnter(_, frame)
+function Engenhoca_OnAddonCompartmentEnter(_, frame)
 	GameTooltip:SetOwner(frame or UIParent, "ANCHOR_LEFT")
 	GameTooltip:AddLine(L.TITLE, C.gold[1], C.gold[2], C.gold[3])
 	GameTooltip:AddLine(L.OUTLINE .. ": " .. (db.enabled and L.ON or L.OFF), 1, 1, 1)
@@ -736,7 +736,7 @@ function Bugiganga_OnAddonCompartmentEnter(_, frame)
 	GameTooltip:Show()
 end
 
-function Bugiganga_OnAddonCompartmentLeave()
+function Engenhoca_OnAddonCompartmentLeave()
 	GameTooltip:Hide()
 end
 
@@ -755,7 +755,7 @@ end
 
 local function BuildMapBtn()
 	if mapBtn or not Minimap then return end
-	mapBtn = CreateFrame("Button", "BugigangaMinimapButton", Minimap)
+	mapBtn = CreateFrame("Button", "EngenhocaMinimapButton", Minimap)
 	mapBtn:SetSize(31, 31)
 	mapBtn:SetFrameStrata("MEDIUM")
 	mapBtn:SetFrameLevel((Minimap:GetFrameLevel() or 1) + 8)
@@ -779,7 +779,7 @@ local function BuildMapBtn()
 	mapBtn:SetScript("OnClick", function(_, mouse)
 		if mouse == "RightButton" then ToggleOutline() else NS.ToggleMenu() end
 	end)
-	mapBtn:SetScript("OnEnter", function(self) Bugiganga_OnAddonCompartmentEnter("Bugiganga", self) end)
+	mapBtn:SetScript("OnEnter", function(self) Engenhoca_OnAddonCompartmentEnter("Engenhoca", self) end)
 	mapBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	-- arrastar: o ícone corre pela borda do minimapa
 	-- (como nos outros addons, o ícone do minimapa sempre arrasta: a trava
@@ -799,7 +799,7 @@ local function BuildMapBtn()
 	PlaceMapBtn()
 end
 
--- onde fica o ícone da Bugiganga: no minimapa, solto na tela, ou os dois
+-- onde fica o ícone da Engenhoca: no minimapa, solto na tela, ou os dois
 function NS.ApplyIcons()
 	local at = IconAt()
 	db.button.show = (at == "float" or at == "both")
@@ -995,20 +995,20 @@ local function Num(v)
 	return v
 end
 
-local myHold, myBar -- barra de lançamento da Bugiganga (montada mais abaixo)
+local myHold, myBar -- barra de lançamento da Engenhoca (montada mais abaixo)
 
 -- a barra de lançamento do jogo
 local function GameCastBar()
 	return _G.PlayerCastingBarFrame or _G.CastingBarFrame
 end
 
--- a barra de lançamento em uso: a da Bugiganga (quando escolhida) ou a do jogo
+-- a barra de lançamento em uso: a da Engenhoca (quando escolhida) ou a do jogo
 local function CastBar()
 	if db and db.castbar == "tio" and myHold then return myHold end
 	return GameCastBar()
 end
 
--- nome e posição da barra de lançamento (para o /bugiganga ataque)
+-- nome e posição da barra de lançamento (para o /engenhoca ataque)
 local function CastBarInfo()
 	local bar = CastBar()
 	if not bar then return "nenhuma" end
@@ -1030,7 +1030,7 @@ local function MeasureLag()
 end
 
 local function ShowLag(isChannel)
-	if db.castbar == "tio" then return end -- (a da Bugiganga tem os dela)
+	if db.castbar == "tio" then return end -- (a da Engenhoca tem os dela)
 	local bar = GameCastBar()
 	if not (db.lag and bar and lagFrame) then return end
 	local ok, name, startMS, endMS, _
@@ -1350,7 +1350,7 @@ function NS.ApplyBarScale()
 end
 
 -- botão de teste: as duas barras por uns 6 s, por cima de tudo (a janela
--- da Bugiganga pode estar na frente da barra de lançamento): a de ataque no
+-- da Engenhoca pode estar na frente da barra de lançamento): a de ataque no
 -- ritmo da sua arma, com a moldura dourada piscando, e a de lançamento de
 -- mentira com o atraso e o tempo
 function NS.TestSwing()
@@ -1513,7 +1513,7 @@ local function BuildSwing()
 end
 
 ------------------------------------------------------------------------
--- Barra de lançamento da Bugiganga (opção "da Bugiganga"; a do jogo some
+-- Barra de lançamento da Engenhoca (opção "da Engenhoca"; a do jogo some
 -- enquanto ela estiver escolhida e volta ao escolher "do jogo").
 -- O seu lançamento: ícone, nome, faísca, cores (lançando laranja,
 -- canalizando verde, terminou verde, falhou/interrompido vermelho), a
@@ -1857,7 +1857,7 @@ end
 
 local function BuildCast()
 	if myHold then return end
-	myHold = CreateFrame("Frame", "BugigangaCastBar", UIParent)
+	myHold = CreateFrame("Frame", "EngenhocaCastBar", UIParent)
 	myHold:SetFrameStrata("MEDIUM")
 	myHold:SetMovable(true)
 	myHold:SetClampedToScreen(true)
@@ -1969,7 +1969,7 @@ local function BuildCast()
 	NS.LayoutCast()
 end
 
--- "Barra de lançamento: do jogo / da Bugiganga"
+-- "Barra de lançamento: do jogo / da Engenhoca"
 function NS.ApplyCastbar()
 	if not db then return end
 	if IsTio() then
@@ -1996,7 +1996,7 @@ function NS.ResetCastPos()
 end
 
 
--- /bugiganga ataque: o que o jogo está mandando (para achar o problema)
+-- /engenhoca ataque: o que o jogo está mandando (para achar o problema)
 local function SwingReport()
 	Print(L.DIAG_SWING)
 	local function V(v)
@@ -2233,7 +2233,7 @@ end
 NS.ShowPage = ShowPage
 
 local function BuildWindow()
-	win = CreateFrame("Frame", "BugigangaMenu", UIParent)
+	win = CreateFrame("Frame", "EngenhocaMenu", UIParent)
 	win:SetSize(WIN_W, WIN_H)
 	win:SetPoint("CENTER")
 	win:SetFrameStrata("DIALOG")
@@ -2244,7 +2244,7 @@ local function BuildWindow()
 	win:SetScript("OnDragStart", win.StartMoving)
 	win:SetScript("OnDragStop", win.StopMovingOrSizing)
 	win:Hide()
-	tinsert(UISpecialFrames, "BugigangaMenu") -- Esc fecha
+	tinsert(UISpecialFrames, "EngenhocaMenu") -- Esc fecha
 
 	UI.Shadow(win)
 	local edge = Tex(win, "BACKGROUND", { 0, 0, 0, 1 })
@@ -2481,7 +2481,7 @@ local function BuildWindow()
 	local foot = Label(win, L.FOOT, "GameFontHighlightSmall", C.muted)
 	foot:SetPoint("BOTTOMLEFT", 18, 14)
 	foot:SetPoint("RIGHT", win, "LEFT", SIDE_W - 14, 0)
-	-- mover as peças da Bugiganga na tela (modo de edição)
+	-- mover as peças da Engenhoca na tela (modo de edição)
 	local edit = Button(win, SIDE_W - 36, 26, L.EDIT_BTN)
 	edit:SetPoint("BOTTOMLEFT", 18, 34)
 	edit:SetScript("OnClick", function() if NS.Movers then NS.Movers.Start() end end)
@@ -2830,7 +2830,7 @@ local function CastPreview(card)
 	spell:SetFont(PERF_FONT, 9, "OUTLINE")
 	spell:SetPoint("LEFT", 3, 0)
 	spell:SetText(L.PV_SPELL)
-	-- só na barra da Bugiganga: ícone à esquerda, moldura e a linha da recarga global
+	-- só na barra da Engenhoca: ícone à esquerda, moldura e a linha da recarga global
 	local iconF = CreateFrame("Frame", nil, p)
 	iconF:SetPoint("RIGHT", bar, "LEFT", -3, 0)
 	Tex(iconF, "BACKGROUND", { 0, 0, 0, 1 }):SetAllPoints()
@@ -2893,7 +2893,7 @@ local function CastPreview(card)
 			sw:SetShown(db.swing and true or false)
 			local tio = db.castbar == "tio"
 			test:SetShown((db.swing or db.lag or tio) and true or false)
-			-- a da Bugiganga: mais alta, com ícone, moldura e a recarga global
+			-- a da Engenhoca: mais alta, com ícone, moldura e a recarga global
 			local h = tio and 16 or 12
 			bar:SetHeight(h)
 			bar:SetWidth(tio and (W - h - 3) or W)
@@ -3118,7 +3118,7 @@ do
 	end)
 end
 
--- /bugiganga voo: o que o jogo responde sobre o botão de sair do voo e a barra de posturas
+-- /engenhoca voo: o que o jogo responde sobre o botão de sair do voo e a barra de posturas
 local function LeaveReport()
 	NS.Print("Botão de sair do voo e barra de posturas:")
 	print("   opção ligada: " .. tostring(db and db.leaveBeside))
@@ -3228,7 +3228,7 @@ NS.AddPage({
 		PerfPreview(perfCard)
 
 		local cast = CardAt(body, L.SEC_CAST, -150, 172)
-		-- qual barra de lançamento: a do jogo ou a da Bugiganga
+		-- qual barra de lançamento: a do jogo ou a da Engenhoca
 		UI.Label(cast, L.CAST_KIND, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -42)
 		UI.Chips(cast, 92, -34, 118, { { "game", L.CAST_GAME }, { "tio", L.CAST_TIO } },
 			function() return db.castbar or "game" end,
@@ -3245,12 +3245,12 @@ NS.AddPage({
 			NS.ApplyBarScale()
 			NS.Refresh()
 		end)
-		-- moldura para arrastar a barra da Bugiganga (aba aberta + posição destravada)
+		-- moldura para arrastar a barra da Engenhoca (aba aberta + posição destravada)
 		Track({ Update = function() if NS.CastPlaceholder then NS.CastPlaceholder(true) end end })
 		CastPreview(cast)
 
 		local pos = CardAt(body, L.BUTTON, -332, 112)
-		-- onde fica o ícone da Bugiganga (também está no botão de addons do minimapa)
+		-- onde fica o ícone da Engenhoca (também está no botão de addons do minimapa)
 		UI.Label(pos, L.ICON_AT, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -42)
 		UI.Chips(pos, 70, -34, 118, { { "map", L.ICON_MAP }, { "float", L.ICON_FLOAT }, { "both", L.ICON_BOTH } },
 			function() return db.iconAt or "map" end,
@@ -3285,8 +3285,8 @@ NS.AddPage({
 
 (function()
 ------------------------------------------------------------------------
--- Modo de edição: mover as peças da Bugiganga na tela
--- Um botão (rodapé do menu lateral, /bugiganga mover) e cada peça ganha uma
+-- Modo de edição: mover as peças da Engenhoca na tela
+-- Um botão (rodapé do menu lateral, /engenhoca mover) e cada peça ganha uma
 -- moldura dourada com o nome. Arrastar = a peça anda junto, na hora;
 -- clique direito = aquela peça volta ao padrão. Barrinha no topo: Linhas
 -- (grade para alinhar; ligadas, a peça encaixa na grade ao soltar), Voltar
@@ -3437,7 +3437,7 @@ end
 -- grade: linhas finas a cada 32 px e a cruz do centro em dourado
 local function BuildGrid()
 	if grid then return grid end
-	grid = CreateFrame("Frame", "BugigangaEditGrid", UIParent)
+	grid = CreateFrame("Frame", "EngenhocaEditGrid", UIParent)
 	grid:SetAllPoints(UIParent)
 	grid:SetFrameStrata("FULLSCREEN")
 	grid:EnableMouse(false)
@@ -3489,7 +3489,7 @@ function Movers.ResetAll()
 end
 
 local function BuildBar()
-	editBar = CreateFrame("Frame", "BugigangaEditBar", UIParent)
+	editBar = CreateFrame("Frame", "EngenhocaEditBar", UIParent)
 	editBar:SetFrameStrata("FULLSCREEN_DIALOG")
 	editBar:SetFrameLevel(60)
 	editBar:SetSize(700, 62)
@@ -3516,7 +3516,7 @@ local function BuildBar()
 	editBar:Hide()
 	-- Esc fecha (e sai do modo)
 	editBar:SetScript("OnHide", function() if editing then Movers.Stop() end end)
-	tinsert(UISpecialFrames, "BugigangaEditBar")
+	tinsert(UISpecialFrames, "EngenhocaEditBar")
 end
 
 function Movers.Start()
@@ -3528,7 +3528,7 @@ function Movers.Start()
 	if editing and editBar and editBar:IsShown() then return true end
 	if not editing then reopenWin = false end -- (entrando de novo: guarda se a janela estava aberta)
 	editing = true
-	local win = _G.BugigangaMenu
+	local win = _G.EngenhocaMenu
 	if win and win:IsShown() then
 		reopenWin = true
 		win:Hide()
@@ -3587,7 +3587,7 @@ NS.Slash.editar = NS.Slash.mover
 NS.Slash.move = NS.Slash.mover
 
 ------------------------------------------------------------------------
--- Peças desta parte da Bugiganga
+-- Peças desta parte da Engenhoca
 ------------------------------------------------------------------------
 Movers.Register({
 	key = "perf", name = L.MV_PERF, order = 10,
@@ -3895,9 +3895,9 @@ ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(self, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON then
-		local fresh = BugigangaDB == nil
-		BugigangaDB = BugigangaDB or {}
-		db = BugigangaDB
+		local fresh = EngenhocaDB == nil
+		EngenhocaDB = EngenhocaDB or {}
+		db = EngenhocaDB
 		CopyDefaults(DEFAULTS, db)
 		NS.db = db
 		-- instalou agora: começa igual ao jogo, e o guia abre no primeiro login
@@ -4423,7 +4423,7 @@ NS.AddPage({
 			if InCombatLockdown and InCombatLockdown() then Print(L.CB_COMBAT) return end
 			local m = rawget(_G, "EditModeManagerFrame")
 			if not m then return end
-			local win = rawget(_G, "BugigangaMenu")
+			local win = rawget(_G, "EngenhocaMenu")
 			if win and win:IsShown() then win:Hide() end
 			if ShowUIPanel then pcall(ShowUIPanel, m) else pcall(m.Show, m) end
 		end)
@@ -4434,7 +4434,7 @@ NS.AddPage({
 	end,
 })
 
--- /bugiganga barras: onde cada barra está e o que a Bugiganga guardou
+-- /engenhoca barras: onde cada barra está e o que a Engenhoca guardou
 NS.Slash = NS.Slash or {}
 NS.Slash.barras = function()
 	Print("Barras da classe:")
@@ -4767,11 +4767,9 @@ NS.AddPage({
 })
 end
 
-SLASH_BUGIGANGA1 = "/bugiganga"
-SLASH_BUGIGANGA2 = "/bgg"
-SLASH_BUGIGANGA3 = "/tiolite" -- (nome antigo, para quem já tinha costume)
-SLASH_BUGIGANGA4 = "/engenhoca" -- (o nome que aparece desde a 1.70; a pasta continua Bugiganga)
-SlashCmdList["BUGIGANGA"] = function(msg)
+SLASH_ENGENHOCA1 = "/engenhoca"
+SLASH_ENGENHOCA2 = "/eng"
+SlashCmdList["ENGENHOCA"] = function(msg)
 	msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
 	if msg ~= "" and NS.Slash and NS.Slash[msg] then
 		NS.Slash[msg]()

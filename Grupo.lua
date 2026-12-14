@@ -1,6 +1,6 @@
--- Bugiganga - Quadros de grupo da Bugiganga (só grupo de 5: você + 4)
--- Opção da aba Quadros > Grupo: "Quadros de grupo: do jogo / da Bugiganga".
--- Da Bugiganga: os quadros de grupo do jogo saem (só fora de combate) e
+-- Engenhoca - Quadros de grupo da Engenhoca (só grupo de 5: você + 4)
+-- Opção da aba Quadros > Grupo: "Quadros de grupo: do jogo / da Engenhoca".
+-- Da Engenhoca: os quadros de grupo do jogo saem (só fora de combate) e
 -- aparecem os nossos, no estilo HealBot/HealForever: barras lado a lado no
 -- meio da tela, embaixo, com nome, vida (%), mana só de quem usa mana,
 -- apagado fora de alcance, morto/desconectado e borda no seu alvo. Os
@@ -19,7 +19,7 @@ local G = {}
 NS.Grupo = G
 
 NS.DEFAULTS.party = {
-	kind = "game",  -- "game" = quadros do jogo | "tio" = quadros da Bugiganga
+	kind = "game",  -- "game" = quadros do jogo | "tio" = quadros da Engenhoca
 	when = "group", -- "group" = sempre em grupo | "heal" = só com especialização de cura
 	width = 110,
 	height = 42,
@@ -656,7 +656,7 @@ local function Pos()
 end
 
 local function NewButton(i)
-	local b = CreateFrame("Button", "BugigangaPartyButton" .. i, anchor, "SecureUnitButtonTemplate")
+	local b = CreateFrame("Button", "EngenhocaPartyButton" .. i, anchor, "SecureUnitButtonTemplate")
 	b:RegisterForClicks("AnyUp")
 	b:SetAttribute("useOnKeyDown", false) -- (o cliente age no "apertar"; sem isto o clique não faz nada)
 	b:SetAttribute("unit", UNITS[i])
@@ -724,7 +724,7 @@ G.Order = Order
 
 local function Build()
 	if anchor or Locked() then return anchor ~= nil end
-	anchor = CreateFrame("Frame", "BugigangaPartyFrame", UIParent, "SecureHandlerStateTemplate")
+	anchor = CreateFrame("Frame", "EngenhocaPartyFrame", UIParent, "SecureHandlerStateTemplate")
 	anchor:SetFrameStrata("MEDIUM")
 	for i = 1, #UNITS do buttons[i] = NewButton(i) end
 	-- os cliques da aba Cliques valem nos nossos botões também
@@ -792,7 +792,7 @@ end
 local combatBox
 local function CombatBox()
 	if combatBox then return combatBox end
-	combatBox = CreateFrame("Frame", "BugigangaGamePartyBox", UIParent, "SecureHandlerStateTemplate")
+	combatBox = CreateFrame("Frame", "EngenhocaGamePartyBox", UIParent, "SecureHandlerStateTemplate")
 	combatBox:SetAllPoints(UIParent)
 	if RegisterStateDriver then RegisterStateDriver(combatBox, "visibility", "[combat] hide; show") end
 	return combatBox
@@ -807,11 +807,11 @@ local function Stash(f, mode)
 	local cur = f:GetParent()
 	if want then
 		if cur == want then return end
-		if cur ~= hider and cur ~= combatBox then f.bugigangaParent = cur end
+		if cur ~= hider and cur ~= combatBox then f.engenhocaParent = cur end
 		pcall(f.SetParent, f, want)
-	elseif (cur == hider or (combatBox and cur == combatBox)) and f.bugigangaParent then
-		pcall(f.SetParent, f, f.bugigangaParent)
-		f.bugigangaParent = nil
+	elseif (cur == hider or (combatBox and cur == combatBox)) and f.engenhocaParent then
+		pcall(f.SetParent, f, f.engenhocaParent)
+		f.engenhocaParent = nil
 	end
 end
 G.Stash = Stash
@@ -961,7 +961,7 @@ end
 
 local function BuildMover()
 	if mover then return end
-	mover = CreateFrame("Frame", "BugigangaPartyMover", UIParent)
+	mover = CreateFrame("Frame", "EngenhocaPartyMover", UIParent)
 	mover:SetFrameStrata("HIGH")
 	mover:SetMovable(true)
 	mover:EnableMouse(true)
@@ -1005,7 +1005,7 @@ end
 
 -- Um quadro de mentira no jeito escolhido:
 --   do jogo    = estilo raide do jogo: verde, só o nome (sem %), sem mana;
---   da Bugiganga = cor da classe, % de vida, mana só de quem usa.
+--   da Engenhoca = cor da classe, % de vida, mana só de quem usa.
 local GAME_GREEN = { 0.0, 0.78, 0.0 }
 local function PaintFake(f, fk, i, game)
 	LayoutBars(f, (not game) and fk.mana)
@@ -1041,7 +1041,7 @@ local function PaintFake(f, fk, i, game)
 	f.targetFrame:SetShown(i == 3)
 	-- o tanque do exemplo está com a ameaça (contorno vermelho)
 	if f.aggroFrame then f.aggroFrame:SetShown(not game and D().aggro and fk.role == "TANK" and not fk.dead) end
-	-- cura chegando e debuff que você tira (só no jeito da Bugiganga)
+	-- cura chegando e debuff que você tira (só no jeito da Engenhoca)
 	local ours = not game and not fk.dead
 	f.incMine:SetValue(ours and fk.inc or 0)
 	f.incAll:SetValue(ours and (fk.incAll or fk.inc) or 0)
@@ -1281,7 +1281,7 @@ NS.AddPage({
 		ChipRow(card, -36, L.PARTY_KIND, 130, { { "game", L.PARTY_KIND_GAME }, { "tio", L.PARTY_KIND_TIO } }, "kind")
 		ChipRow(card, -68, L.PARTY_WHEN, 108, { { "always", L.PARTY_WHEN_ALWAYS }, { "group", L.PARTY_WHEN_GROUP },
 			{ "heal", L.PARTY_WHEN_HEAL } }, "when")
-		-- cor da barra de vida (só nos quadros da Bugiganga)
+		-- cor da barra de vida (só nos quadros da Engenhoca)
 		local colorLabel = UI.Label(card, L.PARTY_COLOR, "GameFontHighlightSmall", C.muted)
 		colorLabel:SetPoint("TOPLEFT", 14, -108)
 		local function Picker()

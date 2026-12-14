@@ -1,4 +1,4 @@
--- Bugiganga - Automação
+-- Engenhoca - Automação
 -- Missões (aceitar e entregar), conversa rápida com Alt, aceitar
 -- ressurreição, reparar e vender lixo no vendedor.
 -- * Shift segurado ao falar com o NPC: não faz nada (você decide).
@@ -44,7 +44,7 @@ local function Money(v)
 	return tostring(v)
 end
 
--- opção da Bugiganga -> opção equivalente do Leatrix Plus
+-- opção da Engenhoca -> opção equivalente do Leatrix Plus
 local LEATRIX = {
 	quests = "AutomateQuests", gossip = "AutomateGossip", res = "AutoAcceptRes",
 	repair = "AutoRepairGear", junk = "AutoSellJunk",
@@ -395,7 +395,7 @@ end)
 ------------------------------------------------------------------------
 local NAMES = { quests = "A_QUESTS", gossip = "A_GOSSIP", res = "A_RES", repair = "A_REPAIR", junk = "A_JUNK" }
 
--- o que o Leatrix Plus ainda está fazendo no lugar da Bugiganga
+-- o que o Leatrix Plus ainda está fazendo no lugar da Engenhoca
 function Auto.LeatrixList()
 	local list = {}
 	for _, k in ipairs({ "quests", "gossip", "res", "repair", "junk" }) do

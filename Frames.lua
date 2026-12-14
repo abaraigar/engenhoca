@@ -1,4 +1,4 @@
--- Bugiganga - Quadros
+-- Engenhoca - Quadros
 -- * Cor da classe nos quadros do jogo: fundo do nome e borda (com o anel do
 --   retrato) do jogador, do alvo e do foco. Alvo/foco só quando é jogador.
 -- * Quadro do topo (placar de PvP, objetivos): fica fixo onde você deixar.
@@ -378,7 +378,7 @@ end
 -- Placas dos monstros: buffs em cima, debuffs embaixo
 -- As listas de buffs e de debuffs são as do próprio jogo (conteúdo, tempo,
 -- borda). O jogo põe os debuffs acima do nome e os buffs ao lado da barra;
--- a Bugiganga só muda o LUGAR delas, logo depois que o jogo arruma a placa
+-- a Engenhoca só muda o LUGAR delas, logo depois que o jogo arruma a placa
 -- (UpdateAnchors): buffs acima do nome, debuffs abaixo da barra de
 -- lançamento (lugar fixo: não pula quando o monstro começa a lançar).
 -- As placas não são quadros protegidos: vale em combate também.
@@ -400,11 +400,11 @@ local function NativeAuraBits()
 	end
 end
 
-local npLast = "nenhuma placa arrumada ainda" -- para o /bugiganga placas
+local npLast = "nenhuma placa arrumada ainda" -- para o /engenhoca placas
 local raidMoved = setmetatable({}, { __mode = "k" }) -- marcas de raide que mudamos de lugar
 
 -- Números do tempo: o jogo põe a aura no ícone e decide (só até 1 min);
--- logo depois a Bugiganga aplica a escolha (mostrar sempre / esconder).
+-- logo depois a Engenhoca aplica a escolha (mostrar sempre / esconder).
 local function TimeAfter(item)
 	if not (NS.db and F().npSplit) then return end
 	local cd = T(item.Cooldown)
@@ -1117,7 +1117,7 @@ local function BuildInspect()
 	local f = rawget(_G, "InspectFrame")
 	if not f or inspBtn then return end
 	-- a aba "Atributos" (como as do jogo, embaixo delas)
-	inspBtn = CreateFrame("Button", "BugigangaInspectTab", f)
+	inspBtn = CreateFrame("Button", "EngenhocaInspectTab", f)
 	Frames.InspectButton = inspBtn -- (para o teste)
 	inspBtn:SetSize(40, 40)
 	inspBtn.plain = CreateFrame("Frame", nil, inspBtn)
@@ -1149,7 +1149,7 @@ local function BuildInspect()
 	end)
 	inspBtn:SetScript("OnLeave", function(self) self.hl:Hide() GameTooltip:Hide() end)
 	-- o painel, à direita (depois das abas)
-	local p = CreateFrame("Frame", "BugigangaInspectStats", f)
+	local p = CreateFrame("Frame", "EngenhocaInspectStats", f)
 	inspPanel = p
 	p:SetSize(260, 300)
 	p:SetFrameStrata("HIGH")
@@ -1545,13 +1545,13 @@ local function CountdownOff()
 end
 
 -- modo das placas: "game" (o jogo, sem mexer) | "split" (as do jogo,
--- arrumadas) | "tio" (as da Bugiganga). Guarda nos campos de sempre.
+-- arrumadas) | "tio" (as da Engenhoca). Guarda nos campos de sempre.
 local function NpMode()
 	if not F().npSplit then return "game" end
 	return F().npKind == "tio" and "tio" or "split"
 end
 
--- muda qualquer opção da aba: placas do jogo e as da Bugiganga se refazem
+-- muda qualquer opção da aba: placas do jogo e as da Engenhoca se refazem
 local function PlatesChanged()
 	if NS.Placas then NS.Placas.Apply() end
 	Frames.ApplyPlates()
@@ -1802,8 +1802,8 @@ NS.AddPage({
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", desc = L.NP_DESC,
 	build = function(body)
 		-- Um cartão só, com o exemplo alto à direita. À esquerda, três blocos
-		-- com título: Placa -> Auras -> Barra da Bugiganga (este só aparece com
-		-- "Da Bugiganga"). As linhas que não valem somem e as de baixo sobem.
+		-- com título: Placa -> Auras -> Barra da Engenhoca (este só aparece com
+		-- "Da Engenhoca"). As linhas que não valem somem e as de baixo sobem.
 		local card = NS.CardAt(body, L.SEC_NP, 0, 464)
 		local list = {}
 		local function Add(frame, h, shown)
@@ -1912,7 +1912,7 @@ NS.AddPage({
 		cdNote:SetPoint("RIGHT", cdOn, "LEFT", -8, 0)
 		Add(cdRow, 30, function() return notGame() and F().npTime ~= false and CountdownOff() end)
 
-		-- Barra da Bugiganga (só com "Da Bugiganga")
+		-- Barra da Engenhoca (só com "Da Engenhoca")
 		Add(Section(L.SEC_NP_TIO), 20, isTio)
 		local function Dim(label, key, min, max)
 			return UI.Slider(card, label, min, max, 2,
@@ -2047,7 +2047,7 @@ NS.AddPage({
 })
 
 ------------------------------------------------------------------------
--- /bugiganga mapa: o que o próprio jogo sabe do mapa atual (entradas de
+-- /engenhoca mapa: o que o próprio jogo sabe do mapa atual (entradas de
 -- masmorra, saídas de zona, pontos de voo). Só mostra; não mexe em nada.
 ------------------------------------------------------------------------
 local function MapReport()
@@ -2091,7 +2091,7 @@ local function MapReport()
 	print("   showDungeonEntrancesOnMap = " .. tostring(cv))
 end
 NS.Slash = NS.Slash or {}
--- /bugiganga placas: o que a Bugiganga enxerga nas placas dos monstros
+-- /engenhoca placas: o que a Engenhoca enxerga nas placas dos monstros
 local function PlatesReport()
 	NS.Print(L.DIAG_NP)
 	print("   opção ligada: " .. tostring(F().npSplit == true))

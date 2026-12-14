@@ -5,7 +5,7 @@ Só a primeira vez dá trabalho. Depois, cada versão nova é: mudar o número, 
 ## Já pronto (é só usar)
 
 - **Logo do projeto:** `logo.png` (na pasta do projeto) (512x512, desenho próprio, sem arte da Blizzard).
-- **Zip de teste / envio manual:** `.release/Bugiganga-1.0.0.zip` (o mesmo conteúdo que o GitHub vai mandar: 37 arquivos, ~2 MB).
+- **Zip de teste / envio manual:** `.release/Engenhoca-1.0.0.zip` (o mesmo conteúdo que o GitHub vai mandar: 37 arquivos, ~2 MB).
 - **Traduções:** os 2135 textos existem em português, inglês e espanhol.
 
 ### Textos para colar no CurseForge
@@ -36,7 +36,7 @@ Só a primeira vez dá trabalho. Depois, cada versão nova é: mudar o número, 
 4. Anote o **Project ID** (aparece na página do projeto, em "About Project").
 
 ### 2. Colocar o Project ID no addon
-No `Bugiganga.toc`, logo abaixo de `## X-License`, acrescente a linha:
+No `Engenhoca.toc`, logo abaixo de `## X-License`, acrescente a linha:
 
     ## X-Curse-Project-ID: 123456
 
@@ -58,13 +58,13 @@ Em https://legacy.curseforge.com/account/api-tokens (ou em *Account > API Tokens
     git tag v1.0.0
     git push origin v1.0.0
 
-O GitHub (aba *Actions*) empacota a pasta `Bugiganga`, sem README, PUBLICAR e ferramentas, e manda para o CurseForge. Em poucos minutos a versão aparece lá.
+O GitHub (aba *Actions*) empacota a pasta `Engenhoca`, sem README, PUBLICAR e ferramentas, e manda para o CurseForge. Em poucos minutos a versão aparece lá.
 
 Na primeira vez, confira no CurseForge se a versão do jogo saiu como **WoW Forever** (Interface 16001). Se não saiu, ajuste à mão nessa primeira versão.
 
 ## Cada versão nova
 
-1. Mude a versão nos dois lugares: `## Version` no `Bugiganga.toc` e `NS.VERSION` no `Bugiganga.lua`.
+1. Mude a versão nos dois lugares: `## Version` no `Engenhoca.toc` e `NS.VERSION` no `Engenhoca.lua`.
 2. Escreva o que mudou no `CHANGELOG.md` (vai para a página da versão no CurseForge).
 3. Faça o commit e crie a tag com o mesmo número:
 
@@ -76,4 +76,4 @@ Na primeira vez, confira no CurseForge se a versão do jogo saiu como **WoW Fore
 Tags com `-beta` ou `-alpha` no nome (ex.: `v1.1.0-beta1`) saem como beta/alpha no CurseForge.
 
 ## Sem GitHub (manual)
-Zipe a pasta do addon com o nome `Bugiganga` dentro do zip, sem `README.md`, `PUBLICAR.md`, `ferramentas`, `.github` e `.git`, e envie em *Upload File* na página do projeto.
+Zipe a pasta do addon com o nome `Engenhoca` dentro do zip, sem `README.md`, `PUBLICAR.md`, `ferramentas`, `.github` e `.git`, e envie em *Upload File* na página do projeto.

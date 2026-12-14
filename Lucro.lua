@@ -1,9 +1,9 @@
--- Bugiganga - Patrimônio (aba "Lucro" por dentro): tudo o que você tem
+-- Engenhoca - Patrimônio (aba "Lucro" por dentro): tudo o que você tem
 -- (bolsas + banco) e quanto dá vendendo cada coisa do melhor jeito (leilão
 -- sem a taxa, ou comerciante). A etiqueta escolhe Guardar / Leiloar /
 -- Vender, e "Anunciar próximo" põe no leilão o que está para Leiloar.
 -- Aba na janela do leilão. O banco só dá para ler com ele aberto: a
--- Bugiganga guarda uma foto dele (por personagem) cada vez que você abre.
+-- Engenhoca guarda uma foto dele (por personagem) cada vez que você abre.
 local _, NS = ...
 local L, C, UI = NS.L, NS.C, NS.UI
 local AH = NS.Leilao
@@ -102,7 +102,7 @@ function LU.SaveBank()
 end
 -- etiqueta: o 1º clique marca Leiloar; depois Vender, Guardar, Leiloar...
 -- (ligado a você: Vender / Guardar). Direito: volta ao automático (a
--- sugestão da Bugiganga). Vale para o item em todos os personagens.
+-- sugestão da Engenhoca). Vale para o item em todos os personagens.
 function LU.CycleRule(g, reset)
 	local d = D()
 	d.rules = type(d.rules) == "table" and d.rules or {}
@@ -705,7 +705,7 @@ end
 
 local function Build()
 	if panel then return panel end
-	panel = CreateFrame("Frame", "BugigangaLucro", holder)
+	panel = CreateFrame("Frame", "EngenhocaLucro", holder)
 	panel:SetAllPoints(holder)
 	panel:Hide()
 	panel.rows = {}

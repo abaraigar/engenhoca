@@ -1,7 +1,7 @@
--- Bugiganga - Missões
+-- Engenhoca - Missões
 -- Aba "Missões" (dentro do grupo Mapa), três coisas simples:
 --   * ícone de missão na placa do monstro (espadinhas = matar, sacolinha =
---     pegar item, com o progresso "3/8"), nas placas do jogo e nas da Bugiganga;
+--     pegar item, com o progresso "3/8"), nas placas do jogo e nas da Engenhoca;
 --   * atalho para a opção do Questie "só as missões da zona atual";
 --   * a seta NATIVA do jogo (super tracking): desligada, a missão que você
 --     escolher, ou a mais perto sozinha.
@@ -202,7 +202,7 @@ Q.GameUnitQuest = GameUnitQuest
 Q.GetUnitQuest = GetUnitQuest
 
 ------------------------------------------------------------------------
--- Ícone na placa (as do jogo e as da Bugiganga)
+-- Ícone na placa (as do jogo e as da Engenhoca)
 ------------------------------------------------------------------------
 local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 local icons = setmetatable({}, { __mode = "k" }) -- placa -> nosso ícone
@@ -237,7 +237,7 @@ end
 -- os debuffs do jogo ficam acima do nome à esquerda, então vai à direita.
 local function Anchor(q, plate)
 	local f = NS.db.frames
-	local root = rawget(plate, "BugigangaPlate")
+	local root = rawget(plate, "EngenhocaPlate")
 	local ours = T(root) and root:IsShown() and NS.Placas and NS.Placas.On and NS.Placas.On()
 	local name, bar, raid
 	if ours then
@@ -257,8 +257,8 @@ local function Anchor(q, plate)
 	if D().iconPos ~= "above" and bar then
 		q:ClearAllPoints()
 		q.text:ClearAllPoints()
-		-- a marca de raide sobe para cima da placa quando a Bugiganga arruma a
-		-- placa (da Bugiganga, ou do jogo com a divisão ligada); senão ela fica
+		-- a marca de raide sobe para cima da placa quando a Engenhoca arruma a
+		-- placa (da Engenhoca, ou do jogo com a divisão ligada); senão ela fica
 		-- à esquerda da barra e o ícone vai para o lado dela
 		local raidLeft = not (ours or f.npSplit == true)
 		local rel = bar
@@ -416,9 +416,9 @@ end
 ------------------------------------------------------------------------
 -- Seta da missão (a do próprio jogo: C_SuperTrack)
 ------------------------------------------------------------------------
-local ourSet = nil       -- última missão que a Bugiganga apontou
+local ourSet = nil       -- última missão que a Engenhoca apontou
 local pauseUntil = 0     -- "A mais perto": você escolheu outra na mão
-local PAUSE = 60         -- ... então a Bugiganga espera 1 minuto
+local PAUSE = 60         -- ... então a Engenhoca espera 1 minuto
 local NEAR_EVERY = 3     -- confere a mais perto a cada 3 s
 local NEAR_GAIN = 0.6    -- só troca se a nova estiver bem mais perto (60% da distância²)
 
@@ -519,7 +519,7 @@ function Q.ApplyArrow(why)
 	if not NS.db then return end
 	local mode = D().arrow
 	if mode == "off" then
-		-- desligou agora: tira a missão que a Bugiganga tinha escolhido. Depois
+		-- desligou agora: tira a missão que a Engenhoca tinha escolhido. Depois
 		-- disso não mexe mais: a missão que VOCÊ escolher fica escolhida.
 		if why == "mode" and Current() then Clear() end
 	elseif mode == "pick" then
@@ -550,16 +550,16 @@ local function OnSuperTrackChanged()
 	local mode = NS.db and D().arrow
 	local cur = Current()
 	if mode == "near" then
-		-- não fomos nós: você escolheu na mão; a Bugiganga espera um pouco
+		-- não fomos nós: você escolheu na mão; a Engenhoca espera um pouco
 		if cur and cur ~= ourSet then pauseUntil = GetTime() + PAUSE end
 	end
 end
 
 ------------------------------------------------------------------------
--- Seta da Bugiganga (quando a do jogo não aparece)
+-- Seta da Engenhoca (quando a do jogo não aparece)
 -- A seta na tela do jogo só existe quando ele sabe "navegar" até a missão
 -- (C_Navigation); no Forever, nas missões clássicas, muitas vezes não sabe.
--- Aí a Bugiganga mostra a dele, acima do personagem: aponta para a missão
+-- Aí a Engenhoca mostra a dele, acima do personagem: aponta para a missão
 -- escolhida (onde o próprio jogo marca a missão no mapa) com a distância.
 -- Conta: posição sua e da missão no mundo + para onde você está virado.
 -- Em masmorra, sem posição ou com valor escondido: some (falha quieta).
@@ -599,7 +599,7 @@ function Q.ResetArrow()
 	if NS.Travel and NS.Travel.PlaceArrow then NS.Travel.PlaceArrow() end
 end
 
-local ARROW_TEX = "Interface\\AddOns\\Bugiganga\\Media\\NavArrow"
+local ARROW_TEX = "Interface\\AddOns\\Engenhoca\\Media\\NavArrow"
 local arrowF
 local arrowWhy = "ainda não conferiu"
 
@@ -794,7 +794,7 @@ end
 
 local function ArrowFrame()
 	if arrowF then return arrowF end
-	arrowF = CreateFrame("Frame", "BugigangaQuestArrow", UIParent)
+	arrowF = CreateFrame("Frame", "EngenhocaQuestArrow", UIParent)
 	arrowF:SetSize(56, 56)
 	arrowF:SetFrameStrata("MEDIUM")
 	arrowF.tex = arrowF:CreateTexture(nil, "ARTWORK")
@@ -869,7 +869,7 @@ local function ArrowFrame()
 			return
 		end
 		self.step:SetText(step or "")
-		arrowWhy = step and ("mostrando a seta da Bugiganga: " .. step) or "mostrando a seta da Bugiganga"
+		arrowWhy = step and ("mostrando a seta da Engenhoca: " .. step) or "mostrando a seta da Engenhoca"
 		self.tex:SetAlpha(1)
 		pcall(self.tex.SetRotation, self.tex, rot)
 		local a = math.abs(((rot + math.pi) % (2 * math.pi)) - math.pi)
@@ -925,7 +925,7 @@ end)
 
 ------------------------------------------------------------------------
 -- Item da missão na lista do Questie: maior e brilhando quando dá para
--- usar. Os botões são do Questie (Questie_ItemButton1, 2...): a Bugiganga
+-- usar. Os botões são do Questie (Questie_ItemButton1, 2...): a Engenhoca
 -- só muda o tamanho (fora de combate: são botões seguros) e acende o
 -- brilho do próprio jogo. "Dá para usar" = pronto (sem recarga) e o seu
 -- alvo está ao alcance do item; se o item não usa alvo, você está perto do
@@ -1135,10 +1135,10 @@ local function UseButton()
 	if useBtn then return useBtn end
 	-- o porta-botão some sozinho em combate (o jogo cuida: "[combat] hide"):
 	-- assim o botão nunca fica parado na tela durante a luta
-	local holder = CreateFrame("Frame", "BugigangaUseItemHolder", UIParent, "SecureHandlerStateTemplate")
+	local holder = CreateFrame("Frame", "EngenhocaUseItemHolder", UIParent, "SecureHandlerStateTemplate")
 	holder:SetAllPoints(UIParent)
 	if RegisterStateDriver then pcall(RegisterStateDriver, holder, "visibility", "[combat] hide; show") end
-	local b = CreateFrame("Button", "BugigangaUseItem", holder, "SecureActionButtonTemplate")
+	local b = CreateFrame("Button", "EngenhocaUseItem", holder, "SecureActionButtonTemplate")
 	b:SetSize(52, 52)
 	b:SetFrameStrata("HIGH")
 	b:RegisterForClicks("AnyUp", "AnyDown")
@@ -1356,7 +1356,7 @@ itemTick:SetScript("OnUpdate", function(_, e)
 	end
 end)
 
--- /bugiganga seta: o que o jogo entrega para a seta
+-- /engenhoca seta: o que o jogo entrega para a seta
 local function ArrowReport()
 	NS.Print(L.DIAG_ARROW)
 	local id = Current()
@@ -1371,7 +1371,7 @@ local function ArrowReport()
 	local okF, facing = pcall(GetPlayerFacing)
 	print("   para onde você olha: " .. tostring(okF and (IsSecret(facing) and "(secreto)" or facing)))
 	local rot, dist, step = Bearing()
-	print("   seta da Bugiganga: " .. (rot and ("girar %.2f, %d m"):format(rot, dist) or tostring(dist)) .. (step and ("  |  passo: " .. step) or ""))
+	print("   seta da Engenhoca: " .. (rot and ("girar %.2f, %d m"):format(rot, dist) or tostring(dist)) .. (step and ("  |  passo: " .. step) or ""))
 	print("   agora: " .. arrowWhy)
 end
 NS.Slash = NS.Slash or {}
@@ -1393,7 +1393,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		local plate = PlateFor(unit)
 		if not plate then return end
 		UpdatePlate(plate, unit)
-		-- a placa da Bugiganga pode nascer logo depois deste aviso: ajeita o lugar
+		-- a placa da Engenhoca pode nascer logo depois deste aviso: ajeita o lugar
 		if C_Timer and C_Timer.After then
 			C_Timer.After(0, function()
 				local q = icons[plate]

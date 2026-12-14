@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.2
+
+- Clean package rename: the addon folder, manifest (`Engenhoca.toc`), SavedVariables (`EngenhocaDB`), internal frames, and slash commands (`/engenhoca`, `/eng`) are now fully unified under **Engenhoca**.
+
 ## 1.0.1
 
 - Combat text: the animated numbers are livelier (they pop in, hop, bounce or burst; crits burst huge, shake and flash; big hits come out bigger), a new "Bounce" motion, and four new fun fonts that also work for the game's own numbers.

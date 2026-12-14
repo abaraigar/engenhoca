@@ -231,7 +231,7 @@ G.ShowItem = function(item) if f then ShowItem(item) end end
 G.Shown = function() return shownItem end
 
 local function Build()
-	f = CreateFrame("Frame", "BugigangaGuide", UIParent)
+	f = CreateFrame("Frame", "EngenhocaGuide", UIParent)
 	f:SetSize(W, H)
 	f:SetPoint("CENTER", 0, 40)
 	f:SetFrameStrata("DIALOG")
@@ -243,7 +243,7 @@ local function Build()
 	f:SetScript("OnDragStop", f.StopMovingOrSizing)
 	UI.Shadow(f)
 	UI.Box(f, C.line, C.bg)
-	tinsert(UISpecialFrames, "BugigangaGuide") -- Esc fecha (= pular)
+	tinsert(UISpecialFrames, "EngenhocaGuide") -- Esc fecha (= pular)
 	f:SetScript("OnHide", function() if NS.db and NS.db.guide == "new" then NS.db.guide = "done" end end)
 
 	f.head = UI.Label(f, "", "GameFontNormal", C.gold)

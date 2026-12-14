@@ -1,7 +1,7 @@
--- Bugiganga - posições no mapa-múndi (dados)
+-- Engenhoca - posições no mapa-múndi (dados)
 -- Onde fica cada entrada de masmorra, saída de zona, ponto de voo, barco,
 -- portal e curandeiro espiritual. Posições tiradas da lista do Leatrix Maps
--- (só os dados; o desenho e o código da Bugiganga são próprios).
+-- (só os dados; o desenho e o código da Engenhoca são próprios).
 -- Arquivo gerado: não editar à mão.
 -- [mapa] = { { tipo, facção, x, y, nome EN, nome PT, nota EN, nota PT,
 --              nível mín., nível máx., giro da seta, mapa de destino }, ... }

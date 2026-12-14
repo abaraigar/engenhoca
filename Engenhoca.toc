@@ -5,17 +5,17 @@
 ## Notes-esES: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
 ## Notes-esMX: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
 ## Author: Tio Ed
-## Version: 1.0.1
+## Version: 1.0.2
 ## X-License: GPL-3.0
 ## X-Curse-Project-ID: 1872809
 ## IconTexture: Interface\Icons\Trade_Engineering
-## SavedVariables: BugigangaDB
-## AddonCompartmentFunc: Bugiganga_OnAddonCompartmentClick
-## AddonCompartmentFuncOnEnter: Bugiganga_OnAddonCompartmentEnter
-## AddonCompartmentFuncOnLeave: Bugiganga_OnAddonCompartmentLeave
+## SavedVariables: EngenhocaDB
+## AddonCompartmentFunc: Engenhoca_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: Engenhoca_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: Engenhoca_OnAddonCompartmentLeave
 
 Locale.lua
-Bugiganga.lua
+Engenhoca.lua
 Clicks.lua
 Macros.lua
 Auto.lua

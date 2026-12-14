@@ -183,7 +183,7 @@ local function CreateBackdrop()
 	if backdrop then return end
 	local cf = Anchor()
 	if not cf then return end
-	backdrop = CreateFrame("Frame", "BugigangaChatBackdrop", UIParent)
+	backdrop = CreateFrame("Frame", "EngenhocaChatBackdrop", UIParent)
 	backdrop:SetFrameStrata("BACKGROUND")
 	backdrop:SetPoint("TOPLEFT", cf, "TOPLEFT", -6, 30)
 	backdrop:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", 6, -34)
@@ -424,7 +424,7 @@ local function CreateIcon()
 	if icon then return end
 	local cf = Anchor()
 	if not cf then return end
-	icon = CreateFrame("Button", "BugigangaChatIcon", UIParent)
+	icon = CreateFrame("Button", "EngenhocaChatIcon", UIParent)
 	icon:SetSize(26, 22)
 	icon:SetPoint("TOPLEFT", cf, "BOTTOMLEFT", -2, -6)
 	icon:SetFrameStrata("MEDIUM")
@@ -483,7 +483,7 @@ local function CreatePeek()
 	if peek then return end
 	local cf = Anchor()
 	if not cf then return end
-	peek = CreateFrame("Frame", "BugigangaChatPeek", UIParent)
+	peek = CreateFrame("Frame", "EngenhocaChatPeek", UIParent)
 	peek:SetFrameStrata("LOW")
 	peek:EnableMouse(false) -- o mouse vai para o chat (parado em cima = abre)
 	peek:SetPoint("BOTTOMLEFT", cf, "BOTTOMLEFT", 0, 0)
@@ -1424,7 +1424,7 @@ end
 
 function CH.OpenCopy()
 	if not copyWin then
-		copyWin = CreateFrame("Frame", "BugigangaChatCopy", UIParent)
+		copyWin = CreateFrame("Frame", "EngenhocaChatCopy", UIParent)
 		copyWin:SetSize(560, 360)
 		copyWin:SetPoint("CENTER")
 		copyWin:SetFrameStrata("DIALOG")
@@ -1436,7 +1436,7 @@ function CH.OpenCopy()
 		copyWin:SetClampedToScreen(true)
 		UI.Box(copyWin, C.line, { 0.05, 0.045, 0.04, 0.97 })
 		UI.Shadow(copyWin)
-		if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "BugigangaChatCopy") end
+		if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "EngenhocaChatCopy") end
 		local t = UI.Label(copyWin, L.CHAT_COPY_TITLE, "GameFontNormalLarge", C.gold)
 		t:SetPoint("TOPLEFT", 14, -12)
 		local h = UI.Label(copyWin, L.CHAT_COPY_HINT, "GameFontHighlightSmall", C.muted)

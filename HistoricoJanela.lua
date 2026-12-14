@@ -2573,7 +2573,7 @@ end
 
 local function BuildBox()
 	if box then return box end
-	box = CreateFrame("Frame", "BugigangaHistory", UIParent)
+	box = CreateFrame("Frame", "EngenhocaHistory", UIParent)
 	box:SetSize(676 + 2 * PAD, 464 + 76)
 	box:SetPoint("CENTER", 0, 20)
 	box:SetFrameStrata("DIALOG")
@@ -2588,7 +2588,7 @@ local function BuildBox()
 	end)
 	UI.Box(box, C.line, { 0.05, 0.045, 0.04, 0.97 })
 	UI.Shadow(box)
-	if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "BugigangaHistory") end
+	if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "EngenhocaHistory") end
 	local close = UI.CloseButton(box, 22)
 	close:SetPoint("TOPRIGHT", -8, -8)
 	close:SetScript("OnClick", function() box:Hide() end)

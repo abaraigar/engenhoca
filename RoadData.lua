@@ -1,4 +1,4 @@
--- Bugiganga - estradas de cada zona e ruas das capitais (traçadas a partir
+-- Engenhoca - estradas de cada zona e ruas das capitais (traçadas a partir
 -- do desenho do mapa, conferidas no minimapa/mapa). n = pontos {x, y, ...}
 -- em % do mapa; e = trechos {a, b, ...} ligando os pontos (números da
 -- lista n, a partir de 1). Cidades: city = true e g = portões (os pontos

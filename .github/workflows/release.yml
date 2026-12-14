@@ -1,4 +1,4 @@
-# Ao criar uma tag (ex.: v1.0.0), empacota a pasta Bugiganga e publica no
+# Ao criar uma tag (ex.: v1.0.0), empacota a pasta Engenhoca e publica no
 # CurseForge (e cria a Release no GitHub). Precisa do segredo CF_API_KEY.
 name: Publicar versão
 

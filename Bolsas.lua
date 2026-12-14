@@ -197,8 +197,8 @@ local function NewPane(kind, frame, prefix, bags)
 	panes[#panes + 1] = p
 	return p
 end
-local PB = NewPane("bags", "BugigangaBags", "BugigangaBagItem", function() return BAGS end)
-local PK = NewPane("bank", "BugigangaBank", "BugigangaBankItem", BankTabs)
+local PB = NewPane("bags", "EngenhocaBags", "EngenhocaBagItem", function() return BAGS end)
+local PK = NewPane("bank", "EngenhocaBank", "EngenhocaBankItem", BankTabs)
 BG.panes = { bags = PB, bank = PK }
 
 local syncing, GameOpen -- (definidos mais abaixo; usados pela janela)
@@ -456,7 +456,7 @@ local function BagLabel(bag)
 end
 
 local function SlotButton(parent, bag, i)
-	local s = CreateFrame("Button", "BugigangaBagSlot" .. i, parent)
+	local s = CreateFrame("Button", "EngenhocaBagSlot" .. i, parent)
 	s:SetSize(24, 24)
 	s.bag = bag
 	s.icon = s:CreateTexture(nil, "ARTWORK")
@@ -653,7 +653,7 @@ local function Build(p)
 		win.worth = UI.Label(win, "", "GameFontHighlightSmall", C.muted)
 		win.worth:SetPoint("BOTTOMLEFT", PAD, 10)
 		-- ícone de bolsa no topo (ao lado do X): abre o quadrinho com os espaços das bolsas
-		local bb = CreateFrame("Button", "BugigangaBagSlotsToggle", win)
+		local bb = CreateFrame("Button", "EngenhocaBagSlotsToggle", win)
 		bb:SetSize(18, 18)
 		bb:SetPoint("RIGHT", close, "LEFT", -8, 0)
 		so:SetPoint("RIGHT", bb, "LEFT", -6, 0)

@@ -1,6 +1,6 @@
--- Bugiganga - Placas da Bugiganga (placas próprias dos monstros)
--- Opção da aba Quadros > Placas: "Placas: do jogo / da Bugiganga".
--- Da Bugiganga: a placa do jogo some e a nossa aparece no lugar, só com o
+-- Engenhoca - Placas da Engenhoca (placas próprias dos monstros)
+-- Opção da aba Quadros > Placas: "Placas: do jogo / da Engenhoca".
+-- Da Engenhoca: a placa do jogo some e a nossa aparece no lugar, só com o
 -- básico: vida (cor pela reação; cor da classe em jogador), nome com
 -- nível, % de vida, barra de lançamento com o nome da magia, marca de
 -- raide, borda dourada no seu alvo, buffs do monstro em cima e os seus
@@ -22,7 +22,7 @@ local P = {}
 NS.Placas = P
 
 -- (as opções moram junto com as do Quadros)
-NS.DEFAULTS.frames.npKind = "game"  -- "game" = placas do jogo | "tio" = placas da Bugiganga
+NS.DEFAULTS.frames.npKind = "game"  -- "game" = placas do jogo | "tio" = placas da Engenhoca
 NS.DEFAULTS.frames.npWidth = 140
 NS.DEFAULTS.frames.npHeight = 12
 NS.DEFAULTS.frames.npBuffs = "important" -- "important" = como o jogo (sem montaria e afins) | "all"
@@ -671,7 +671,7 @@ local function Ignored(unit)
 end
 
 local function Release(plate)
-	local root = rawget(plate, "BugigangaPlate")
+	local root = rawget(plate, "EngenhocaPlate")
 	if root then
 		root.unit = nil
 		root.auraConf = nil
@@ -699,10 +699,10 @@ local function UpdatePlate(plate, unit)
 		return
 	end
 	SetGameHidden(plate, true)
-	local root = rawget(plate, "BugigangaPlate")
+	local root = rawget(plate, "EngenhocaPlate")
 	if not root then
 		root = NewRoot(plate)
-		plate.BugigangaPlate = root
+		plate.EngenhocaPlate = root
 	end
 	-- quadros de aura: cada placa pega os seus uma vez (fora de combate)
 	if not root.buffC then

@@ -259,7 +259,7 @@ end
 local pop
 local function Pop()
 	if pop then return pop end
-	pop = CreateFrame("Frame", "BugigangaReport", UIParent)
+	pop = CreateFrame("Frame", "EngenhocaReport", UIParent)
 	-- acima de qualquer janela (o Histórico também é DIALOG: os botões dele passavam por cima)
 	pop:SetFrameStrata("FULLSCREEN_DIALOG")
 	pop:SetToplevel(true)
@@ -269,7 +269,7 @@ local function Pop()
 	pop:SetClampedToScreen(true)
 	UI.Box(pop, C.gold, { 0.06, 0.05, 0.04, 0.97 })
 	pop:Hide()
-	tinsert(UISpecialFrames, "BugigangaReport")
+	tinsert(UISpecialFrames, "EngenhocaReport")
 	pop.title = UI.Label(pop, L.RP_TITLE, "GameFontNormal", C.gold)
 	pop.title:SetPoint("TOPLEFT", 12, -10)
 	pop.title:SetPoint("RIGHT", pop, "RIGHT", -28, 0)
@@ -587,7 +587,7 @@ end
 
 local function Build()
 	if win then return win end
-	win = CreateFrame("Frame", "BugigangaMeter", UIParent, BACKDROP_T)
+	win = CreateFrame("Frame", "EngenhocaMeter", UIParent, BACKDROP_T)
 	win:SetFrameStrata("MEDIUM")
 	win:SetClampedToScreen(true)
 	win:SetMovable(true)
@@ -895,7 +895,7 @@ end
 
 local function BuildIcon()
 	if icon then return icon end
-	icon = CreateFrame("Button", "BugigangaMeterIcon", UIParent, BACKDROP_T)
+	icon = CreateFrame("Button", "EngenhocaMeterIcon", UIParent, BACKDROP_T)
 	icon:SetSize(32, 32)
 	icon:SetFrameStrata("MEDIUM")
 	icon:SetClampedToScreen(true)

@@ -1882,7 +1882,7 @@ local ROUTE_W, ROUTE_H = 640, 540
 
 local function RouteWindow()
 	if route.win then return route.win end
-	local win = CreateFrame("Frame", "BugigangaProfRoute", UIParent)
+	local win = CreateFrame("Frame", "EngenhocaProfRoute", UIParent)
 	win:SetSize(ROUTE_W, ROUTE_H)
 	win:SetFrameStrata("HIGH")
 	win:SetClampedToScreen(true)
@@ -1890,7 +1890,7 @@ local function RouteWindow()
 	win:EnableMouse(true)
 	UI.Box(win, C.line, { 0.035, 0.03, 0.025, 0.96 })
 	win:Hide()
-	if UISpecialFrames then tinsert(UISpecialFrames, "BugigangaProfRoute") end
+	if UISpecialFrames then tinsert(UISpecialFrames, "EngenhocaProfRoute") end
 	-- topo: arrasta; ícone · título · engrenagem · fechar
 	local head = CreateFrame("Frame", nil, win)
 	head:SetPoint("TOPLEFT", 1, -1)
@@ -2227,7 +2227,7 @@ end
 
 local function BuildMini()
 	if mini then return mini end
-	mini = CreateFrame("Frame", "BugigangaProfGuide", UIParent)
+	mini = CreateFrame("Frame", "EngenhocaProfGuide", UIParent)
 	mini:SetSize(MINI_W, 200)
 	mini:SetFrameStrata("HIGH")
 	UI.Box(mini, C.line, { 0.05, 0.045, 0.04, 0.96 })
@@ -2362,7 +2362,7 @@ local function MiniLine(i)
 	l.go:SetPoint("RIGHT", -1, 0)
 	l.go.tex = l.go:CreateTexture(nil, "ARTWORK")
 	l.go.tex:SetAllPoints()
-	l.go.tex:SetTexture("Interface\\AddOns\\Bugiganga\\Media\\NavArrow")
+	l.go.tex:SetTexture("Interface\\AddOns\\Engenhoca\\Media\\NavArrow")
 	l.go.tex:SetRotation(-math.pi / 2)
 	l.go.tex:SetVertexColor(C.gold[1], C.gold[2], C.gold[3])
 	local ghl = l.go:CreateTexture(nil, "HIGHLIGHT")
@@ -3054,7 +3054,7 @@ end
 ------------------------------------------------------------------------
 local function Helper()
 	if helper then return helper end
-	helper = CreateFrame("Frame", "BugigangaProfHelper", UIParent)
+	helper = CreateFrame("Frame", "EngenhocaProfHelper", UIParent)
 	helper:SetSize(250, 60)
 	helper:SetFrameStrata("HIGH")
 	UI.Box(helper, C.line, { 0.05, 0.045, 0.04, 0.95 })

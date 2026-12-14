@@ -1,4 +1,4 @@
--- Bugiganga - Desenhos na tela
+-- Engenhoca - Desenhos na tela
 -- Desenhos em volta do personagem (como os avisos de proc do jogo) quando um
 -- buff seu chega nas cargas da regra (as regras de buff da aba Procs e DoTs).
 -- Quem decide quando o desenho aparece é o próprio jogo (o quadro
@@ -160,7 +160,7 @@ local parts = {}
 
 local function Stage()
 	if stage then return stage end
-	stage = CreateFrame("Frame", "BugigangaScreenArt", UIParent)
+	stage = CreateFrame("Frame", "EngenhocaScreenArt", UIParent)
 	stage:SetFrameStrata("BACKGROUND")
 	stage:SetPoint("CENTER")
 	stage:SetSize(LONG, LONG)
@@ -282,7 +282,7 @@ if NS.Movers then
 	})
 end
 
--- quantos pedaços estão ligados ao jogo agora (para o /bugiganga buffs)
+-- quantos pedaços estão ligados ao jogo agora (para o /engenhoca buffs)
 function CD.ArtCount()
 	local n = 0
 	for _, p in ipairs(parts) do
@@ -315,7 +315,7 @@ function CD.ArtTest()
 	end
 	if not test then
 		test = CreateFrame("Frame", nil, UIParent)
-		-- acima da janela da Bugiganga (que fica no meio da tela, por cima do personagem)
+		-- acima da janela da Engenhoca (que fica no meio da tela, por cima do personagem)
 		test:SetFrameStrata("FULLSCREEN_DIALOG")
 		test:SetPoint("CENTER")
 	end
@@ -324,7 +324,7 @@ function CD.ArtTest()
 	test:ClearAllPoints()
 	test:SetPoint("CENTER", UIParent, "CENTER", tonumber(d.x) or 0, tonumber(d.y) or 0)
 	test:SetAlpha(math.max(0.3, math.min(1, (tonumber(d.alpha) or 85) / 100)))
-	local win = _G.BugigangaMenu
+	local win = _G.EngenhocaMenu
 	if win and win:IsShown() then win:SetAlpha(0.15) end
 	local total = maxNeed * STEP + 2.5
 	local t = 0
@@ -431,7 +431,7 @@ function CD.ArtAdjust()
 		return
 	end
 	if not adj then
-		adj = CreateFrame("Frame", "BugigangaArtAdjust", UIParent)
+		adj = CreateFrame("Frame", "EngenhocaArtAdjust", UIParent)
 		adj:SetFrameStrata("FULLSCREEN_DIALOG")
 		adj:SetMovable(true)
 		adj:EnableMouse(true)
@@ -473,13 +473,13 @@ function CD.ArtAdjust()
 			end
 			for i = used + 1, #adjTex do adjTex[i]:Hide() end
 		end)
-		tinsert(UISpecialFrames, "BugigangaArtAdjust") -- Esc termina
+		tinsert(UISpecialFrames, "EngenhocaArtAdjust") -- Esc termina
 	end
 	local d = A()
 	adj:ClearAllPoints()
 	adj:SetPoint("CENTER", UIParent, "CENTER", tonumber(d.x) or 0, tonumber(d.y) or 0)
 	-- a janela sai da frente enquanto ajusta
-	local win = _G.BugigangaMenu
+	local win = _G.EngenhocaMenu
 	adjReopen = win ~= nil and win:IsShown()
 	if adjReopen then win:Hide() end
 	adj:Show()
@@ -1010,7 +1010,7 @@ end
 
 local function Alert()
 	if alert then return alert end
-	alert = CreateFrame("Frame", "BugigangaCutAlert", UIParent)
+	alert = CreateFrame("Frame", "EngenhocaCutAlert", UIParent)
 	alert:SetSize(250, 56)
 	alert:SetFrameStrata("HIGH")
 	Place()
@@ -1092,7 +1092,7 @@ function Cut.SoundWhen()
 	if d.soundWhen then return d.soundWhen end
 	return d.sound == false and "off" or "ready"
 end
--- Recarga acompanhada pela Bugiganga (em combate o jogo esconde a recarga):
+-- Recarga acompanhada pela Engenhoca (em combate o jogo esconde a recarga):
 -- quando VOCÊ usa a habilidade, guarda a hora; o tempo de recarga é o da
 -- própria habilidade (dado fixo do jogo). Habilidades que dividem a recarga
 -- (choques do xamã) contam juntas.

@@ -1,4 +1,4 @@
--- Bugiganga - Melhorias (trazido do TioUI, código nosso)
+-- Engenhoca - Melhorias (trazido do TioUI, código nosso)
 -- Uma aba nova na janela do personagem (embaixo das abas do lado direito)
 -- abre, colado à direita, a lista de itens de masmorra e de missão de
 -- masmorra que deixam o seu personagem mais forte, para o seu nível.
@@ -7,7 +7,7 @@
 --   saque e recompensas: ForeverDungeonJournal (lido com o jogo rodando pela
 --     tabela pública dele, ForeverDungeonJournal_NS.DB; sem ele só avisa)
 --   atributos do item: o próprio jogo (GetItemInfo / GetItemStats)
---   preço no leilão: a varredura da própria Bugiganga (aba Leilão)
+--   preço no leilão: a varredura da própria Engenhoca (aba Leilão)
 --   entrada da masmorra / quem dá a missão: Questie (funções públicas)
 --
 -- Pontos: soma dos atributos com pesos por função (Força, Agilidade, tank,
@@ -1053,7 +1053,7 @@ end
 -- chave do histórico de um item da Lista
 local function HistKey(e) return e.key or ("id:" .. tostring(e.id)) end
 M.HistKey = HistKey
--- { [chave] = item } dos itens da Lista (a Bugiganga guarda o histórico deles)
+-- { [chave] = item } dos itens da Lista (a Engenhoca guarda o histórico deles)
 -- (de todas as listas: o aviso do alvo e o histórico valem para qualquer função)
 local watch = { sig = nil, set = {} }
 function M.HuntWatch()
@@ -2253,7 +2253,7 @@ local CHART_DAYS, CHART_H = 14, 56
 local chart
 local function Chart()
 	if chart then return chart end
-	local f = CreateFrame("Frame", "BugigangaPriceChart", UIParent)
+	local f = CreateFrame("Frame", "EngenhocaPriceChart", UIParent)
 	f:SetFrameStrata("TOOLTIP")
 	f:SetSize(230, CHART_H + 72)
 	UI.Box(f, C.line, C.inset)
@@ -3097,7 +3097,7 @@ local function SideTabs(cf)
 		-- os botões da própria Engenhoca não são abas do jogo: contar com eles
 		-- prenderia um no outro (o jogo recusa e os dois somem)
 		local nm = ch.GetName and ch:GetName()
-		if type(nm) == "string" and nm:find("^Bugiganga") then return end
+		if type(nm) == "string" and nm:find("^Engenhoca") then return end
 		if not (ch.IsShown and ch:IsShown() and ch.GetLeft) then return end
 		local l, r, t, b = ch:GetLeft(), ch:GetRight(), ch:GetTop(), ch:GetBottom()
 		if not (l and r and t and b) then return end
@@ -3143,7 +3143,7 @@ local function CreatePanel()
 	if panel then return panel end
 	local cf = rawget(_G, "CharacterFrame")
 	if not cf then return nil end
-	panel = CreateFrame("Frame", "BugigangaUpgrades", cf)
+	panel = CreateFrame("Frame", "EngenhocaUpgrades", cf)
 	panel:SetSize(PANEL_W, 470)
 	panel:SetFrameStrata("HIGH")
 	panel:EnableMouse(true)
@@ -3668,7 +3668,7 @@ function M.AttachAH()
 	ahHolder = AH.AddTab("Melhorias", L.UP_TITLE, L.UP_AH_TITLE, Embed, Unembed)
 end
 
--- abre a aba (usado pelo /bugiganga e por quem quiser)
+-- abre a aba (usado pelo /engenhoca e por quem quiser)
 function M.ShowAt(where)
 	if where ~= "ah" then return M.Toggle(true) end
 	M.AttachAH()
@@ -3901,7 +3901,7 @@ end
 local function CreateTab()
 	local cf = rawget(_G, "CharacterFrame")
 	if tab or not cf then return tab end
-	tab = CreateFrame("Button", "BugigangaUpgradesTab", cf)
+	tab = CreateFrame("Button", "EngenhocaUpgradesTab", cf)
 	tab:SetSize(40, 40)
 	-- visual simples, até copiar o das abas do jogo
 	tab.plain = CreateFrame("Frame", nil, tab)
@@ -4473,7 +4473,7 @@ do
 end
 
 ------------------------------------------------------------------------
--- Aba da Bugiganga
+-- Aba da Engenhoca
 ------------------------------------------------------------------------
 -- exemplo: a lista desenhada, com as suas melhorias de verdade (ou com as
 -- peças que você usa, se ainda não houver lista)
@@ -4609,7 +4609,7 @@ NS.AddPage({
 	end,
 })
 
--- /bugiganga melhorias: abre a lista (e mostra no chat o que achou)
+-- /engenhoca melhorias: abre a lista (e mostra no chat o que achou)
 NS.Slash = NS.Slash or {}
 NS.Slash.melhorias = function()
 	M.Toggle(true)
@@ -4646,7 +4646,7 @@ NS.Slash.melhorias = function()
 	if n == 0 then print("   " .. ((res.loading or 0) > 0 and string.format(L.UP_LOADING, res.loading) or L.UP_NOTHING)) end
 end
 
--- /bugiganga abas: como é a última aba do jogo (para acertar a nossa)
+-- /engenhoca abas: como é a última aba do jogo (para acertar a nossa)
 NS.Slash.abas = function()
 	local cf = rawget(_G, "CharacterFrame")
 	if not (cf and cf:IsShown()) then NS.Print("abra a janela do personagem (C) e digite de novo.") return end

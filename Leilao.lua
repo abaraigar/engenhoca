@@ -1,4 +1,4 @@
--- Bugiganga - Leilão (etapas 1, 2 e 3)
+-- Engenhoca - Leilão (etapas 1, 2 e 3)
 --   1. Preços: "Atualizar preços" na janela do leilão faz a varredura completa
 --      do jogo (ReplicateItems: o jogo deixa uma a cada 15 min) e guarda o menor
 --      preço de cada item; as buscas que você faz também atualizam. Na dica do
@@ -507,7 +507,7 @@ function AH.ReadOther(fresh)
 end
 
 -- Vigia da varredura: o jogo avisa (REPLICATE_ITEM_LIST_UPDATE) quando os
--- dados chegam, mas se o aviso não vier a Bugiganga confere sozinha a cada
+-- dados chegam, mas se o aviso não vier a Engenhoca confere sozinha a cada
 -- meio segundo; sem resposta em 90 s, desiste e avisa (não fica travada).
 local SCAN_TIMEOUT = 90
 local watcher = CreateFrame("Frame")
@@ -967,7 +967,7 @@ local knownCache, matsCache = {}, nil
 function AH.ResetCaches() profCache, setCache, knownCache, matsCache = nil, nil, {}, nil end
 
 -- O que cada profissão sua ainda usa para SUBIR de nível. O jogo só diz isso
--- com a janela da profissão aberta: a Bugiganga lê cada receita (cor e
+-- com a janela da profissão aberta: a Engenhoca lê cada receita (cor e
 -- materiais) e guarda. Receita cinza (já não sobe) não conta.
 local LEVELS = { optimal = true, medium = true, easy = true, difficult = true }
 AH.LEVELS = LEVELS
@@ -1424,7 +1424,7 @@ function AH.AddTab(id, label, header, onShow, onHide)
 	local f = rawget(_G, "AuctionHouseFrame")
 	if not f then return nil end
 	if ahTabs[id] then return ahTabs[id].holder end
-	local holder = CreateFrame("Frame", "Bugiganga" .. id .. "Tab", f)
+	local holder = CreateFrame("Frame", "Engenhoca" .. id .. "Tab", f)
 	holder:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -24)
 	holder:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 28)
 	holder:Hide()
@@ -1434,7 +1434,7 @@ function AH.AddTab(id, label, header, onShow, onHide)
 	ahTabs[id] = t
 	ahTabOrder[#ahTabOrder + 1] = t
 	local lib = AHLib()
-	local tabID = "Bugiganga_" .. id
+	local tabID = "Engenhoca_" .. id
 	if lib and lib.CreateTab and not (lib.DoesIDExist and lib:DoesIDExist(tabID)) then
 		if pcall(lib.CreateTab, lib, tabID, holder, label, header) then
 			t.lib, t.tabID = lib, tabID
@@ -1448,9 +1448,9 @@ function AH.AddTab(id, label, header, onShow, onHide)
 	end
 	local tabs = type(f.Tabs) == "table" and f.Tabs or {}
 	prev = prev or tabs[#tabs]
-	local ok, b = pcall(CreateFrame, "Button", "BugigangaAHTab_" .. id, f, "AuctionHouseFrameDisplayModeTabTemplate")
+	local ok, b = pcall(CreateFrame, "Button", "EngenhocaAHTab_" .. id, f, "AuctionHouseFrameDisplayModeTabTemplate")
 	if not ok or not b then
-		b = CreateFrame("Button", "BugigangaAHTab_" .. id, f, "UIPanelButtonTemplate")
+		b = CreateFrame("Button", "EngenhocaAHTab_" .. id, f, "UIPanelButtonTemplate")
 		b:SetSize(100, 24)
 	end
 	b:SetText(label)
@@ -1574,7 +1574,7 @@ local function BuildButton()
 	local f = rawget(_G, "AuctionHouseFrame")
 	if btn or not f then return end
 	-- mora dentro da aba Melhorias do leilão (a aba é quem mostra e posiciona)
-	btn = CreateFrame("Button", "BugigangaAHScan", f, "UIPanelButtonTemplate")
+	btn = CreateFrame("Button", "EngenhocaAHScan", f, "UIPanelButtonTemplate")
 	btn:SetSize(170, 22)
 	btn:Hide()
 	btn.info = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2019,7 +2019,7 @@ function BG.Register()
 	local B = rawget(_G, "Baganator")
 	if not (type(B) == "table" and type(B.API) == "table" and B.API.RegisterItemSetSource) then return end
 	registered = true
-	pcall(B.API.RegisterItemSetSource, "Engenhoca", "bugiganga", function(location)
+	pcall(B.API.RegisterItemSetSource, "Engenhoca", "engenhoca", function(location)
 		local ok, r = pcall(BG.GroupFor, location)
 		return ok and r or nil
 	end, function()
@@ -2038,7 +2038,7 @@ function BG.Register()
 			GameTooltip:Show()
 		end)
 		region:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		pcall(B.API.RegisterRegion, "Engenhoca", "bugiganga_total", "backpack", "bottom_left", region)
+		pcall(B.API.RegisterRegion, "Engenhoca", "engenhoca_total", "backpack", "bottom_left", region)
 		UpdateRegion()
 	end
 end
@@ -2061,7 +2061,7 @@ end
 
 ------------------------------------------------------------------------
 -- 3. Anunciar: lista "Leiloar" ao lado da janela do leilão
---   Cada item que a Bugiganga separou para Leiloar, com o preço sugerido:
+--   Cada item que a Engenhoca separou para Leiloar, com o preço sugerido:
 --   o menor de agora menos 1 cobre (se o menor já é seu, o mesmo preço; se
 --   ninguém vende, o último preço visto). Ao abrir, confere o preço de agora
 --   de cada item (uma busca por vez, no ritmo que o jogo deixa). Cada clique
@@ -2228,7 +2228,7 @@ end
 
 -- o jogo pede confirmação (preço muito abaixo do normal, por exemplo)
 if StaticPopupDialogs then
-	StaticPopupDialogs.BUGIGANGA_AH_CONFIRM = {
+	StaticPopupDialogs.ENGENHOCA_AH_CONFIRM = {
 		text = "%s", button1 = ACCEPT or "OK", button2 = CANCEL or "Cancelar",
 		OnAccept = function()
 			local l, A = SELL.last, C_AuctionHouse
@@ -2336,7 +2336,7 @@ end
 local function BuildPanel()
 	local f = rawget(_G, "AuctionHouseFrame")
 	if panel or not f then return panel end
-	panel = CreateFrame("Frame", "BugigangaAHSell", f)
+	panel = CreateFrame("Frame", "EngenhocaAHSell", f)
 	panel:SetPoint("TOPLEFT", f, "TOPRIGHT", 4, 0)
 	panel:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", 4, 0)
 	panel:SetWidth(310)
@@ -2467,7 +2467,7 @@ do
 	ev:SetScript("OnEvent", function(_, event)
 		if not NS.db then return end
 		if event == "AUCTION_HOUSE_POST_WARNING" then
-			if SELL.last and StaticPopup_Show then StaticPopup_Show("BUGIGANGA_AH_CONFIRM", L.AH_POST_WARN) end
+			if SELL.last and StaticPopup_Show then StaticPopup_Show("ENGENHOCA_AH_CONFIRM", L.AH_POST_WARN) end
 		elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
 			local l = SELL.last
 			if l then
@@ -2482,7 +2482,7 @@ do
 	end)
 end
 
--- /bugiganga leilao: o que a Bugiganga faria com cada item das bolsas
+-- /engenhoca leilao: o que a Engenhoca faria com cada item das bolsas
 NS.Slash = NS.Slash or {}
 NS.Slash.leilao = function()
 	NS.Print(L.AH_TAB .. ":")
@@ -2490,7 +2490,7 @@ NS.Slash.leilao = function()
 	for _ in pairs(Prices()) do n = n + 1 end
 	print(string.format("   preços guardados: %d   |   última varredura: %s", n,
 		(D().lastScan and D().lastScan[RealmKey()]) and Ago(D().lastScan[RealmKey()]) or "nunca"))
-	-- profissões que a Bugiganga já leu (abrindo a janela de cada uma)
+	-- profissões que a Engenhoca já leu (abrindo a janela de cada uma)
 	local mine = AH.MyProfessions()
 	local names = {}
 	for _, v in pairs(mine) do if type(v) == "string" then names[#names + 1] = v end end

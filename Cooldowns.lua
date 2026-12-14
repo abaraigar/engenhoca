@@ -1,11 +1,11 @@
--- Bugiganga - Habilidades
+-- Engenhoca - Habilidades
 -- Nas habilidades que você escolher (das suas barras de ação):
 --   * o número da recarga em cima do botão (o contador do próprio jogo);
 --   * um brilho dourado quando ela está pronta (sempre ou só em combate).
 -- E, na aba "Brilho por buff": regras "buff (com N cargas) -> habilidade",
 -- que acendem a habilidade em azul enquanto o buff estiver ativo.
 -- Em combate o Forever esconde os tempos de recarga do addon ("valores
--- secretos"). Por isso a Bugiganga não faz conta nenhuma: entrega o tempo
+-- secretos"). Por isso a Engenhoca não faz conta nenhuma: entrega o tempo
 -- direto ao contador do jogo (SetCooldownFromDurationObject) e liga o brilho
 -- com SetAlphaFromBoolean(tempo:IsZero()), que o jogo resolve sozinho.
 -- As cargas de um buff, se vierem secretas, passam por uma "curva" do jogo
@@ -540,7 +540,7 @@ end
 local font
 local function CountFont()
 	if font then return font end
-	font = CreateFont("BugigangaCooldownFont")
+	font = CreateFont("EngenhocaCooldownFont")
 	font:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 16, "OUTLINE")
 	font:SetTextColor(1, 0.95, 0.6)
 	return font
@@ -564,7 +564,7 @@ local function Overlay(btn)
 	pcall(o.cd.SetDrawEdge, o.cd, false)
 	pcall(o.cd.SetDrawBling, o.cd, false)
 	pcall(o.cd.SetHideCountdownNumbers, o.cd, false)
-	pcall(o.cd.SetCountdownFont, o.cd, "BugigangaCooldownFont")
+	pcall(o.cd.SetCountdownFont, o.cd, "EngenhocaCooldownFont")
 	-- brilho dourado de "pronta"
 	o.glow = CreateFrame("Frame", nil, o)
 	o.glow:SetAllPoints()
@@ -795,7 +795,7 @@ local function FindAura(r)
 	end
 end
 
-local lastRead = {} -- para o /bugiganga buffs
+local lastRead = {} -- para o /engenhoca buffs
 
 -- o alvo tem o SEU efeito com este nome? (o de outro jogador não conta)
 -- este efeito é seu? true / false / nil (o jogo escondeu)
@@ -903,7 +903,7 @@ local testUntil, auraTestUntil = 0, 0
 -- Sinal de proc do próprio jogo (o mesmo que acende os botões de proc):
 -- não passa pela leitura dos buffs, que o jogo pode esconder em combate.
 local nativeProc = {} -- [spellID] = true enquanto o jogo diz que tem proc
-local procLog = {}    -- últimos avisos (para o /bugiganga buffs)
+local procLog = {}    -- últimos avisos (para o /engenhoca buffs)
 local function NativeProc(id)
 	if not id then return false end
 	if nativeProc[id] then return true end
@@ -2052,7 +2052,7 @@ end
 --   * você tem o talento (ou o buff já apareceu para você);
 --   * alguma habilidade que ele melhora está nas suas barras (na sua patente);
 --   * você ainda não tem regra para esse buff.
--- why = como foi conferido (para o /bugiganga sugestoes)
+-- why = como foi conferido (para o /engenhoca sugestoes)
 function CD.Suggestions(all)
 	local _, class = UnitClass("player")
 	local spec = CurrentSpec()
@@ -2267,7 +2267,7 @@ load:SetScript("OnEvent", function()
 	if CD.pageShown and CD.pageShown() then NS.Refresh() end
 end)
 
--- /bugiganga sugestoes: por que cada sugestão aparece (ou não)
+-- /engenhoca sugestoes: por que cada sugestão aparece (ou não)
 local function SugReport()
 	NS.Print(L.DIAG_SUG)
 	local spec, sname = CurrentSpec()
@@ -2365,7 +2365,7 @@ end
 
 local function BarFrame()
 	if hbar then return hbar end
-	hbar = CreateFrame("Frame", "BugigangaHighlightBar", UIParent, "SecureHandlerStateTemplate")
+	hbar = CreateFrame("Frame", "EngenhocaHighlightBar", UIParent, "SecureHandlerStateTemplate")
 	hbar:SetSize(BAR_GAP, BAR_GAP)
 	hbar:SetMovable(true)
 	hbar:SetClampedToScreen(true)
@@ -2398,7 +2398,7 @@ end
 local function BarButton(i)
 	local b = barButtons[i]
 	if b then return b end
-	b = CreateFrame("Button", "BugigangaHighlightBarButton" .. i, hbar, "SecureActionButtonTemplate")
+	b = CreateFrame("Button", "EngenhocaHighlightBarButton" .. i, hbar, "SecureActionButtonTemplate")
 	if not pcall(b.RegisterForClicks, b, "AnyUp", "AnyDown") then pcall(b.RegisterForClicks, b, "AnyUp") end
 	b:SetAttribute("type", "spell")
 	b.tioBar = true
@@ -2906,7 +2906,7 @@ NS.OnLogin = function()
 	CD.Refresh()
 end
 
--- /bugiganga recargas: o que a Bugiganga vê nas barras
+-- /engenhoca recargas: o que a Engenhoca vê nas barras
 local function Report()
 	NS.Print(L.DIAG_CD)
 	local ch = Chosen()
@@ -2917,7 +2917,7 @@ local function Report()
 	print("   C_Spell.GetSpellCooldownDuration: " .. tostring(C_Spell and C_Spell.GetSpellCooldownDuration ~= nil))
 end
 
--- /bugiganga buffs: como a Bugiganga está lendo cada regra agora
+-- /engenhoca buffs: como a Engenhoca está lendo cada regra agora
 local function BuffReport()
 	NS.Print(L.DIAG_BG)
 	local rules = Rules()
@@ -2989,7 +2989,7 @@ NS.Slash.recargas = Report
 NS.Slash.cooldowns = Report
 NS.Slash.buffs = BuffReport
 
--- /bugiganga alvo: os efeitos que a Bugiganga enxerga no seu alvo
+-- /engenhoca alvo: os efeitos que a Engenhoca enxerga no seu alvo
 local function TargetReport()
 	NS.Print(L.DIAG_TARGET)
 	if not (UnitExists and UnitExists("target")) then

@@ -1,4 +1,4 @@
--- Bugiganga - Cliques
+-- Engenhoca - Cliques
 -- Clicar na BARRA DE VIDA dos quadros do jogo: no aliado cura/dissipa, no
 -- inimigo lança magia ou põe marcação. A foto continua do jogo (selecionar,
 -- menu, foco).
@@ -34,7 +34,7 @@ local NONE = {}
 local overlays = {}  -- quadro do jogo -> botão sobre a barra de vida
 local overSet = {}   -- botão -> { atributo = true } que pusemos
 local touched = {}   -- quadro do jogo -> { atributo = valor original | NONE }
-local report = {}    -- diagnóstico (/bugiganga cliques)
+local report = {}    -- diagnóstico (/engenhoca cliques)
 local pending = false
 local hooked = false
 local scheduled = false
@@ -444,7 +444,7 @@ local function CompactFrames()
 	for g = 1, 8 do
 		for i = 1, 5 do Add(_G["CompactRaidGroup" .. g .. "Member" .. i]) end
 	end
-	-- quadros de grupo da Bugiganga (Grupo.lua): mesmos cliques
+	-- quadros de grupo da Engenhoca (Grupo.lua): mesmos cliques
 	for _, f in ipairs(Clicks.extraFrames or {}) do Add(f) end
 	return list
 end
@@ -899,7 +899,7 @@ local function FilterPicker()
 end
 
 local function BuildPicker()
-	picker = CreateFrame("Frame", "BugigangaPicker", UIParent)
+	picker = CreateFrame("Frame", "EngenhocaPicker", UIParent)
 	picker:SetSize(310, 92 + PICK_ROWS * PICK_ROW_H)
 	picker:SetFrameStrata("FULLSCREEN_DIALOG")
 	picker:SetClampedToScreen(true)
@@ -907,7 +907,7 @@ local function BuildPicker()
 	picker:Hide()
 	UI.Shadow(picker)
 	UI.Box(picker, C.gold, C.bg)
-	tinsert(UISpecialFrames, "BugigangaPicker")
+	tinsert(UISpecialFrames, "EngenhocaPicker")
 
 	picker.title = UI.Label(picker, "", "GameFontNormal")
 	picker.title:SetPoint("TOPLEFT", 14, -12)
@@ -1322,7 +1322,7 @@ NS.AddPage({
 	end,
 })
 
-StaticPopupDialogs["BUGIGANGA_CONFIRM"] = {
+StaticPopupDialogs["ENGENHOCA_CONFIRM"] = {
 	text = "%s",
 	button1 = YES or "Sim",
 	button2 = NO or "Não",

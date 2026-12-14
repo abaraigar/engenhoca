@@ -1,4 +1,4 @@
--- Bugiganga - Mapa
+-- Engenhoca - Mapa
 -- Ícones no mapa-múndi: entradas de masmorra e raide, saídas de zona (seta
 -- dourada com o nome do destino), pontos de voo da sua facção, barcos,
 -- zepelins, bondes, portais e cemitérios. Posições em MapData.lua.
@@ -8,7 +8,7 @@
 --   do jogo. O "passar o mouse" é calculado pela posição do cursor.
 -- * Clique numa saída/barco/portal: abre o mapa do destino com
 --   C_Map.OpenWorldMap (o jogo troca o mapa sozinho; fora de combate).
--- * Se os ícones do Leatrix Maps estiverem ligados, a Bugiganga espera (para
+-- * Se os ícones do Leatrix Maps estiverem ligados, a Engenhoca espera (para
 --   não aparecer tudo em dobro).
 local _, NS = ...
 local L = NS.L
@@ -144,9 +144,9 @@ local function Visible(e)
 end
 
 -- Pontos de voo: o jogo e o Questie (mestre de voo, passarinho prateado) desenham
--- ícones pequenos. O da Bugiganga é maior e mais fácil de ver; onde caem no mesmo
+-- ícones pequenos. O da Engenhoca é maior e mais fácil de ver; onde caem no mesmo
 -- lugar, os outros ficam invisíveis (sem mouse) só no mapa-múndi, e voltam se o
--- Bugiganga deixar de mostrar os voos. O minimapa não muda.
+-- Engenhoca deixar de mostrar os voos. O minimapa não muda.
 local hiddenGame = {}
 
 local function OurFlights()
@@ -207,7 +207,7 @@ function Map.HideGameFlights()
 	end)
 end
 
--- Mestre de voo do Questie (passarinho prateado): com os voos da Bugiganga ligados,
+-- Mestre de voo do Questie (passarinho prateado): com os voos da Engenhoca ligados,
 -- desliga essa opção do Questie (mapa e minimapa) e guarda que fomos nós; com os
 -- nossos desligados, devolve. Usa o próprio item do menu do Questie, que liga e
 -- desliga os ícones dele. Repete até o Questie terminar de carregar.
@@ -562,7 +562,7 @@ end
 ------------------------------------------------------------------------
 -- Mapa inteiro: as partes onde você ainda não foi também aparecem, só que
 -- mais escuras. O jogo desenha as partes exploradas num "pino" do mapa; o
--- Bugiganga põe, nesse mesmo pino, as que faltam (lista em MapData.lua).
+-- Engenhoca põe, nesse mesmo pino, as que faltam (lista em MapData.lua).
 ------------------------------------------------------------------------
 local revealOf = {}   -- pino do jogo -> { tex = {texturas}, n = quantas em uso }
 local revealHooked = {}
@@ -805,7 +805,7 @@ end
 -- under: a dica de outro addon/do jogo já aberta no mesmo lugar (a nossa vai embaixo dela)
 local function ShowTip(p, under)
 	if not tip then
-		tip = CreateFrame("GameTooltip", "BugigangaMapTip", UIParent, "GameTooltipTemplate")
+		tip = CreateFrame("GameTooltip", "EngenhocaMapTip", UIParent, "GameTooltipTemplate")
 		tip:SetFrameStrata("TOOLTIP")
 	end
 	local e = p.data
@@ -1074,7 +1074,7 @@ local zbadge
 local function Badge()
 	if zbadge then return zbadge end
 	local sc = WorldMapFrame.ScrollContainer
-	local b = CreateFrame("Frame", "BugigangaMapZone", WorldMapFrame)
+	local b = CreateFrame("Frame", "EngenhocaMapZone", WorldMapFrame)
 	b:SetFrameLevel(sc:GetFrameLevel() + 50)
 	b:SetSize(10, 22)
 	b:SetPoint("BOTTOMLEFT", sc, "BOTTOMLEFT", 8, 8)
@@ -1597,7 +1597,7 @@ end
 local function CoLayer()
 	if co.layer then return co.layer end
 	local sc = WorldMapFrame.ScrollContainer
-	local f = CreateFrame("Frame", "BugigangaMapCallouts", sc)
+	local f = CreateFrame("Frame", "EngenhocaMapCallouts", sc)
 	f:SetAllPoints(sc)
 	if f.SetClipsChildren then f:SetClipsChildren(true) end -- (nada sai do mapa)
 	-- por cima dos ícones do mapa (missões começam no 2016)
@@ -2298,7 +2298,7 @@ end
 
 local function GuidePanel()
 	if co.panel then return co.panel end
-	local p = CreateFrame("Frame", "BugigangaMapGuide", WorldMapFrame)
+	local p = CreateFrame("Frame", "EngenhocaMapGuide", WorldMapFrame)
 	p:SetWidth(G_W)
 	p:SetFrameLevel(CoLayer():GetFrameLevel() + 40)
 	p:EnableMouse(true)
@@ -2550,7 +2550,7 @@ end
 local function GuideButton()
 	if co.btn then return co.btn end
 	local sc = WorldMapFrame.ScrollContainer
-	local b = CreateFrame("Button", "BugigangaMapCalloutsButton", sc)
+	local b = CreateFrame("Button", "EngenhocaMapCalloutsButton", sc)
 	b:SetSize(31, 31)
 	b:SetFrameLevel(CoLayer():GetFrameLevel() + 10)
 	b.bg = b:CreateTexture(nil, "BACKGROUND")
@@ -2796,7 +2796,7 @@ local function Hook()
 		co.lit = nil
 	end)
 	-- clique: o mapa tem ícones de outros addons e do jogo que recebem o mouse e
-	-- "roubam" o clique; por isso a Bugiganga olha o botão do mouse direto (apertou
+	-- "roubam" o clique; por isso a Engenhoca olha o botão do mouse direto (apertou
 	-- e soltou em cima do nosso ícone, sem arrastar o mapa)
 	local downMap, downX, downY, wasDown
 	local function ClickPoll()
@@ -2868,7 +2868,7 @@ ev:SetScript("OnEvent", function(_, _, name)
 	if name == "Blizzard_WorldMap" and NS.db then Map.Apply() end
 end)
 
--- /bugiganga icones: quais símbolos do jogo existem neste cliente
+-- /engenhoca icones: quais símbolos do jogo existem neste cliente
 local function IconReport()
 	NS.Print(L.DIAG_ICONS)
 	local seen, names = {}, {}
@@ -2901,14 +2901,14 @@ local function IconReport()
 		print("   -> " .. k .. " usa: " .. tostring(FileOf(STYLE[k]) or AtlasOf(STYLE[k]) or "(nenhum)"))
 	end
 end
--- /bugiganga revelar: o mapa aberto tem as partes não exploradas na lista?
+-- /engenhoca revelar: o mapa aberto tem as partes não exploradas na lista?
 local function RevealReport()
 	local id = WorldMapFrame and WorldMapFrame:GetMapID()
 	local art = id and C_Map.GetMapArtID and C_Map.GetMapArtID(id)
 	local zone = art and NS.RevealData and NS.RevealData[art]
 	local n = 0
 	for _ in pairs(zone or {}) do n = n + 1 end
-	print(("Bugiganga mapa inteiro: ligado=%s  Leatrix revelando=%s  mapa=%s arte=%s  áreas na lista=%d  desenhadas agora=%d"):format(
+	print(("Engenhoca mapa inteiro: ligado=%s  Leatrix revelando=%s  mapa=%s arte=%s  áreas na lista=%d  desenhadas agora=%d"):format(
 		tostring(D().enabled and D().reveal), tostring(Map.LeatrixReveal()), tostring(id), tostring(art), n, Map.revealCount))
 end
 

@@ -116,7 +116,7 @@ end
 ------------------------------------------------------------------------
 -- A fonte dos números (o jogo lê ao entrar: vale na próxima entrada)
 ------------------------------------------------------------------------
-local MEDIA = "Interface\\AddOns\\Bugiganga\\Media\\Fonts\\"
+local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Fonts\\"
 local FONTS = {
 	thin = "Fonts\\ARIALN.TTF",
 	bold = "Fonts\\skurri.ttf",
@@ -148,7 +148,7 @@ do
 	local f = CreateFrame("Frame")
 	f:RegisterEvent("ADDON_LOADED")
 	f:SetScript("OnEvent", function(self, _, name)
-		if name ~= "Bugiganga" or not NS.db then return end
+		if name ~= "Engenhoca" or not NS.db then return end
 		self:UnregisterEvent("ADDON_LOADED")
 		pcall(ApplyFont)
 	end)
@@ -306,7 +306,7 @@ local function Origin()
 			if x then return x, y + 20 end
 		end
 		for i = 1, 40 do
-			for _, name in ipairs({ "BugigangaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }) do
+			for _, name in ipairs({ "EngenhocaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }) do
 				local fr = rawget(_G, name .. i)
 				if fr and UnitOf(fr) == unit then
 					local x, y = CenterOf(fr)
