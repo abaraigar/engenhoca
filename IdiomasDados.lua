@@ -630,3 +630,74 @@ LD.VOCATIVE = { en = { bixo = "dude", bicho = "dude", mano = "bro", cara = "dude
 	parca = "buddy", parceiro = "buddy", pow = "man", po = "man", galera = "guys", pessoal = "guys" },
 	es = { bixo = "tío", bicho = "tío", mano = "hermano", cara = "tío", velho = "tío", vei = "tío", pow = "tío", po = "tío",
 	parceiro = "colega", galera = "gente", pessoal = "gente" } }
+
+-- Correções do inglês do chat (medidas com frases reais do caderno): palavra
+-- do jogo no sentido certo e conjugação ("a|b|c|d" = ele/você | eu | nós | eles).
+-- Estas vencem o EN / EN2 acima.
+LD.EN_FIX = [[
+pally=paladino;pallys=paladinos;paly=paladino;pali=paladino;shammy=xamã;shamy=xamã;sham=xamã;shaman=xamã;rogue=ladino;rogues=ladinos;
+lock=bruxo;locks=bruxos;warlock=bruxo;warlocks=bruxos;mage=mago;mages=magos;druid=druida;priest=sacerdote;warrior=guerreiro;
+darn=darnassus;darna=darnassus;darnasus=darnassus;stormwind=ventobravo;ironforge=altaforja;
+its=é/está;ur=seu;ill=vou;then=depois;over=lá;up=pra cima;down=pra baixo;think=achar;thinking=pensando;
+miss=perder;missing=que falta;missed=perdeu|perdi|perdemos|perderam;light=luz;clear=limpar;clearing=limpando;cleared=limpou|limpei|limpamos|limparam;
+work=funcionar;works=funciona;working=funcionando;worked=funcionou;got=pegou|peguei|pegamos|pegaram;lost=perdeu|perdi|perdemos|perderam;
+killed=matou|matei|matamos|mataram;went=foi|fui|fomos|foram;forgot=esqueceu|esqueci|esquecemos|esqueceram;did=fez|fiz|fizemos|fizeram;
+made=fez|fiz|fizemos|fizeram;found=achou|achei|achamos|acharam;saw=viu|vi|vimos|viram;
+summon=invocar;summoning=invocando;summoned=invocado;summ=invocar;summs=invocações;
+actually=na verdade;tip=gorjeta;tips=gorjetas;thick=grosso;drinks=bebidas;head=cabeça;heads=cabeças;gotta=tem que;
+vial=frasco;vials=frascos;rod=vara;shaft=haste;tablet=tábua;mold=molde;fist=punho;necklace=colar;chain=sequência;chains=sequência;
+volley=saraivada;pool=piscina;spawn=aparece;spawned=apareceu;respawn=renasce;former=anterior;lingot=lingote;ingot=lingote;ingots=lingotes;
+leather=couro;leathers=couros;leatherworking=couraria;mins=min;drops=itens;dung=masmorra;dungs=masmorras;grp=grupo;
+bugged=bugado;rerun=repetir;reset=resetar;mvp=o melhor;bc=porque;cuz=porque;coz=porque;cause=porque;anyways=de qualquer jeito;
+enchant=encantamento;fiery=ardente;crusader=cruzado;pretty=bem;lad=cara;dude=cara;dudes=caras;whole=inteiro;shortcut=atalho;
+optional=opcional;stuff=coisas;port=portal;ports=portais;lookout=vigia;streamline=agilizar;cleave=golpe em área;camps=acampamentos;
+camp=acampamento;peon=peão;peons=peões;fail=falha;faster=mais rápido;slower=mais devagar;closer=mais perto;easier=mais fácil;
+yourself=você mesmo;myself=eu mesmo;sacrifice=sacrificar;anotgher=outro;invite=convite;grinding=farmando;till=até;
+unless=a não ser que;power=poder;drop=dropar;havent=não;haven't=não;hasnt=não;hasn't=não;wanted=queria|queria|queríamos|queriam;
+wants=quer;shit=merda;fuck=porra;graveyard=cemitério;us=a gente;nameless=sem nome;amulet=amuleto;spanish=espanhol;
+buff=buff;buffs=buffs;grabbing=pegando;pop=fazer aparecer;combine=juntar;offline=offline;online=online;somewhere=algum lugar;these=esses;
+]]
+
+-- só na tradução (não ajudam a adivinhar a língua: também são português ou siglas)
+LD.EN_GLOSS = [[
+sw=ventobravo;org=orgrimmar;ah=leilão;dg=masmorra;em=eles;n=e;til=até;
+]]
+
+LD.EN2_FIX = [[
+dropped the=dropou o;dropped a=dropou um;got it=entendi;the exit=a saída;well go back=vamos voltar;we'll go back=vamos voltar;
+i dont think=acho que não;i don't think=acho que não;dont think=acho que não;don't think=acho que não;at hand=do momento;
+may have to=tenha que;might have to=tenha que;wont stop=não param de;won't stop=não param de;got em=peguei;its ok=tudo bem;it's ok=tudo bem;its fine=tudo bem;all good=tudo bem;its all good=tudo bem;
+screw it=dane-se;messed up=deu ruim;my bad=foi mal;move up=avança;go up=subir;go down=descer;come to me=vem até mim;
+over here=aqui;over there=ali;down here=aqui embaixo;down there=lá embaixo;up there=lá em cima;up top=lá em cima;up stairs=lá em cima;upstairs=lá em cima;
+in here=aqui dentro;out here=aqui fora;back track=voltar;backtrack=voltar;go back=voltar;come back=voltar;get back=voltar;run back=voltar correndo;
+circle back=voltar;turn around=dar a volta;turn in=entregar;this way=por aqui;that way=por ali;wrong way=caminho errado;the wrong way=o caminho errado;
+keep going=continuar;how many more=quantos faltam;what ever=qualquer coisa;im up for=eu topo;i'm up for=eu topo;anyone down=alguém topa;
+at least=pelo menos;in the middle of=no meio de;in the middle=no meio;on my way=a caminho;on my way over=a caminho;im done=terminei;i'm done=terminei;
+get closer=chega mais perto;rare spawn=raro apareceu;it works=funciona;long as=contanto que;as long as=contanto que;look for=procura;
+looking for=procurando;be on lookout for=fica de olho no;on lookout=de olho;follow my lead=me segue;the lead=o líder;
+it's been=faz;its been=faz;has been=faz;that's all=é tudo;thats all=é tudo;all of=todo o;in middle=no meio;been a long time=faz muito tempo;a long time=muito tempo;
+in the time=na hora;as hard=tão forte;really hard=muito forte;hit hard=bate forte;i guess=eu acho;seems like=parece que;
+we can=podemos;we cant=não podemos;we can't=não podemos;we gotta=temos que;we have to=temos que;we need to=precisamos;we need=precisamos de;
+we should=deveríamos;we may=talvez a gente;we might=talvez a gente;we will=vamos;we'll=vamos;well go=vamos;we could=a gente podia;
+i cant=não consigo;i can't=não consigo;i gotta=tenho que;i have to=tenho que;i need to=preciso;i need=preciso de;i might=talvez eu;
+i'll=vou;i will=eu vou;im gonna=vou;i'm gonna=vou;i would like to=eu queria;would like to=queria;i dont know=eu não sei;i don't know=eu não sei;
+dont know=não sei;don't know=não sei;you dont know=você não sabe;you don't know=você não sabe;
+you can=você pode;u can=você pode;you cant=você não pode;u cant=você não pode;u should=você devia;you should=você devia;
+you need=você precisa de;u need=você precisa de;you need to=você precisa;u need to=você precisa;
+where is he=onde ele está;where is she=onde ela está;where is it=onde está;where u at=onde você está;where are u=onde você está;
+where you at=onde você está;where r u=onde você está;
+rock guys=caras de pedra;rock guy=cara de pedra;swimming pool=piscina;end boss=chefe final;frost nova=nova de gelo;
+running away=fugindo;run away=foge;next time=da próxima vez;around here=por aqui;around that=por ali;the whole thing=tudo;
+anyone else=mais alguém;go left=vai pela esquerda;go right=vai pela direita;got out=fugiu;for a sec=por um segundo;
+in front of=na frente do;in front=na frente;real quick=rapidinho;get started=começar;we get started=começarmos;
+haven't done=nunca fiz;havent done=nunca fiz;tell me=me avisa;tell me when=me avisa quando;on foot=a pé;
+might need=talvez precise;might be=talvez seja;might have been=talvez tenha sido;might come back=talvez volte;
+we are good=estamos bem;im good=estou bem;i'm good=estou bem;ok back=ok voltei;im back=voltei;i'm back=voltei;
+on ah=no leilão;in ah=no leilão;on the ah=no leilão;the rest=o resto;the rest of=o resto dos;as well=também;
+most of them=a maioria deles;get in=entrar;leave the=sair do;leave the group=sair do grupo;join our=entra no nosso;
+join the group=entra no grupo;thanks for invite=obrigado pelo convite;thanks for the invite=obrigado pelo convite;ty for invite=obrigado pelo convite;
+good run=boa masmorra;kill your self=se mata;kill yourself=se mata;gl with it=boa sorte;use it=usa;tips appreciated=gorjetas bem-vindas;
+tips are welcome=gorjetas são bem-vindas;flying over=voando para aí;going to=vai;is going to=vai;are going to=vão;
+leave form=sair da forma;which one=qual;the one=o que;i did=eu fiz;was it=era;sorry bro=desculpa mano;so plan=então o plano;
+really appreciate it=agradeço muito;appreciate it=agradeço;much appreciated=muito obrigado;
+]]

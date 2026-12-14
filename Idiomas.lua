@@ -37,6 +37,9 @@ local DICT = { en = Parse(LD.EN), es = Parse(LD.ES) }
 local MULTI = { en = Parse(LD.EN2), es = Parse(LD.ES2) }
 local CONTRACT = Parse(LD.EN_CONTRACT)
 for k, v in pairs(CONTRACT) do DICT.en[k] = DICT.en[k] or v end
+for k, v in pairs(Parse(LD.EN_FIX)) do DICT.en[k] = v end
+for k, v in pairs(Parse(LD.EN2_FIX)) do MULTI.en[k] = v end
+local GLOSS_EN = Parse(LD.EN_GLOSS)
 local MARK = { en = Set(LD.MARK_EN), es = Set(LD.MARK_ES), pt = Set(LD.MARK_PT) }
 LG.DICT, LG.MARK = DICT, MARK
 
@@ -108,6 +111,11 @@ function LG.Detect(msg)
 			if MARK[k][w] and n == 1 and not NEUTRAL[w] then sc[k] = sc[k] + 1 end
 		end
 		if not MARK.pt[w] and LG.IsLaugh and LG.IsLaugh(w) then sc.pt = sc.pt + 1 end
+		-- palavra comprida que só existe em português ("conversando", "colocou", "entregando")
+		if not MARK.pt[w] and #w >= 5 and not DICT.en[w] and not DICT.es[w] and LG.IsPTWord and LG.IsPTWord(w)
+			and not (LG.Big and (LG.Big("en_pt", w) or LG.Big("es_pt", w))) then
+			sc.pt = sc.pt + 1
+		end
 		-- palavra do dicionário que NÃO é também português conta meio ponto
 		if not MARK.pt[w] then
 			if DICT.en[w] and not DICT.es[w] then sc.en = sc.en + 0.5 end
@@ -177,6 +185,7 @@ LG.PluralPT = PluralPT
 
 local BOTH = {}
 local function Lookup(lang, w)
+	if lang == "en" and GLOSS_EN[w] then return GLOSS_EN[w] end
 	local hand = DICT[lang]
 	local d = BOTH[lang]
 	if not d then
@@ -186,6 +195,20 @@ local function Lookup(lang, w)
 	if hand[w] then return hand[w] end
 	local bw = Big(lang .. "_pt", w)
 	if bw then return bw end
+	if w:find("(%a)%1") then
+		local function Squeeze(x, keep)
+			local out, last, run = {}, nil, 0
+			for c in x:gmatch(".") do
+				if c == last then run = run + 1 else last, run = c, 1 end
+				if run <= keep then out[#out + 1] = c end
+			end
+			return table.concat(out)
+		end
+		local one, two = Squeeze(w, 1), Squeeze(w, 2)
+		for _, t in ipairs({ two, one }) do
+			if t ~= w and (hand[t] or Big(lang .. "_pt", t)) then return hand[t] or Big(lang .. "_pt", t) end
+		end
+	end
 	if lang == "en" then
 		local n = w:match("^lf(%d+)m$")
 		if n then return "procurando +" .. n end
@@ -255,7 +278,7 @@ local SER, ESTAR, ESTAR_NEXT
 local AUX_THAT = { ["do"] = 1, does = 1, did = 1, are = 1, is = 1, was = 1, were = 1, have = 1, has = 1, can = 1, will = 1 }
 local NOUN_R = { lugar = 1, mar = 1, bar = 1, altar = 1, par = 1, lar = 1, jantar = 1, colar = 1, militar = 1, familiar = 1,
 	particular = 1, popular = 1, similar = 1, celular = 1, solar = 1, pilar = 1, radar = 1, escolar = 1, mulher = 1, colher = 1,
-	prazer = 1, poder = nil, dever = nil, talher = 1, ar = 1, elixir = 1, emir = 1, nadir = 1, faquir = 1, zafir = 1 }
+	prazer = 1, quer = 1, poder = nil, dever = nil, talher = 1, ar = 1, elixir = 1, emir = 1, nadir = 1, faquir = 1, zafir = 1 }
 local function IsVerb(s)
 	if type(s) ~= "string" or s:find("[ \t|]") or NOUN_R[s] then return false end
 	return s == "ir" or s:find(".[aei]r$") ~= nil
@@ -293,19 +316,33 @@ local function Pick(s, idx)
 	for x in s:gmatch("[^|]+") do parts[#parts + 1] = x end
 	return parts[idx or 1] or parts[1]
 end
+local ARTICLE_AG
 local SUBJ3 = { anyone = 1, someone = 1, somebody = 1, anybody = 1, who = 1, he = 1, she = 1, everyone = 1, everybody = 1,
 	nobody = 1, boss = 1, tank = 1, healer = 1 }
-local ARTICLE = { the = 1, a = 1, an = 1, my = 1, your = 1, this = 1, that = 1, his = 1, her = 1, our = 1 }
+local ARTICLE = { the = 1, a = 1, an = 1, my = 1, your = 1, this = 1, that = 1, his = 1, her = 1, our = 1, ur = 1, two = 1,
+	these = 1, those = 1 }
 local FEM_OF = { o = "a", os = "as", um = "uma", meu = "minha", seu = "sua", este = "esta", esse = "essa", nosso = "nossa",
 	dele = "dele", dela = "dela", ["do"] = "da", no = "na", pelo = "pela", ao = "à", num = "numa", dum = "duma",
-	meus = "minhas", seus = "suas", teu = "tua" }
+	meus = "minhas", seus = "suas", teu = "tua", dois = "duas", esses = "essas", estes = "estas", aqueles = "aquelas",
+	aquele = "aquela", uns = "umas", nossos = "nossas" }
+local AGREE = { last = 1, first = 1, ["next"] = 1, other = 1, another = 1, same = 1, whole = 1, all = 1, every = 1, many = 1 }
+local PLURAL_OF = { o = "os", a = "as", meu = "meus", minha = "minhas", seu = "seus", sua = "suas", esse = "esses", essa = "essas",
+	este = "estes", esta = "estas", nosso = "nossos", nossa = "nossas", um = "uns", uma = "umas", aquele = "aqueles", aquela = "aquelas" }
 local ARTICLE_ES = { el = 1, un = 1, mi = 1, tu = 1, su = 1, este = 1, ese = 1, del = 1, al = 1, nuestro = 1, mis = 1, tus = 1, sus = 1 }
 local MASC_A = { dia = 1, mapa = 1, problema = 1, sistema = 1, tema = 1, clima = 1, idioma = 1, programa = 1, planeta = 1,
 	cara = 1, guia = 1, aggro = 1 }
+local FEM_W = {}
+for w in ("chave missão mão ponte parte sorte morte noite gente fonte torre classe pele rede árvore nave cor dor flor vez voz paz " ..
+	"luz raiz cruz nuvem haste ordem prisão opção região reunião legião sessão saída entrada"):gmatch("[^ ]+") do
+	FEM_W[w] = 1
+	FEM_W[(w:gsub("ão$", "ões"):gsub("([rzl])$", "%1es"):gsub("([^s])$", "%1s"))] = 1
+end
 local function Feminine(w)
 	if MASC_A[w] then return false end
+	if FEM_W[w] then return true end
 	return (w:find("a$") or w:find("as$") or w:find("ção$") or w:find("ções$") or w:find("dade$") or w:find("gem$")) and true or false
 end
+ARTICLE_AG = setmetatable({}, { __index = function(_, k) return ARTICLE[k] or AGREE[k] end })
 -- "we are" depois do pronome: ser (somos) ou estar (estamos: lugar, estado, pronto...)
 SER = { i = "sou", we = "somos", you = "é", they = "são", he = "é", she = "é", it = "é", u = "é", guys = "são" }
 ESTAR = { i = "estou", we = "estamos", you = "está", they = "estão", he = "está", she = "está", it = "está", u = "está", guys = "estão" }
@@ -314,14 +351,127 @@ ESTAR_NEXT = { here = 1, there = 1, ready = 1, done = 1, ok = 1, okay = 1, fine 
 	sick = 1, home = 1, alive = 1, inside = 1, outside = 1, sorry = 1, still = 1, already = 1, so = 1, very = 1, too = 1 }
 -- adjetivos do inglês que vão para depois do nome em português
 local EN_ADJ = {}
-for w in ("new old good bad big small little great nice beautiful pretty strong weak fast slow rare epic legendary blue red " ..
-	"green black white golden full empty easy hard cheap expensive cool awesome huge tiny better worse dark bright"):gmatch("[^ \t\r\n]+") do
+for w in ("new old good bad big small little great nice beautiful strong weak fast slow rare epic legendary blue red " ..
+	"green black white golden full empty easy hard cheap expensive cool awesome huge tiny better worse dark bright " ..
+	"orange purple yellow pink gray grey brown hidden future invisible nameless"):gmatch("[^ \t\r\n]+") do
 	EN_ADJ[w] = 1
 end
 -- palavras que não são nome de coisa (depois de "this/that": "that is" = "isso é", não "esse é")
-local NOT_NOUN = { is = 1, was = 1, are = 1, will = 1, can = 1, could = 1, should = 1, would = 1, one = 1, too = 1, also = 1,
+local NOT_NOUN = { no = 1, yes = 1, right = 1, is = 1, was = 1, are = 1, will = 1, can = 1, could = 1, should = 1, would = 1, one = 1, too = 1, also = 1,
 	["and"] = 1, ["or"] = 1, ["for"] = 1, to = 1, ["in"] = 1, on = 1, at = 1, with = 1, please = 1, pls = 1, plz = 1, so = 1,
 	["if"] = 1, but = 1, lol = 1, guy = 1, guys = 1, ok = 1, now = 1, again = 1, ["?"] = 1 }
+
+-- quem faz a ação do verbo na posição i ("we just got" = nós; "we dont need" = nós;
+-- "did we miss" = nós, no passado; "dont heal" no começo = ordem)
+local SKIP_ADV = { just = 1, still = 1, already = 1, also = 1, never = 1, really = 1, all = 1, finally = 1, both = 1,
+	actually = 1, even = 1, only = 1, probably = 1, prolly = 1, now = 1, ["then"] = 1 }
+local NEG_PRES = { dont = 1, ["don't"] = 1, doesnt = 1, ["doesn't"] = 1, ["not"] = 1 }
+local NEG_PAST = { didnt = 1, ["didn't"] = 1, havent = 1, ["haven't"] = 1, hasnt = 1, ["hasn't"] = 1 }
+local function SubjectOf(words, i)
+	local j, past, neg = i - 1, false, false
+	while j >= 1 and SKIP_ADV[words[j]] do j = j - 1 end
+	if j >= 1 and NEG_PAST[words[j]] then past, neg, j = true, true, j - 1
+	elseif j >= 1 and NEG_PRES[words[j]] then neg, j = true, j - 1 end
+	while j >= 1 and SKIP_ADV[words[j]] do j = j - 1 end
+	local w = words[j]
+	local idx = w and PERS[w]
+	if w == "guys" and (words[j - 1] == "u" or words[j - 1] == "you") then idx, j = 4, j - 1 end
+	if idx then
+		local a = words[j - 1]
+		if a == "did" then past = true
+		elseif a and MODAL[a] and a ~= "do" and a ~= "does" then return nil end
+		return idx, past
+	end
+	if neg and j < 1 then return nil, past, true end
+	if past then return 2, true end -- "didnt see" sem quem = eu
+	return nil
+end
+-- só "ok / agora / só..." antes: começo da frase (ordem: "kk now just kill" = "ok agora só mata")
+local START_SKIP = { ok = 1, okay = 1, kk = 1, k = 1, now = 1, just = 1, so = 1, ["then"] = 1, pls = 1, please = 1, plz = 1,
+	lol = 1, hey = 1, yo = 1, yes = 1, yeah = 1, yep = 1, ya = 1, alright = 1, also = 1, guys = 1, mage = 1, hunter = 1, druid = 1,
+	tank = 1, healer = 1, priest = 1, pally = 1, rogue = 1, warrior = 1, shaman = 1, shammy = 1, warlock = 1, lock = 1, ["and"] = 1 }
+local function AtStart(words, i)
+	if i <= 1 then return true end
+	for j = i - 1, 1, -1 do if not START_SKIP[words[j]] then return false end end
+	return true
+end
+-- passado do português (1 = ele/você, 2 = eu, 3 = nós, 4 = eles)
+local IRR_PAST = { ser = { "foi", "fui", "fomos", "foram" }, ir = { "foi", "fui", "fomos", "foram" },
+	ter = { "teve", "tive", "tivemos", "tiveram" }, fazer = { "fez", "fiz", "fizemos", "fizeram" },
+	poder = { "pôde", "pude", "pudemos", "puderam" }, ver = { "viu", "vi", "vimos", "viram" }, dar = { "deu", "dei", "demos", "deram" },
+	estar = { "esteve", "estive", "estivemos", "estiveram" }, saber = { "soube", "soube", "soubemos", "souberam" },
+	querer = { "quis", "quis", "quisemos", "quiseram" }, dizer = { "disse", "disse", "dissemos", "disseram" },
+	trazer = { "trouxe", "trouxe", "trouxemos", "trouxeram" }, vir = { "veio", "vim", "viemos", "vieram" } }
+local function PastPT(f, idx)
+	idx = idx or 1
+	if IRR_PAST[f] then return IRR_PAST[f][idx] end
+	local stem, v = f:match("^(.-)([aei])r$")
+	if not stem then return f end
+	if v == "a" then
+		if idx == 2 then
+			if stem:find("c$") then return stem:sub(1, -2) .. "quei" end
+			if stem:find("g$") then return stem .. "uei" end
+			if stem:find("ç$") then return stem:sub(1, -3) .. "cei" end
+			return stem .. "ei"
+		end
+		return stem .. ({ "ou", "ei", "amos", "aram" })[idx]
+	elseif v == "e" then return stem .. ({ "eu", "i", "emos", "eram" })[idx] end
+	return stem .. ({ "iu", "i", "imos", "iram" })[idx]
+end
+LG.PastPT = PastPT
+local TO_DROP = { want = 1, wants = 1, wanted = 1, need = 1, needs = 1, needed = 1, try = 1, tries = 1, tried = 1, like = 1,
+	likes = 1, liked = 1, love = 1, forgot = 1, forget = 1, gonna = 1, going = 1, ["start"] = 1, started = 1, decided = 1 }
+-- nome em inglês que em português parece verbo ("power" = "poder", não "pode")
+local EN_NOUN = { power = 1, powers = 1 }
+local PREP = { ["in"] = 1, on = 1, ["for"] = 1, with = 1, to = 1, at = 1, of = 1, from = 1, into = 1, about = 1 }
+-- "so" antes de adjetivo = "tão" ("so valuable" = "tão valioso")
+local SO_ADJ = { valuable = 1, fat = 1, far = 1, long = 1, close = 1, lost = 1, slow = 1, fast = 1, good = 1, bad = 1, cool = 1,
+	easy = 1, strong = 1, weak = 1, cheap = 1, expensive = 1, big = 1, small = 1, lucky = 1, tired = 1, op = 1, ez = 1, annoying = 1,
+	funny = 1, stupid = 1, slowly = 1, quick = 1, quickly = 1, close = 1, high = 1, low = 1 }
+-- depois de "estar/ser": "lost" = perdido (não "perdeu"), "dead" = morto...
+local BE_PREV = { im = 1, ["i'm"] = 1, is = 1, are = 1, am = 1, r = 1, was = 1, were = 1, be = 1, its = 1, ["it's"] = 1,
+	["we're"] = 1, ["you're"] = 1, youre = 1, ["they're"] = 1, ["he's"] = 1, ["she's"] = 1, get = 1, guys = 1, still = 1, pretty = 1 }
+local ADJ_BE = { lost = "perdido", dead = "morto", stuck = "preso", busy = "ocupado", tired = "cansado", ready = "pronto",
+	bugged = "bugado", full = "cheio", good = "bem", done = "pronto", back = "de volta", sure = "certo", late = "atrasado" }
+local STATE_NEXT = { here = 1, there = 1, down = 1, up = 1, over = 1, offline = 1, online = 1, bugged = 1, stuck = 1,
+	outside = 1, inside = 1, ready = 1, done = 1, dead = 1, back = 1, lost = 1, at = 1, ["in"] = 1, on = 1, busy = 1, afk = 1,
+	oom = 1, full = 1, close = 1, near = 1, alive = 1, home = 1, almost = 1, ok = 1, okay = 1, fine = 1, late = 1, behind = 1 }
+-- "X quest" = "missão de X" ("necklace quest" = "missão de colar")
+local HEAD = { quest = 1, quests = 1, buff = 1, water = 1, enchant = 1, bank = 1, item = 1, items = 1, area = 1, side = 1, spirit = 1,
+	money = 1, machine = 1, drops = 1, chain = 1, armor = 1, set = 1, potion = 1, potions = 1, mount = 1, run = 1 }
+local NOT_HEAD_N = { the = 1, a = 1, an = 1, ["and"] = 1, ["or"] = 1, but = 1, so = 1, no = 1, ["not"] = 1, all = 1, any = 1,
+	some = 1, more = 1, most = 1, every = 1, each = 1, last = 1, first = 1, next = 1, one = 1, other = 1, another = 1, same = 1,
+	need = 1, needs = 1, get = 1, got = 1, have = 1, has = 1, share = 1, ["do"] = 1, take = 1, my = 1, your = 1, ur = 1, our = 1,
+	their = 1, his = 1, her = 1, this = 1, that = 1, these = 1, those = 1, i = 1, you = 1, u = 1, we = 1, they = 1, he = 1,
+	she = 1, it = 1, just = 1, now = 1, ["then"] = 1, here = 1, there = 1, very = 1, really = 1, too = 1, lf = 1, wtb = 1, wts = 1,
+	lfg = 1, lfm = 1, free = 1, good = 1, new = 1, easy = 1, ["for"] = 1, ["in"] = 1, on = 1, at = 1, to = 1, of = 1, with = 1,
+	from = 1, inv = 1, invite = 1, pls = 1, please = 1, can = 1, will = 1, use = 1, kill = 1, start = 1, finish = 1, ["end"] = 1,
+	through = 1, by = 1, over = 1, under = 1, after = 1, before = 1, about = 1, into = 1, near = 1, behind = 1, around = 1,
+	without = 1, across = 1, up = 1, down = 1, out = 1, off = 1, is = 1, are = 1, was = 1, were = 1, be = 1, am = 1, r = 1,
+	yes = 1, ok = 1, right = 1, also = 1, still = 1, even = 1, every = 1 }
+-- "em o" = "no", "de a" = "da"...
+local CONTR = { { "em o", "no" }, { "em a", "na" }, { "em os", "nos" }, { "em as", "nas" }, { "de o", "do" }, { "de a", "da" },
+	{ "de os", "dos" }, { "de as", "das" }, { "em um", "num" }, { "em uma", "numa" }, { "por o", "pelo" }, { "por a", "pela" },
+	{ "por os", "pelos" }, { "por as", "pelas" }, { "em ele", "nele" }, { "em ela", "nela" }, { "de ele", "dele" },
+	{ "de ela", "dela" }, { "em eles", "neles" }, { "de eles", "deles" }, { "em esse", "nesse" }, { "em essa", "nessa" },
+	{ "em este", "neste" }, { "em esta", "nesta" }, { "em isso", "nisso" }, { "em isto", "nisto" }, { "de esse", "desse" },
+	{ "de essa", "dessa" }, { "de este", "deste" }, { "de esta", "desta" }, { "de isso", "disso" }, { "de isto", "disto" },
+	{ "em seu", "no seu" }, { "em sua", "na sua" }, { "em seus", "nos seus" }, { "em suas", "nas suas" },
+	{ "em meu", "no meu" }, { "em minha", "na minha" }, { "em nosso", "no nosso" }, { "em nossa", "na nossa" } }
+local function Polish(s)
+	s = " " .. s .. " "
+	for _ = 1, 2 do
+		for _, c in ipairs(CONTR) do s = s:gsub(" " .. c[1] .. " ", " " .. c[2] .. " ") end
+	end
+	-- "nós precisamos" = "precisamos"; "eu estou" = "estou" (o verbo já diz quem é)
+	s = s:gsub(" nós (não )", " %1"):gsub(" nós ([^ |]+mos) ", " %1 "):gsub(" não ([^ |]+mos) ", " não %1 ")
+	for _, a in ipairs({ "ainda", "já", "só", "também", "nunca", "ainda não", "já não", "só não", "nunca mais" }) do
+		s = s:gsub(" nós " .. a .. " ([^ |]+mos) ", " " .. a .. " %1 ")
+	end
+	s = s:gsub(" eu estou ", " estou "):gsub(" acho que não eu ", " acho que não ")
+	return (s:gsub("^ +", ""):gsub(" +$", ""))
+end
+LG.Polish = Polish
 
 -- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
 function LG.Gloss(msg, lang)
@@ -339,11 +489,29 @@ function LG.Gloss(msg, lang)
 			end
 		end
 		if hit then
+			-- no começo da frase, expressão que começa com verbo vira ordem ("dont leave the group" = "não sai do grupo")
+			local v1, rest = hit:match("^([^ ]+)(.*)$")
+			if lang == "en" and v1 and IsVerb(v1) and (AtStart(words, i)
+				or (NEG_PRES[words[i - 1] or ""] and AtStart(words, i - 1))) then
+				hit = Third(v1) .. rest
+			end
 			parts[#parts + 1] = hit
 			-- expressão que termina em verbo ("vou ressuscitar") conta como verbo
 			verbs[#parts] = IsVerb(hit:match("([^ \t\r\n]+)$")) or nil
 			list[#list + 1] = { table.concat(words, " ", i, i + used - 1), hit }
 			i = i + used
+		elseif lang == "en" and (w == "do" or w == "does" or w == "did") and words[i + 1] and PERS[words[i + 1]]
+			and words[i + 2] then
+			-- pergunta: "how do we do it" = "como fazemos isso" (o "do" só marca a pergunta)
+			i = i + 1
+		elseif lang == "en" and w == "to" and (verbs[#parts] or TO_DROP[words[i - 1] or ""]) and words[i + 1]
+			and IsVerb(First(Lookup("en", words[i + 1]) or "")) then
+			-- "want to see" = "quer ver"; "forgot to get" = "esqueci de pegar"
+			if words[i - 1] == "forgot" or words[i - 1] == "forget" then parts[#parts + 1] = "de" end
+			i = i + 1
+		elseif lang == "en" and tonumber(w) and words[i + 1] == "more" then
+			parts[#parts + 1] = "mais " .. w
+			i = i + 2
 		elseif lang == "en" and w == "me" and verbs[#parts] then
 			-- "heal me" = "me cura"; "can you res me" = "pode me ressuscitar"
 			parts[#parts] = "me " .. parts[#parts]
@@ -353,11 +521,36 @@ function LG.Gloss(msg, lang)
 			local g, pastVerb
 			local nx = words[i + 1]
 			-- passado do inglês na pessoa certa ("i bought" = "eu comprei", "we arrived" = "nós chegamos")
-			if lang == "en" and not DICT.en[w] then
-				local past = Big("en_pt", "~p:" .. w)
-				if past then g, pastVerb = Pick(past, PERS[words[i - 1] or ""]), true end
+			local prevW = words[i - 1]
+			if lang == "en" and prevW and BE_PREV[prevW] and ADJ_BE[w] then
+				g = ADJ_BE[w] -- "im lost" = "estou perdido"
+				if prevW == "guys" and g:find("o$") then g = "estão " .. g .. "s" end
+			elseif lang == "en" then
+				local hand = DICT.en[w]
+				local past = (hand and hand:find("|", 1, true) and hand)
+					or (not MODAL[w] and not Big("en_pt", "~v:" .. w) and (not hand or (hand:find("/", 1, true) and SubjectOf(words, i))) and Big("en_pt", "~p:" .. w))
+				if past then g, pastVerb = Pick(past, (SubjectOf(words, i)) or PERS[prevW or ""]), true end
 			end
 			g = g or Lookup(lang, w)
+			if g and g:find("|", 1, true) then g = Pick(g, (SubjectOf(words, i))) end
+			if lang == "en" then
+				if w == "ur" and not (prevW and PREP[prevW]) then g = "você é" end -- "ur healer" = "você é curador"
+				if (w == "guys" or w == "guy") and prevW and (ARTICLE[prevW] or prevW == "those" or prevW == "these") then
+					g = (w == "guys") and "caras" or "cara"
+				end
+				if w == "so" and words[i + 1] and (EN_ADJ[words[i + 1]] or SO_ADJ[words[i + 1]]) then g = "tão" end
+				-- "think we needed..." sem "eu" = "acho que"
+				if w == "think" and (i == 1 or ({ but = 1, ["and"] = 1, so = 1, ["or"] = 1, shit = 1, damn = 1, also = 1 })[prevW]) then
+					g = "acho que"
+				end
+				-- "its here" / "is down there" / "was offline" = está / estava
+				local nx2 = words[i + 1]
+				local stateNext = nx2 and (nx2:sub(-3) == "ing" or STATE_NEXT[nx2])
+				if stateNext and (w == "its" or w == "it's" or (w == "is" and not (prevW and SER[prevW]))) then g = "está" end
+				if stateNext and (w == "was" or w == "were") and not (nx2:sub(-3) == "ing") then
+					g = (prevW == "we") and "estávamos" or (w == "were" and "estavam" or "estava")
+				end
+			end
 			if lang == "en" then
 				-- "is/are/am + -ing" = está/estão/estou + gerúndio ("the healer is drinking")
 				if nx and nx:sub(-3) == "ing" and (w == "is" or w == "are" or w == "am" or w == "r") then
@@ -367,7 +560,9 @@ function LG.Gloss(msg, lang)
 				-- (só depois de um nome: "the mobs that", "the healer that"; não em "ngl that was")
 				local p1, p2 = words[i - 1], words[i - 2]
 				local afterNoun = p1 and ((p1:sub(-1) == "s" and #p1 > 3 and not p1:find("ss$")) or (p2 and ARTICLE[p2]))
-				if w == "that" and afterNoun and nx and (AUX_THAT[nx] or IsVerb(First(Lookup("en", nx) or ""))) then g = "que" end
+				if w == "that" and afterNoun and nx and (AUX_THAT[nx] or PERS[nx] or IsVerb(First(Lookup("en", nx) or ""))) then
+					g = "que"
+				end
 				-- "we are" = "nós somos/estamos" (antes saía "nós são")
 				local pv = words[i - 1]
 				if (w == "are" or w == "is" or w == "am" or w == "r") and pv and SER[pv] and not (nx and nx:sub(-3) == "ing") then
@@ -387,17 +582,19 @@ function LG.Gloss(msg, lang)
 			if g then
 				local f = First(g)
 				local verb = pastVerb or false
-				if lang == "en" and IsVerb(f) then
+				if lang == "en" and IsVerb(f) and not EN_NOUN[w] then
 					verb = true
 					local prev = words[i - 1]
 					-- (em "can you share" o verbo fica no infinitivo: "você pode compartilhar")
-					local subj = prev and PERS[prev] and not MODAL[words[i - 2] or ""]
-					local pres = subj and Big("en_pt", "~v:" .. w)
-					if pres then
-						f = Pick(pres, PERS[prev]) -- "we arrive" = "nós chegamos"
-					elseif subj then
-						f = ConjPT(f, PERS[prev]) -- "they alarm" = "eles alarmam"
-					elseif i == 1 or (prev and SUBJ3[prev]) or nx == "please" or nx == "pls" or nx == "plz"
+					local si, spast, imper = SubjectOf(words, i)
+					local pres = si and not spast and not DICT.en[w] and Big("en_pt", "~v:" .. w)
+					if si and spast then
+						f = PastPT(f, si) -- "we didnt get" = "nós não pegamos"
+					elseif pres then
+						f = Pick(pres, si) -- "we arrive" = "nós chegamos"
+					elseif si then
+						f = ConjPT(f, si) -- "they alarm" = "eles alarmam"
+					elseif imper or i == 1 or AtStart(words, i) or (prev and SUBJ3[prev] and not MODAL[words[i - 2] or ""]) or nx == "please" or nx == "pls" or nx == "plz"
 						or (i == #words and verbs[#parts] and not MODAL[prev or ""]) then -- "ress, wait" = "espera"
 						f = Third(f) -- ordem: "wait please" = "espera, por favor"
 					end
@@ -422,7 +619,7 @@ function LG.Gloss(msg, lang)
 			local a, n = parts[j], parts[j + 1]
 			local swapped = false
 			if EN_ADJ[srcs[j] or ""] and srcs[j + 1] and not verbs[j + 1] and not ARTICLE[srcs[j + 1]]
-				and not NOT_NOUN[srcs[j + 1]] and not EN_ADJ[srcs[j + 1]] and not a:find("[ \t|]") and not n:find("[ \t|]") then
+				and not NOT_NOUN[srcs[j + 1]] and not EN_ADJ[srcs[j + 1]] and not a:find("|", 1, true) and not n:find("[ \t|]") then
 				if Feminine(n) and a:find("o$") then a = a:sub(1, -2) .. "a" end
 				if n:find("s$") and not a:find("s$") then a = a .. "s" end
 				parts[j], parts[j + 1] = n, a
@@ -432,9 +629,34 @@ function LG.Gloss(msg, lang)
 			j = j + (swapped and 2 or 1)
 		end
 	end
+	-- "their shield" = "o escudo deles"
+	if lang == "en" then
+		for j = 1, #parts - 1 do
+			if srcs[j] == "their" and srcs[j + 1] and not verbs[j + 1] and not parts[j + 1]:find("[ \t|]") then
+				parts[j] = Feminine(parts[j + 1]) and "a" or "o"
+				parts[j + 1] = parts[j + 1] .. " deles"
+			end
+		end
+	end
+	-- nome + nome: "necklace quest" = "missão de colar"
+	if lang == "en" then
+		local j = 1
+		while j < #parts do
+			local a, b = srcs[j], srcs[j + 1]
+			if a and b and HEAD[b] and not NOT_HEAD_N[a] and not NOT_NOUN[a] and not verbs[j] and not EN_ADJ[a] and not tonumber(a)
+				and not (a:find("ing$") and not ARTICLE[srcs[j - 1] or ""])
+				and not parts[j]:find("[ \t|]") and not parts[j + 1]:find("|", 1, true) and not IsVerb(parts[j]) then
+				parts[j], parts[j + 1] = parts[j + 1], "de " .. parts[j]
+				srcs[j], srcs[j + 1] = b, a
+				j = j + 2
+			else
+				j = j + 1
+			end
+		end
+	end
 	-- artigo concorda com a palavra seguinte ("the quest" = "a missão", "mi casa" = "minha casa")
 	do
-		local ART = lang == "en" and ARTICLE or ARTICLE_ES
+		local ART = lang == "en" and ARTICLE_AG or ARTICLE_ES
 		for j = 1, #parts - 1 do
 			local s = srcs[j]
 			local nx = parts[j + 1]
@@ -442,14 +664,21 @@ function LG.Gloss(msg, lang)
 			if nw then
 				local base = parts[j]
 				if s == "this" or s == "that" then
-					if not NOT_NOUN[srcs[j + 1] or "?"] and srcs[j + 1] then base = (s == "this") and "este" or "esse" end
+					if not NOT_NOUN[srcs[j + 1] or "?"] and srcs[j + 1] and not ARTICLE[srcs[j + 1]] then
+						base = (s == "this") and "este" or "esse"
+					end
 				end
 				if Feminine(nw) and FEM_OF[base] then base = FEM_OF[base] end
+				if lang == "en" and AGREE[s] and Feminine(nw) and base:find("o$") then base = base:sub(1, -2) .. "a" end
+				if lang == "en" and nw:find("[^s]s$") and srcs[j + 1] and srcs[j + 1]:find("s$") and PLURAL_OF[base] then
+					base = PLURAL_OF[base] -- "your bags" = "suas bolsas"
+				end
 				parts[j] = base
 			end
 		end
 	end
 	local sentence = table.concat(parts, " ")
+	if lang == "en" then sentence = Polish(sentence) end
 	if msg:find("%?[ \t\r\n]*$") then sentence = sentence .. "?" end
 	return sentence, list, unknown
 end
