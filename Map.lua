@@ -954,6 +954,11 @@ local ZONES = {
 	-- cidades (só pesca)
 	[1453] = { nil, nil, -20 }, [1455] = { nil, nil, -20 }, [1458] = { nil, nil, -20 },
 	[1454] = { nil, nil, -20 }, [1456] = { nil, nil, -20 }, [1457] = { nil, nil, -20 },
+	-- zonas novas do WoW Forever
+	[2482] = { 55, 60, 330 }, -- Monte Hyjal
+	[2521] = { 1, 12, -70 },  -- Ilha de Zefras
+	[2548] = { 35, 45, 130 }, -- Sendas do Rio
+	[2652] = { 35, 45, 130 }, -- Shen'dralas
 }
 Map.ZONES = ZONES
 
@@ -1703,7 +1708,13 @@ local function TagPaint(t, lit)
 	if t.line then t.line:SetColorTexture(r, g, b, lit and 1 or 0.65) end
 	t.dot:SetVertexColor(r, g, b, 1)
 	local e = lit and C.gold or C.line
-	t.edge:SetColorTexture(e[1], e[2], e[3], 1)
+	if D().tagStyle == "over" then
+		t.edge:SetColorTexture(e[1], e[2], e[3], lit and 0.9 or 0)
+		t.fill:SetColorTexture(0.04, 0.04, 0.04, lit and 0.85 or 0.48)
+	else
+		t.edge:SetColorTexture(e[1], e[2], e[3], 1)
+		t.fill:SetColorTexture(0.05, 0.045, 0.04, 0.88)
+	end
 end
 
 local function TagEnter(self)
@@ -2007,9 +2018,27 @@ function Map.GuideDraw()
 			if nx then
 				co.tagsUsed = co.tagsUsed + 1
 				local t = Tag(co.tagsUsed)
+				local over = D().tagStyle == "over"
 				t.nx, t.ny, t.map = nx, ny, k.mapID
-				t.text:SetText(world and LvText(k.mapID) or (Map.ZoneName(k.mapID) .. "  " .. LvText(k.mapID)))
-				t:SetWidth(math.floor((t.text:GetStringWidth() or 80) + 10))
+				t.text:SetText((world or over) and LvText(k.mapID) or (Map.ZoneName(k.mapID) .. "  " .. LvText(k.mapID)))
+				t.text:ClearAllPoints()
+				if over then
+					pcall(function()
+						local font = t.text:GetFont()
+						if font then t.text:SetFont(font, 9, "OUTLINE") end
+					end)
+					t.text:SetPoint("CENTER", 0, 0)
+					t:SetHeight(13)
+					t:SetWidth(math.floor((t.text:GetStringWidth() or 28) + 8))
+				else
+					pcall(function()
+						local font = t.text:GetFont()
+						if font then t.text:SetFont(font, 9.5, "") end
+					end)
+					t.text:SetPoint("LEFT", 5, 0)
+					t:SetHeight(TAG_H)
+					t:SetWidth(math.floor((t.text:GetStringWidth() or 80) + 10))
+				end
 				TagPaint(t, false)
 			end
 		end

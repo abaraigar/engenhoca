@@ -2923,19 +2923,21 @@ local function BarPreview(card)
 		local d = B()
 		-- tamanho e espaço proporcionais aos de verdade (cabendo no quadro)
 		local S = math.floor((d.size or 44) * 0.55)
+		local R = d.remindSmall and math.max(11, math.floor(S * 0.75 + 0.5)) or S
 		local G = math.floor((d.gap or 4) * 0.55)
 		-- 4 botões e o lembrete (5º) no lado escolhido
-		local _, W0 = CD.BarGeometry(N - 1, 1, S, G, d.remindAt)
+		local _, W0 = CD.BarGeometry(N - 1, 1, S, G, d.remindAt, R)
 		local k = math.min(1, 176 / W0)
-		S, G = math.max(14, math.floor(S * k)), math.floor(G * k)
-		local pos, W, H = CD.BarGeometry(N - 1, 1, S, G, d.remindAt)
+		S, R, G = math.max(14, math.floor(S * k)), math.max(11, math.floor(R * k)), math.floor(G * k)
+		local pos, W, H = CD.BarGeometry(N - 1, 1, S, G, d.remindAt, R)
 		local now = GetTime()
 		for i, c in ipairs(cells) do
-			c:SetSize(S, S)
+			local sz = pos[i][3] or S
+			c:SetSize(sz, sz)
 			c:ClearAllPoints()
 			c:SetPoint("TOPLEFT", p, "TOP", -W / 2 + pos[i][1], -66 + H / 2 - pos[i][2])
 			if c.g then
-				CD.SizeGlow(c.g, S)
+				CD.SizeGlow(c.g, sz)
 				CD.PulseGlow(c.g, now)
 			end
 		end
@@ -3027,8 +3029,8 @@ NS.AddPage({
 		gap:SetPoint("TOPLEFT", what, "TOP", 12, -36)
 		gap:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		local hint = UI.Label(what, L.HB_WHAT_HINT, "GameFontHighlightSmall", C.muted)
-		hint:SetPoint("TOPLEFT", 14, -90)
-		hint:SetPoint("RIGHT", what, "RIGHT", -114, 0)
+		hint:SetPoint("TOPLEFT", 14, -88)
+		hint:SetPoint("RIGHT", what, "RIGHT", -110, 0)
 		local resetOrd = CreateFrame("Button", nil, what)
 		resetOrd:SetSize(96, 16)
 		resetOrd:SetPoint("TOPRIGHT", what, "TOPRIGHT", -14, -88)
@@ -3041,14 +3043,23 @@ NS.AddPage({
 			NS.Refresh()
 		end)
 		resetOrd:Hide()
-		local empty = UI.Label(what, L.HB_EMPTY, "GameFontHighlightSmall", C.muted)
-		empty:SetPoint("TOPLEFT", 14, -116)
-		empty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
-		-- lembrar buffs: clique no buff para ele entrar no fim da barra
-		local remLabel = UI.Label(what, L.HB_REMIND, "GameFontHighlightSmall", C.text)
-		remLabel:SetPoint("TOPLEFT", 14, -160)
-		-- de que lado da barra ficam
-		UI.Chips(what, 330, -154, 72, {
+		local previewBox = CreateFrame("Frame", nil, what)
+		previewBox:SetPoint("TOPLEFT", 14, -118)
+		previewBox:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		previewBox:SetHeight(56)
+		UI.Box(previewBox, C.line, { 0.04, 0.038, 0.035, 0.9 })
+		local empty = UI.Label(previewBox, L.HB_EMPTY, "GameFontHighlightSmall", C.muted)
+		empty:SetPoint("CENTER", 0, 0)
+		-- bloco dos controles e candidatos de "Lembrar buffs" (ancorado dinamicamente abaixo da prévia)
+		local remWrap = CreateFrame("Frame", nil, what)
+		remWrap:SetPoint("TOPLEFT", previewBox, "BOTTOMLEFT", -14, -12)
+		remWrap:SetPoint("RIGHT", what, "RIGHT", 0, 0)
+		remWrap:SetHeight(160)
+		-- lembrar buffs: clique no buff para ele entrar na barra
+		local remLabel = UI.Label(remWrap, L.HB_REMIND, "GameFontHighlightSmall", C.text)
+		remLabel:SetPoint("TOPLEFT", 14, -6)
+		-- de que lado da barra ficam (x=330..636)
+		UI.Chips(remWrap, 330, 0, 72, {
 			{ "right", L.HB_AT_RIGHT }, { "left", L.HB_AT_LEFT }, { "below", L.HB_AT_BELOW }, { "above", L.HB_AT_ABOVE },
 		}, function() return B().remindAt end, function(v)
 			B().remindAt = v
@@ -3056,8 +3067,8 @@ NS.AddPage({
 			CD.LayoutBar()
 			NS.Refresh()
 		end)
-		-- organização (Juntos / Por grupo) e tamanho (Mesmo tamanho / Menores) dos lembretes
-		UI.Chips(what, 14, -182, 86, {
+		-- organização (Juntos / Por grupo) à esquerda e tamanho (Mesmo tamanho / Menores) alinhado à direita (x=330..636)
+		UI.Chips(remWrap, 14, -32, 96, {
 			{ false, L.HB_REM_TOGETHER }, { true, L.HB_REM_BYGROUP },
 		}, function() return B().remindSplit == true end, function(v)
 			B().remindSplit = v and true or false
@@ -3065,7 +3076,7 @@ NS.AddPage({
 			CD.LayoutBar()
 			NS.Refresh()
 		end)
-		UI.Chips(what, 206, -182, 108, {
+		UI.Chips(remWrap, 330, -32, 150, {
 			{ false, L.HB_REM_SZ_SAME }, { true, L.HB_REM_SZ_SMALL },
 		}, function() return B().remindSmall == true end, function(v)
 			B().remindSmall = v and true or false
@@ -3073,14 +3084,14 @@ NS.AddPage({
 			CD.LayoutBar()
 			NS.Refresh()
 		end)
-		local remEmpty = UI.Label(what, L.HB_REMIND_EMPTY, "GameFontHighlightSmall", C.muted)
-		remEmpty:SetPoint("TOPLEFT", 14, -214)
-		remEmpty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		local remEmpty = UI.Label(remWrap, L.HB_REMIND_EMPTY, "GameFontHighlightSmall", C.muted)
+		remEmpty:SetPoint("TOPLEFT", 14, -68)
+		remEmpty:SetPoint("RIGHT", remWrap, "RIGHT", -14, 0)
 		local remCells = {}
 		local function RemCell(i)
 			local c = remCells[i]
 			if c then return c end
-			c = SmallIcon(what, 28)
+			c = SmallIcon(remWrap, 28)
 			c.check = UI.Tex(c, "OVERLAY", ORANGE)
 			c.check:SetSize(8, 8)
 			c.check:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -3109,62 +3120,6 @@ NS.AddPage({
 			{ key = "combat", label = L.HB_REM_COMBAT },
 			{ key = "totem", label = L.HB_REM_TOTEMS },
 		}
-		UI.track[#UI.track + 1] = {
-			Update = function()
-				local list = CD.RemindCandidates()
-				local rem = Reminders()
-				local cols = 16
-				local buckets = { buff = {}, combat = {}, totem = {} }
-				for _, e in ipairs(list) do
-					local b = buckets[e.group or "buff"] or buckets.buff
-					b[#b + 1] = e
-				end
-				local active = {}
-				for _, g in ipairs(REM_GROUPS) do
-					if #buckets[g.key] > 0 then active[#active + 1] = g end
-				end
-				local multi = #active > 1
-				local idx, y = 0, -212
-				for h = 1, #remHeads do remHeads[h]:Hide() end
-				for gi, g in ipairs(active) do
-					if multi then
-						local hd = remHeads[gi]
-						if not hd then
-							hd = UI.Label(what, "", "GameFontHighlightSmall", C.muted)
-							remHeads[gi] = hd
-						end
-						hd:SetText(g.label)
-						hd:ClearAllPoints()
-						hd:SetPoint("TOPLEFT", 14, y)
-						hd:Show()
-						y = y - 16
-					end
-					local items = buckets[g.key]
-					for i, e in ipairs(items) do
-						idx = idx + 1
-						local c = RemCell(idx)
-						c.id, c.aura = e.id, e.aura
-						c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
-						local on = rem[e.id] and true or false
-						c.icon:SetDesaturated(not on)
-						c.icon:SetAlpha(on and 1 or 0.55)
-						UI.Paint(c.edge, on and ORANGE or C.line)
-						c.check:SetShown(on)
-						local row = math.floor((i - 1) / cols)
-						local col = (i - 1) % cols
-						c:ClearAllPoints()
-						c:SetPoint("TOPLEFT", 14 + col * 34, y - row * 34)
-						c:Show()
-					end
-					local rows = math.ceil(#items / cols)
-					y = y - rows * 34 - 4
-				end
-				for i = idx + 1, #remCells do remCells[i]:Hide() end
-				local h = math.max(272, -y + 28)
-				what:SetHeight(h)
-				remEmpty:SetShown(#list == 0)
-			end,
-		}
 		local note = UI.Label(what, L.HB_COMBAT_NOTE, "GameFontHighlightSmall", C.muted)
 		note:SetPoint("BOTTOMLEFT", 14, 12)
 		note:SetPoint("RIGHT", what, "RIGHT", -14, 0)
@@ -3172,27 +3127,28 @@ NS.AddPage({
 		local dragIdx
 		UI.track[#UI.track + 1] = {
 			Update = function()
+				-- 1) prévia ao vivo da barra (reflete Embaixo/Em cima/Direita/Esquerda, Por grupo, Menores e ordem!)
+				local d = B()
 				local list, nMain, remRows = CD.BarList()
 				local chosen = Chosen()
 				resetOrd:SetShown(next(BarOrder()) ~= nil)
-				-- separadores visuais entre principais e fileiras de lembretes
-				local breaks = {}
-				if nMain > 0 and #list > nMain then breaks[nMain + 1] = true end
-				local cur = nMain
-				for r = 1, #remRows - 1 do
-					cur = cur + remRows[r]
-					breaks[cur + 1] = true
+				local S0, G0 = 36, 4
+				local R0 = d.remindSmall and 26 or 36
+				local trayW = math.max(480, (previewBox:GetWidth() or 600) - 20)
+				local pos, W, H = CD.BarGeometry(nMain, remRows, S0, G0, d.remindAt, R0)
+				if #list > 0 and W > trayW then
+					local k = trayW / W
+					S0, R0, G0 = math.max(18, math.floor(S0 * k)), math.max(14, math.floor(R0 * k)), math.max(2, math.floor(G0 * k))
+					pos, W, H = CD.BarGeometry(nMain, remRows, S0, G0, d.remindAt, R0)
 				end
-				local nBreaks = 0
-				for _ in pairs(breaks) do nBreaks = nBreaks + 1 end
-				local avail = 550 - nBreaks * 10
-				local step = #list > 13 and math.max(24, math.floor(avail / #list)) or 42
-				local x = 14
+				local trayH = #list > 0 and math.max(56, H + 20) or 46
+				previewBox:SetHeight(trayH)
+				local x0 = ((previewBox:GetWidth() or 600) - W) / 2
+				local y0 = (trayH - H) / 2
 				for i, id in ipairs(list) do
-					if breaks[i] then x = x + 10 end
 					local c = cells[i]
 					if not c then
-						c = SmallIcon(what, 36)
+						c = SmallIcon(previewBox, 36)
 						c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 						c:RegisterForDrag("LeftButton")
 						c:SetScript("OnClick", function(self, btn)
@@ -3226,6 +3182,8 @@ NS.AddPage({
 						c:SetScript("OnLeave", function() GameTooltip:Hide() end)
 						cells[i] = c
 					end
+					local sz = pos[i][3] or S0
+					c:SetSize(sz, sz)
 					c.id, c.idx = id, i
 					c:SetAlpha(1)
 					c.icon:SetTexture(SpellIcon(id) or EX_SKILL)
@@ -3233,12 +3191,66 @@ NS.AddPage({
 					UI.Paint(c.edge, (D().enabled and IsChosen(chosen, id)) and C.gold
 						or ((r and r.kind == "missing") or (not r and Reminders()[id])) and ORANGE or BLUE)
 					c:ClearAllPoints()
-					c:SetPoint("TOPLEFT", x, -116)
+					c:SetPoint("TOPLEFT", previewBox, "TOPLEFT", x0 + pos[i][1], -y0 - pos[i][2])
 					c:Show()
-					x = x + step
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
 				empty:SetShown(#list == 0)
+
+				-- 2) seletores de "Lembrar buffs" agrupados abaixo da prévia
+				local cands = CD.RemindCandidates()
+				local rem = Reminders()
+				local cols = 16
+				local buckets = { buff = {}, combat = {}, totem = {} }
+				for _, e in ipairs(cands) do
+					local b = buckets[e.group or "buff"] or buckets.buff
+					b[#b + 1] = e
+				end
+				local active = {}
+				for _, g in ipairs(REM_GROUPS) do
+					if #buckets[g.key] > 0 then active[#active + 1] = g end
+				end
+				local multi = #active > 1
+				local idx, y = 0, -68
+				for h = 1, #remHeads do remHeads[h]:Hide() end
+				for gi, g in ipairs(active) do
+					if multi then
+						local hd = remHeads[gi]
+						if not hd then
+							hd = UI.Label(remWrap, "", "GameFontHighlightSmall", C.muted)
+							remHeads[gi] = hd
+						end
+						hd:SetText(g.label)
+						hd:ClearAllPoints()
+						hd:SetPoint("TOPLEFT", 14, y)
+						hd:Show()
+						y = y - 16
+					end
+					local items = buckets[g.key]
+					for i, e in ipairs(items) do
+						idx = idx + 1
+						local c = RemCell(idx)
+						c.id, c.aura = e.id, e.aura
+						c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
+						local on = rem[e.id] and true or false
+						c.icon:SetDesaturated(not on)
+						c.icon:SetAlpha(on and 1 or 0.55)
+						UI.Paint(c.edge, on and ORANGE or C.line)
+						c.check:SetShown(on)
+						local row = math.floor((i - 1) / cols)
+						local col = (i - 1) % cols
+						c:ClearAllPoints()
+						c:SetPoint("TOPLEFT", 14 + col * 34, y - row * 34)
+						c:Show()
+					end
+					local rows = math.ceil(#items / cols)
+					y = y - rows * 34 - 4
+				end
+				for i = idx + 1, #remCells do remCells[i]:Hide() end
+				remEmpty:SetShown(#cands == 0)
+				local remH = math.max(96, -y + 6)
+				remWrap:SetHeight(remH)
+				what:SetHeight(118 + trayH + 12 + remH + 26)
 			end,
 		}
 	end,

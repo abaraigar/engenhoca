@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.5
+
+- Combat — Highlight bar: the interactive icon preview now reflects your exact live layout (**Right / Left / Below / Above**, **Together / By group**, and **Same size / Smaller**) and clearly indicates click/drag reordering, with cleaner button alignment.
+- World Map: **On top of the zone** level labels now show only a compact, discreet level range (e.g. `53-60`) so they no longer clutter the continent map (hovering still shows full zone info).
+- World Map — **WoW Forever** zones: added level & fishing ranges for **Mount Hyjal** (55–60), **Zephras Isle** (1–12), **Riverglades** (35–45), and **Shen'dralas** (35–45).
+
 ## 1.0.4
 
 - Frames — **Your bar** (new sub-tab): optional personal health & resource bar (mana, rage, focus, energy) near the center of the screen, with 3 styles (Blizzard, Flat, Stylized), custom colors/sizes, and an option to hide Blizzard's default player portrait in combat (or always).
