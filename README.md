@@ -53,6 +53,10 @@ Type **/engenhoca** or click the little gear on your minimap. The gear does not 
 
 Questie · Forever Dungeon Journal · Shortest Path Forever · Auctionator · Syndicator · Baganator
 
+## Official Discord
+
+Got feedback, a weird chat translation, a bug screenshot, or an idea for the contraption? Drop by the workshop: **[discord.gg/w2Qma9xNk4](https://discord.gg/w2Qma9xNk4)**
+
 ## The fine print
 
 *Read it, friend, this is where the good stuff hides.* License **GPL-3.0** (`LICENSE.md`): it's open, you can look inside the contraption, but no removing the "made by" sticker. Data credits in `CREDITOS.txt`. No gnomes were harmed in the making of this addon. A few were mildly singed.
@@ -106,6 +110,8 @@ Digite **/engenhoca** ou clique na engrenagem do minimapa. A engrenagem não exp
 
 **Se dá bem com (opcional):** Questie · Forever Dungeon Journal · Shortest Path Forever · Auctionator · Syndicator · Baganator
 
+**Discord oficial:** achou um bug, tradução esquisita ou teve uma ideia boa? Passa lá na oficina: **[discord.gg/w2Qma9xNk4](https://discord.gg/w2Qma9xNk4)**
+
 **Letras miúdas:** *leia, freguês, é aqui que mora o filé.* Licença **GPL-3.0** (`LICENSE.md`): é aberta, você pode olhar dentro da engenhoca, mas nada de arrancar a etiqueta de "feito por". Créditos dos dados em `CREDITOS.txt`. Nenhum gnomo foi ferido na fabricação deste addon. Alguns ficaram levemente chamuscados.
 
 ---
@@ -156,5 +162,7 @@ Escribe **/engenhoca** o haz clic en el engranaje del minimapa. El engranaje no 
 **Habla tu idioma:** español, inglés y portugués. Por defecto sigue el idioma del juego; para cambiarlo, haz clic junto al número de versión, arriba en la ventana. Hasta los goblins son políglotas cuando hay dinero de por medio.
 
 **Se lleva bien con (opcional):** Questie · Forever Dungeon Journal · Shortest Path Forever · Auctionator · Syndicator · Baganator
+
+**Discord oficial:** ¿encontraste un bug, una traducción rara o tienes una buena idea? Pásate por el taller: **[discord.gg/w2Qma9xNk4](https://discord.gg/w2Qma9xNk4)**
 
 **Letra pequeña:** *léela, amigo, aquí se esconde lo bueno.* Licencia **GPL-3.0** (`LICENSE.md`): es abierta, puedes mirar dentro del cachivache, pero nada de arrancar la etiqueta de "hecho por". Créditos de los datos en `CREDITOS.txt`. Ningún gnomo resultó herido en la fabricación de este addon. Algunos quedaron levemente chamuscados.

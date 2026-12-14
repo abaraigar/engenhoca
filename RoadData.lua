@@ -231,4 +231,14 @@ NS.RoadData = {
 NS.RoadLinks = {
 	{ 1432, 25.6, 10.2, 1437, 53.9, 70.2 }, -- desfiladeiro de Dun Algaz: Loch Modan <-> Pantanal
 	{ 1437, 10.9, 54.6, 1437, 15.3, 45.2 }, -- Porto de Menethil <-> estrada do Pantanal (saída norte da vila)
+	{ 1433, 27.3, 58.0, 1433, 27.7, 49.0 }, -- ponte de Vila Plácida (Montanhas Cristarrubra)
+	{ 1436, 50.3, 64.0, 1436, 57.7, 65.1 }, -- Morro da Sentinela (Cerro Oeste)
+	{ 1428, 73.8, 51.9, 1428, 78.4, 58.8 }, -- estrada leste das Estepes Ardentes
+	{ 1419, 52.2, 14.8, 1419, 43.5, 14.2 }, -- entrada norte da Barreira do Inferno
+	{ 1413, 51.9, 34.1, 1413, 51.3, 36.4 }, -- Encruzilhada (Sertões)
+	{ 1412, 37.3, 42.3, 1412, 39.1, 41.5 }, -- estrada central de Mulgore
+	{ 1439, 41.1, 73.1, 1439, 41.4, 75.4 }, -- estrada sul de Costa Negra (trecho 1)
+	{ 1439, 40.5, 86.5, 1439, 42.5, 92.3 }, -- estrada sul de Costa Negra (trecho 2)
+	{ 1440, 61.2, 66.8, 1440, 64.4, 70.5 }, -- estrada leste de Vale Gris
+	{ 1447, 32.6, 55.7, 1447, 34.6, 54.4 }, -- entrada de Azshara
 }

@@ -602,6 +602,7 @@ local function ApplyState(isOpen)
 		end
 	end
 	if isOpen then pcall(Restyle) end
+	if active then CH.HookShortChannels() end
 	if backdrop then backdrop:SetShown(isOpen and d.backdrop) end
 	if icon then icon:SetShown(not isOpen and d.idle == "icon") end
 	if peek then peek:SetShown(not isOpen) end
@@ -766,6 +767,8 @@ local SHORT = {
 	geral = "G", general = "G",
 	["comércio"] = "C", comercio = "C", trade = "C",
 	["defesa local"] = "DL", defesalocal = "DL", localdefense = "DL", ["local defense"] = "DL",
+	["negociação local"] = "NL", ["negociacao local"] = "NL", ["negociar (local)"] = "NL",
+	["serviços"] = "S", servicos = "S", services = "S",
 	procurandogrupo = "PG", ["procurando grupo"] = "PG", lookingforgroup = "PG", ["looking for group"] = "PG",
 	mundo = "M", world = "M",
 	recrutamento = "R", ["recrutamento de guilda"] = "R", guildrecruitment = "R", ["guild recruitment"] = "R",
@@ -783,31 +786,46 @@ function CH.ShortName(s)
 	return SHORT[low] or SHORT[(low:gsub("%s", ""))] or base
 end
 
-local function ChannelFilter(self, event, ...)
-	if not (active and D().shortChannels) then return false end
-	local n = select("#", ...)
-	local s = Plain((select(4, ...)), "string")
-	local short = s and CH.ShortName(s)
-	if not short or short == s then return false end
-	local t = { ... }
-	t[4] = short
-	return false, unpack(t, 1, n)
+-- encurta o nome do canal só na hora de desenhar a linha (AddMessage), nunca no
+-- evento CHAT_MSG_CHANNEL: o ChatFrame do jogo confere strlen(arg4) > strlen(canal)
+-- e descartava a mensagem inteira se arg4 viesse encurtado para "G"/"C".
+function CH.ShortenLine(text)
+	if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return text end
+	local out = text:gsub("(|Hchannel:[^|]+|h)%[(.-)%](|h)", function(open, name, close)
+		local short = CH.ShortName(name)
+		return short and (open .. "[" .. short .. "]" .. close) or (open .. "[" .. name .. "]" .. close)
+	end)
+	if out == text then
+		out = text:gsub("%[(|Hchannel:[^|]+|h)(.-)(|h)%]", function(open, name, close)
+			local short = CH.ShortName(name)
+			return short and ("[" .. open .. short .. close .. "]") or ("[" .. open .. name .. close .. "]")
+		end)
+	end
+	return out
 end
-CH.ChannelFilter = ChannelFilter
+
+local shortHooked = setmetatable({}, { __mode = "k" })
+function CH.HookShortChannels()
+	local logFrame = rawget(_G, "ChatFrame2")
+	for _, f in ipairs(ChatFrames()) do
+		if f ~= logFrame and not shortHooked[f] and type(f.AddMessage) == "function" then
+			shortHooked[f] = true
+			local orig = f.AddMessage
+			f.AddMessage = function(self, text, ...)
+				if active and D().shortChannels and type(text) == "string" and not (issecretvalue and issecretvalue(text)) then
+					local ok, shortened = pcall(CH.ShortenLine, text)
+					if ok and shortened then text = shortened end
+				end
+				return orig(self, text, ...)
+			end
+		end
+	end
+end
 
 local function FilterFns()
 	local U = rawget(_G, "ChatFrameUtil")
 	return (U and U.AddMessageEventFilter) or rawget(_G, "ChatFrame_AddMessageEventFilter"),
 		(U and U.RemoveMessageEventFilter) or rawget(_G, "ChatFrame_RemoveMessageEventFilter")
-end
-
-local filterOn = false
-local function SetFilter(on)
-	if on == filterOn then return end
-	local add, remove = FilterFns()
-	local fn = on and add or remove
-	if not fn then return end
-	if pcall(fn, "CHAT_MSG_CHANNEL", ChannelFilter) then filterOn = on end
 end
 
 ------------------------------------------------------------------------
@@ -1498,7 +1516,7 @@ local function Enable()
 	CreatePeek()
 	for e in pairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
 	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-	SetFilter(true)
+	CH.HookShortChannels()
 	open, frameCount = nil, 0
 	driver:Show()
 end
@@ -1508,7 +1526,6 @@ local function Disable()
 	active = false
 	driver:Hide()
 	ev:UnregisterAllEvents()
-	SetFilter(false)
 	Unstyle()
 	-- tudo de volta como o jogo deixa
 	for obj in pairs(want) do want[obj] = nil end

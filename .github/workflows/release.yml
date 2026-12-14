@@ -21,3 +21,66 @@ jobs:
         with:
           fetch-depth: 0
       - uses: BigWigsMods/packager@v2
+
+      - name: Notificar Discord
+        if: ${{ success() }}
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+          if not url:
+              print("DISCORD_WEBHOOK_URL não configurado; pulando notificação.")
+              raise SystemExit(0)
+
+          tag = os.environ.get("TAG", "").strip()
+          ver = tag.lstrip("v")
+          notes = ""
+          if os.path.exists("CHANGELOG.md"):
+              txt = open("CHANGELOG.md", encoding="utf-8").read()
+              m = re.search(rf"^##\s+v?{re.escape(ver)}\b.*?\n(.*?)(?=^##\s+|\Z)", txt, re.M | re.S)
+              if m:
+                  notes = m.group(1).strip()
+
+          if not notes:
+              notes = "Nova versão publicada no CurseForge e GitHub!"
+          if len(notes) > 3600:
+              notes = notes[:3580].rstrip() + "\n..."
+
+          logo = "https://raw.githubusercontent.com/abaraigar/engenhoca/main/logo.png"
+          cf_url = "https://www.curseforge.com/wow/addons/engenhoca"
+          gh_url = f"https://github.com/abaraigar/engenhoca/releases/tag/{tag}"
+
+          payload = {
+              "username": "Engenhoca Releases",
+              "avatar_url": logo,
+              "embeds": [{
+                  "title": f"⚙️ Engenhoca {tag} disponível!",
+                  "url": cf_url,
+                  "description": notes,
+                  "color": 0xDBAD4C,
+                  "thumbnail": {"url": logo},
+                  "fields": [
+                      {"name": "📥 CurseForge", "value": f"[Baixar / Atualizar]({cf_url})", "inline": True},
+                      {"name": "📋 GitHub", "value": f"[Ver Release {tag}]({gh_url})", "inline": True},
+                  ],
+                  "footer": {"text": "Mestre Rebimboca · Atualize pelo CurseForge App (2–5 min para aparecer)!"},
+              }],
+          }
+
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "Engenhoca-Release-Bot/1.0",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print("Discord webhook status:", resp.status)
+          PY

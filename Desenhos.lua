@@ -49,7 +49,9 @@ local CLASS_ART = {
 local SPEC_ART = { [62] = "arcane", [63] = "fire", [64] = "frost" }
 local LONG, SHORT = 256, 128 -- tamanho do jogo: 256 x 128 (deitado) ou 128 x 256 (em pé)
 
-local function A() return NS.db.cooldowns.art end
+local ART_KEYS = { "enabled", "size", "alpha", "x", "y" }
+local function A() return CD.SpecTable and CD.SpecTable(NS.db.cooldowns.art, ART_KEYS) or NS.db.cooldowns.art end
+CD.ArtCfg = A
 
 local function Art(key)
 	for i, a in ipairs(ART) do
@@ -835,7 +837,8 @@ NS.DEFAULTS.cut = {
 	sound = true,      -- (antigo: liga/desliga)
 	soundWhen = nil,   -- "ready" (só com a habilidade pronta) | "always" | "off"; nil = vem do antigo
 }
-local function D() return NS.db.cut end
+local CUT_KEYS = { "on", "mode", "where", "sound", "soundWhen", "pos" }
+local function D() return CD.SpecTable and CD.SpecTable(NS.db.cut, CUT_KEYS) or NS.db.cut end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
 
 -- habilidades que cortam (vale a primeira que você conhece)

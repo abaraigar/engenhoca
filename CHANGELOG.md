@@ -1,5 +1,21 @@
 # Engenhoca
 
+## 1.0.6
+
+- Items — **Disenchant on tooltip**: new option under *Items → Auction* (**Don't show** by default, **Enchanters only**, or **Always**) showing Classic / WoW Forever disenchant drops, `%` chances, unit AH prices, expected total value, and whether disenchanting beats auctioning or vendoring — with a live interactive tooltip preview right in the settings card.
+- Combat — **Per-spec profiles**: *Cooldowns*, *Procs & DoTs*, *Interrupt*, *Highlight bar*, and *Screen art* are now saved separately per active talent tree / Dual Spec in WoW Forever.
+- Combat — **Procs, DoTs & Highlight bar**:
+  - Fixed *Missing on target* DoTs (e.g., Flame Shock) and *Yours, active* target debuffs (e.g., Stormstrike) not triggering in combat on WoW Forever.
+  - Proc and DoT highlights now stay hidden while the ability is on cooldown and light up as soon as it is ready to press (also fixed lingering cooldown numbers on hidden *Only when lit* buttons).
+  - Click any skill square in *Procs & DoTs → Your rules* to enable/disable individual abilities inside a combo rule without deleting it.
+  - Fixed real drag-and-drop icon reordering in *Highlight bar* with a floating icon following the cursor.
+  - Updated Druid *Omen of Clarity* to support all specs and added *Mangle* to Druid target debuffs for WoW Forever.
+- Combat Text: fixed other players' damage and enemy heals showing when *Others' numbers on your target* is unchecked (both in groups and when solo targeting mobs fought by other players in the open world).
+- Automation: fixed *Sell junk (grey items)* aborting on vendor open, and added **Skip repeatable quests** (on by default) so repeatable/daily turn-ins are never auto-accepted or auto-turned-in.
+- Chat & Translations: fixed shortened channel tags dropping General/Trade/LocalDefense messages, added `NL`/`S` channel tags, and improved PT/EN/ES plurals and common verbs.
+- Travel ("Take me to"): auto-connected inter-zone road exits and town bridges so multi-zone routes follow real roads instead of cutting straight across mountains.
+- Community: added official Engenhoca Discord (`https://discord.gg/w2Qma9xNk4`) and automated release announcements.
+
 ## 1.0.5
 
 - Combat — Highlight bar: the interactive icon preview now reflects your exact live layout (**Right / Left / Below / Above**, **Together / By group**, and **Same size / Smaller**) and clearly indicates click/drag reordering, with cleaner button alignment.

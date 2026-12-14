@@ -983,8 +983,9 @@ local function RoadGraph(c)
 	-- layer: 0 = estradas das zonas; cidade = o número do mapa dela (as ruas da
 	-- cidade só se ligam ao resto pelos portões: no mundo, as estradas da zona
 	-- em volta podem passar "por cima" dela, como em Altaforja)
-	g = { x = {}, y = {}, adj = {}, layer = {} }
+	g = { x = {}, y = {}, adj = {}, layer = {}, map = {} }
 	local cell = {} -- grade de 20 jardas para juntar pontos iguais (borda de zonas)
+	local zoneNodes = {} -- mapa -> lista de nós na camada 0 (para ligar saídas de zona)
 	local function Key(x, y) return math.floor(x / 20) .. ":" .. math.floor(y / 20) end
 	local function Near(x, y, layer)
 		local cx, cy = math.floor(x / 20), math.floor(y / 20)
@@ -996,32 +997,39 @@ local function RoadGraph(c)
 			end
 		end
 	end
+	local function AddNode(wx, wy, layer, map)
+		local k = Near(wx, wy, layer)
+		if not k then
+			k = #g.x + 1
+			g.x[k], g.y[k], g.adj[k], g.layer[k], g.map[k] = wx, wy, {}, layer, map
+			local key = Key(wx, wy)
+			cell[key] = cell[key] or {}
+			table.insert(cell[key], k)
+		end
+		if layer == 0 and map then
+			zoneNodes[map] = zoneNodes[map] or {}
+			table.insert(zoneNodes[map], k)
+		end
+		return k
+	end
+	local function Link(a, b)
+		if not (a and b and a ~= b) then return end
+		for _, ed in ipairs(g.adj[a]) do if ed[1] == b then return end end
+		local d = Dist(g.x[a], g.y[a], g.x[b], g.y[b])
+		table.insert(g.adj[a], { b, d })
+		table.insert(g.adj[b], { a, d })
+	end
 	local gates = {}
 	for map, z in pairs(NS.RoadData or {}) do
 		local layer = z.city and map or 0
 		local id, n = {}, z.n or {}
 		for i = 1, #n - 1, 2 do
 			local cc, wx, wy = WorldOf(map, n[i] / 100, n[i + 1] / 100)
-			if cc == c then
-				local k = Near(wx, wy, layer)
-				if not k then
-					k = #g.x + 1
-					g.x[k], g.y[k], g.adj[k], g.layer[k] = wx, wy, {}, layer
-					local key = Key(wx, wy)
-					cell[key] = cell[key] or {}
-					table.insert(cell[key], k)
-				end
-				id[(i + 1) / 2] = k
-			end
+			if cc == c then id[(i + 1) / 2] = AddNode(wx, wy, layer, map) end
 		end
 		local e = z.e or {}
 		for i = 1, #e - 1, 2 do
-			local a, b = id[e[i]], id[e[i + 1]]
-			if a and b and a ~= b then
-				local d = Dist(g.x[a], g.y[a], g.x[b], g.y[b])
-				table.insert(g.adj[a], { b, d })
-				table.insert(g.adj[b], { a, d })
-			end
+			Link(id[e[i]], id[e[i + 1]])
 		end
 		for _, gi in ipairs(z.city and z.g or {}) do
 			if id[gi] then gates[#gates + 1] = id[gi] end
@@ -1032,12 +1040,57 @@ local function RoadGraph(c)
 	for _, l in ipairs(NS.RoadLinks or {}) do
 		local c1, x1, y1 = WorldOf(l[1], l[2] / 100, l[3] / 100)
 		local c2, x2, y2 = WorldOf(l[4], l[5] / 100, l[6] / 100)
-		if c1 == c and c2 == c then
-			local a, b = Near(x1, y1, 0), Near(x2, y2, 0)
-			if a and b and a ~= b then
-				local d = Dist(g.x[a], g.y[a], g.x[b], g.y[b])
-				table.insert(g.adj[a], { b, d })
-				table.insert(g.adj[b], { a, d })
+		if c1 == c and c2 == c then Link(Near(x1, y1, 0), Near(x2, y2, 0)) end
+	end
+	-- passagens recíprocas entre zonas (MapData "exit"): conecta estradas que
+	-- param antes da borda do mapa (ex.: Crepúsculo <-> Vento Morto <-> Pântano <-> Barreira)
+	local rd = NS.RoadData or {}
+	local byPair = {}
+	for src, list in pairs(NS.MapData or {}) do
+		if type(src) == "number" and not (rd[src] and rd[src].city) then
+			for _, it in ipairs(list) do
+				local dst = it[1] == "exit" and it[12]
+				if type(dst) == "number" and dst ~= src and not (rd[dst] and rd[dst].city) and it[3] and it[4] then
+					local cc, wx, wy = WorldOf(src, it[3] / 100, it[4] / 100)
+					if cc == c then
+						local pk = src .. ">" .. dst
+						byPair[pk] = byPair[pk] or {}
+						table.insert(byPair[pk], { x = wx, y = wy, src = src, dst = dst })
+					end
+				end
+			end
+		end
+	end
+	local function NearestInZone(map, x, y, maxD)
+		local best, bd
+		for _, k in ipairs(zoneNodes[map] or {}) do
+			local d = Dist(g.x[k], g.y[k], x, y)
+			if d <= maxD and (not bd or d < bd) then best, bd = k, d end
+		end
+		return best
+	end
+	for _, list in pairs(byPair) do
+		for _, e1 in ipairs(list) do
+			if e1.src < e1.dst then
+				local rev = byPair[e1.dst .. ">" .. e1.src]
+				if rev then
+					local e2, bd
+					for _, cand in ipairs(rev) do
+						local d = Dist(e1.x, e1.y, cand.x, cand.y)
+						if d <= 800 and (not bd or d < bd) then e2, bd = cand, d end
+					end
+					if e2 then
+						local a = NearestInZone(e1.src, e1.x, e1.y, 700)
+						local b = NearestInZone(e1.dst, e2.x, e2.y, 700)
+						if a and b then
+							local n1 = AddNode(e1.x, e1.y, 0, e1.src)
+							local n2 = AddNode(e2.x, e2.y, 0, e1.dst)
+							Link(a, n1)
+							Link(n1, n2)
+							Link(n2, b)
+						end
+					end
+				end
 			end
 		end
 	end
@@ -1050,10 +1103,7 @@ local function RoadGraph(c)
 				if d <= 150 and (not bd or d < bd) then best, bd = j, d end
 			end
 		end
-		if best then
-			table.insert(g.adj[k], { best, bd })
-			table.insert(g.adj[best], { k, bd })
-		end
+		Link(k, best)
 	end
 	if #g.x == 0 then
 		g = false
@@ -1350,7 +1400,7 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 	-- trecho custa o tempo pela estrada (aí o voo ou outro caminho ganha).
 	-- Uma busca nas estradas por ponto de saída (guardada: mestres de voo e
 	-- portos não mudam de lugar), então replanejar fica barato.
-	local ROAD_WALL = 2.0
+	local ROAD_WALL = 1.5
 	local REACH_MAX = 6000 -- mais longe que isso a pé não compete: nem confere
 	local projCache, reachCache, cacheN = {}, {}, 0
 	function T._ResetWalls() projCache, reachCache, cacheN = {}, {}, 0 end

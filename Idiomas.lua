@@ -168,12 +168,20 @@ LG.Big = Big
 
 -- a palavra no dicionário (com plural, -ing, -ed... do inglês)
 -- plural em português ("ano" -> "anos", "jogador" -> "jogadores"); só a 1ª palavra de "grupo de monstros"
+local PLURAL_IRREG = {
+	["mão"] = "mãos", ["irmão"] = "irmãos", ["chão"] = "chãos", ["grão"] = "grãos",
+	["cristão"] = "cristãos", ["órfão"] = "órfãos", ["cidadão"] = "cidadãos",
+	["bênção"] = "bênçãos", ["órgão"] = "órgãos", ["sótão"] = "sótãos",
+	["pão"] = "pães", ["cão"] = "cães", ["alemão"] = "alemães", ["capitão"] = "capitães",
+	["capelão"] = "capelães", ["mal"] = "males",
+}
 local function PluralPT(g)
 	local f = g:match("^([^/]+)") or g
 	local head, tail = f:match("^([^ \t\r\n]+)(.*)$")
 	if not head or (tail ~= "" and not tail:find("^ d[aoe]s? ")) then return g end
-	local p
-	if head:find("ão$") then p = head:sub(1, -5) .. "ões"
+	local p = PLURAL_IRREG[head]
+	if p then return p .. tail end
+	if head:find("ão$") then p = head:sub(1, -4) .. "ões"
 	elseif head:find("al$") then p = head:sub(1, -3) .. "ais"
 	elseif head:find("el$") then p = head:sub(1, -3) .. "éis"
 	elseif head:find("ol$") then p = head:sub(1, -3) .. "óis"
@@ -1456,8 +1464,13 @@ function LG.Translate(text, lang)
 			if lang == "es" and tk.core ~= "" then
 				local pv0 = toks[i - 1]
 				local pn0 = pv0 and not pv0.link and Norm(pv0.core) or nil
-				local tu = pn0 and YOU_PT[pn0] and Big("pt_es", "~" .. nk)
-				if tu then g = tu end
+				if pn0 and YOU_PT[pn0] then
+					local tu = PT1.es["~" .. nk]
+					if not tu and not ({ agua = 1, amanha = 1, sua = 1, e = 1, da = 1, para = 1, porra = 1 })[nk] then
+						tu = Big("pt_es", "~" .. nk)
+					end
+					if tu then g = tu end
+				end
 			end
 			-- dicionário grande: o que o feito à mão não tem
 			if not g and tk.core ~= "" then

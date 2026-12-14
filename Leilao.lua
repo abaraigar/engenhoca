@@ -18,6 +18,7 @@ NS.Leilao = AH
 
 NS.DEFAULTS.ah = {
 	tooltip = true,  -- preço e escolha na dica dos itens
+	deMode = "off",  -- desencantar na dica: "off" (não mostrar) | "enchant" (só encantador) | "always" (sempre)
 	ratio = 1.5,     -- leiloar quando o leilão (menos a taxa) vale isso x o comerciante
 	minCopper = 100, -- e pelo menos isso (1 prata) por unidade
 	prices = {},     -- [reino-facção] = { [itemID] = { p = cobre por unidade, t = quando } }
@@ -1240,11 +1241,144 @@ end
 local function ItemInfo(itemID)
 	local fn = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
 	if not fn then return nil end
-	local ok, name, _, quality, _, _, _, _, _, _, _, sellPrice, classID, subClassID, bindType = pcall(fn, itemID)
+	local ok, name, _, quality, itemLevel, _, _, _, _, equipLoc, _, sellPrice, classID, subClassID, bindType = pcall(fn, itemID)
 	if not ok or not name then return nil end
-	return { quality = quality, sell = tonumber(sellPrice) or 0, class = classID, sub = subClassID, bind = bindType }
+	local ilvl = tonumber(itemLevel) or 0
+	if ilvl <= 0 and C_Item and C_Item.GetDetailedItemLevelInfo then
+		local okL, det = pcall(C_Item.GetDetailedItemLevelInfo, itemID)
+		if okL and type(det) == "number" and not IsSecret(det) then ilvl = det end
+	end
+	return { quality = quality, ilvl = ilvl, loc = equipLoc, sell = tonumber(sellPrice) or 0, class = classID, sub = subClassID, bind = bindType }
 end
 AH.ItemInfo = ItemInfo
+
+------------------------------------------------------------------------
+-- Desencantar (Classic / WoW Forever): o que cai de cada equipamento
+-- verde/azul/épico por nível de item e quanto vale no leilão.
+------------------------------------------------------------------------
+do
+	local SKIP_LOC = { [""] = true, INVTYPE_BODY = true, INVTYPE_TABARD = true, INVTYPE_BAG = true, INVTYPE_QUIVER = true }
+	-- Verde (quality 2): { maxIlvl, dustID, dMin, dMax, essID, eMin, eMax, shardID }
+	-- Armadura: 75% pó / 20% essência / 5% estilhaço (5-15: 80% / 20%)
+	-- Arma:     20% pó / 75% essência / 5% estilhaço (5-15: 20% / 80%)
+	local DE_GREEN = {
+		{ 15, 10940, 1, 2, 10938, 1, 2, nil },
+		{ 20, 10940, 2, 3, 10939, 1, 2, 10978 },
+		{ 25, 10940, 4, 6, 10998, 1, 2, 10978 },
+		{ 30, 11083, 1, 2, 11082, 1, 2, 11084 },
+		{ 35, 11083, 2, 5, 11134, 1, 2, 11138 },
+		{ 40, 11137, 1, 2, 11135, 1, 2, 11139 },
+		{ 45, 11137, 2, 5, 11174, 1, 2, 11177 },
+		{ 50, 11176, 1, 2, 11175, 1, 2, 11178 },
+		{ 55, 11176, 2, 5, 16202, 1, 2, 14343 },
+		{ 60, 16204, 1, 2, 16203, 1, 2, 14344 },
+		{ 99, 16204, 2, 5, 16203, 2, 3, 14344 },
+	}
+	-- Azul (quality 3): 100% estilhaço (1x)
+	local DE_BLUE = {
+		{ 25, 10978 }, { 30, 11084 }, { 35, 11138 }, { 40, 11139 },
+		{ 45, 11177 }, { 50, 11178 }, { 55, 14343 }, { 99, 14344 },
+	}
+	-- Épico (quality 4): estilhaços ou Cristal do Nexus
+	local DE_EPIC = {
+		{ 45, 11177, 2, 4 }, { 50, 11178, 2, 4 }, { 55, 14343, 2, 4 },
+		{ 60, 20725, 1, 1 }, { 99, 20725, 1, 2 },
+	}
+	local MAT_IDS = {
+		10940, 11083, 11137, 11176, 16204,
+		10938, 10939, 10998, 11082, 11134, 11135, 11174, 11175, 16202, 16203,
+		10978, 11084, 11138, 11139, 11177, 11178, 14343, 14344, 20725,
+	}
+	local preloaded = false
+	local function PreloadMats()
+		if preloaded or not (C_Item and C_Item.RequestLoadItemDataByID) then return end
+		preloaded = true
+		for _, id in ipairs(MAT_IDS) do pcall(C_Item.RequestLoadItemDataByID, id) end
+	end
+	local function MatName(id)
+		if C_Item and C_Item.GetItemNameByID then
+			local ok, n = pcall(C_Item.GetItemNameByID, id)
+			if ok and type(n) == "string" and not IsSecret(n) and n ~= "" then return n end
+		end
+		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+		return "#" .. tostring(id)
+	end
+	local function KnowsDisenchant()
+		if C_SpellBook and C_SpellBook.IsSpellKnown then
+			local ok, v = pcall(C_SpellBook.IsSpellKnown, 13262)
+			if ok and v == true then return true end
+		end
+		if IsSpellKnown then
+			local ok, v = pcall(IsSpellKnown, 13262)
+			if ok and v == true then return true end
+		end
+		return false
+	end
+	function AH.ShowDisenchant()
+		local m = NS.db and D().deMode or "off"
+		if m == "always" then return true end
+		if m == "enchant" then return AH.MyProfessions()[333] ~= nil or KnowsDisenchant() end
+		return false
+	end
+	function AH.DisenchantInfo(itemID, it)
+		it = it or ItemInfo(itemID)
+		if not it then return nil end
+		if it.class ~= 2 and it.class ~= 4 then return nil end
+		if SKIP_LOC[it.loc or ""] then return nil end
+		local q, lv = it.quality, it.ilvl or 0
+		if q ~= 2 and q ~= 3 and q ~= 4 then return nil end
+		PreloadMats()
+		local drops = {}
+		if q == 2 then
+			if lv < 5 then return nil end
+			local row
+			for _, r in ipairs(DE_GREEN) do
+				if lv <= r[1] then row = r break end
+			end
+			if not row then return nil end
+			local wep = (it.class == 2)
+			local hasShard = row[8] ~= nil
+			local pDust = wep and 20 or (hasShard and 75 or 80)
+			local pEss = wep and (hasShard and 75 or 80) or 20
+			if wep then
+				drops[#drops + 1] = { id = row[5], pct = pEss, min = row[6], max = row[7] }
+				drops[#drops + 1] = { id = row[2], pct = pDust, min = row[3], max = row[4] }
+			else
+				drops[#drops + 1] = { id = row[2], pct = pDust, min = row[3], max = row[4] }
+				drops[#drops + 1] = { id = row[5], pct = pEss, min = row[6], max = row[7] }
+			end
+			if hasShard then drops[#drops + 1] = { id = row[8], pct = 5, min = 1, max = 1 } end
+		elseif q == 3 then
+			if lv < 11 then return nil end
+			for _, r in ipairs(DE_BLUE) do
+				if lv <= r[1] then
+					drops[1] = { id = r[2], pct = 100, min = 1, max = 1 }
+					break
+				end
+			end
+		elseif q == 4 then
+			if lv < 40 then return nil end
+			for _, r in ipairs(DE_EPIC) do
+				if lv <= r[1] then
+					drops[1] = { id = r[2], pct = 100, min = r[3], max = r[4] }
+					break
+				end
+			end
+		end
+		if #drops == 0 then return nil end
+		local ev, priced = 0, 0
+		for _, dr in ipairs(drops) do
+			local p = AH.Market(dr.id)
+			dr.price = p
+			dr.name = MatName(dr.id)
+			if p and p > 0 then
+				ev = ev + (dr.pct / 100) * ((dr.min + dr.max) / 2) * p
+				priced = priced + 1
+			end
+		end
+		return { drops = drops, ev = priced > 0 and math.floor(ev + 0.5) or nil }
+	end
+end
 
 -- ferramentas de profissão (números fixos do jogo): faca de esfolar, picareta,
 -- martelo de ferreiro, chave inglesa, pederneira, varas de pescar, bastões de
@@ -1378,6 +1512,39 @@ function AH.TooltipLines(itemID, bound)
 		local col = CAT_COLOR[cat]
 		lines[#lines + 1] = { "Engenhoca", string.format("|cff%02x%02x%02x%s|r |cff9a8f7a(%s)|r",
 			math.floor(col[1] * 255), math.floor(col[2] * 255), math.floor(col[3] * 255), CatName(cat), why or "") }
+	end
+	if AH.ShowDisenchant and AH.ShowDisenchant() then
+		local de = AH.DisenchantInfo(itemID, it)
+		if de then
+			local right
+			if de.ev then
+				local isBound = bound == true or (it and it.bind == 1)
+				local ahNet = (price and not isBound) and (price * AH_CUT) or 0
+				local vend = (it and it.sell) or 0
+				local deNet = de.ev * AH_CUT
+				local bestAlt = math.max(ahNet, vend)
+				local tag = ""
+				if bestAlt > 0 then
+					if deNet > bestAlt * 1.05 then
+						tag = " |cff73d973(" .. L.AH_DE_BETTER .. ")|r"
+					elseif ahNet >= vend and ahNet > 0 then
+						tag = " |cffffd14d(" .. L.AH_DE_AH_BETTER .. ")|r"
+					elseif vend > 0 then
+						tag = " |cff9a8f7a(" .. L.AH_DE_VENDOR_BETTER .. ")|r"
+					end
+				end
+				right = "~" .. Money(de.ev) .. tag
+			else
+				right = "|cff9a8f7a" .. L.AH_DE_NOPRICE .. "|r"
+			end
+			lines[#lines + 1] = { "|cffb98eff" .. L.AH_DE_TITLE .. "|r", right }
+			for _, dr in ipairs(de.drops) do
+				local qty = (dr.min == dr.max) and (dr.min .. "x") or (dr.min .. "-" .. dr.max .. "x")
+				local left = string.format("  |cff9a8f7a%d%%|r %s %s", dr.pct, qty, dr.name)
+				local val = dr.price and (Money(dr.price) .. (dr.max > 1 and ("|cff9a8f7a" .. L.AH_DE_UNIT .. "|r") or "")) or "|cff777777-|r"
+				lines[#lines + 1] = { left, val }
+			end
+		end
 	end
 	return lines
 end
@@ -1707,33 +1874,115 @@ function AH.BagItems(max)
 	return out
 end
 
--- exemplo: uma dica de item desenhada, e itens das SUAS bolsas com a cor da escolha
-local function AHPreview(card)
+-- exemplo da dica dos itens (com prévia ao vivo do Desencantar)
+local function TooltipPreview(card)
 	local p = UI.Preview(card)
+	local off = UI.PreviewOff(p)
 	local tip = CreateFrame("Frame", nil, p)
 	tip:SetPoint("TOPLEFT", 8, -22)
 	tip:SetPoint("TOPRIGHT", -8, -22)
-	tip:SetHeight(70)
+	tip:SetHeight(68)
 	UI.Box(tip, { 0.3, 0.3, 0.3, 1 }, { 0.05, 0.05, 0.08, 0.95 })
 	local name = UI.Label(tip, L.AH_PV_ITEM, "GameFontNormalSmall", { 0.12, 1, 0 })
 	name:SetPoint("TOPLEFT", 6, -6)
-	local rows = {}
+	local base = {}
 	for i = 1, 3 do
 		local a = UI.Label(tip, "", "GameFontHighlightSmall", C.muted)
 		a:SetPoint("TOPLEFT", 6, -8 - i * 14)
 		local b = UI.Label(tip, "", "GameFontHighlightSmall")
 		b:SetPoint("TOPRIGHT", -6, -8 - i * 14)
-		rows[i] = { a, b }
+		base[i] = { a, b }
 	end
-	rows[1][1]:SetText(L.AH_TT_PRICE); rows[1][2]:SetText("12p 40c")
-	rows[2][1]:SetText(L.AH_TT_VENDOR); rows[2][2]:SetText("2p 10c")
-	rows[3][1]:SetText("Engenhoca")
-	rows[3][2]:SetText("|cffffd14d" .. L.AH_AUCTION .. "|r")
+	base[1][1]:SetText(L.AH_TT_PRICE); base[1][2]:SetText(Money(18000))
+	base[2][1]:SetText(L.AH_TT_VENDOR); base[2][2]:SetText(Money(4500))
+	base[3][1]:SetText("Engenhoca"); base[3][2]:SetText("|cffffd14d" .. L.AH_AUCTION .. "|r")
+
+	local deWrap = CreateFrame("Frame", nil, tip)
+	deWrap:SetPoint("TOPLEFT", 0, -64)
+	deWrap:SetPoint("TOPRIGHT", 0, -64)
+	deWrap:SetHeight(66)
+	local sep = UI.Tex(deWrap, "ARTWORK", { 0.35, 0.28, 0.45, 0.65 })
+	sep:SetHeight(1)
+	sep:SetPoint("TOPLEFT", 6, 0)
+	sep:SetPoint("TOPRIGHT", -6, 0)
+	local deRows = {}
+	for i = 1, 4 do
+		local y = -5 - (i - 1) * 14
+		local a = UI.Label(deWrap, "", "GameFontHighlightSmall", i == 1 and { 0.73, 0.56, 1 } or C.muted)
+		a:SetPoint("TOPLEFT", i == 1 and 6 or 10, y)
+		local b = UI.Label(deWrap, "", "GameFontHighlightSmall", C.text)
+		b:SetPoint("TOPRIGHT", -6, y)
+		deRows[i] = { a, b }
+	end
+	deRows[1][1]:SetText(L.AH_DE_TITLE)
+	deRows[1][2]:SetText("|cff73d973~" .. Money(28500) .. "|r")
+	deRows[2][1]:SetText(L.AH_DE_PV_M1); deRows[2][2]:SetText(Money(30000) .. L.AH_DE_UNIT)
+	deRows[3][1]:SetText(L.AH_DE_PV_M2); deRows[3][2]:SetText(Money(12000) .. L.AH_DE_UNIT)
+	deRows[4][1]:SetText(L.AH_DE_PV_M3); deRows[4][2]:SetText(Money(35000))
+
+	local note = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	note:SetPoint("BOTTOMLEFT", 8, 8)
+	note:SetPoint("BOTTOMRIGHT", -8, 8)
+	note:SetJustifyH("CENTER")
+
+	local function Update()
+		local on = D().tooltip ~= false
+		off:SetShown(not on)
+		local m = D().deMode or "off"
+		local showDE = m ~= "off"
+		tip:SetHeight(showDE and 130 or 68)
+		deWrap:SetShown(showDE)
+		if m == "off" then
+			note:SetText(L.AH_DE_PV_OFF)
+			note:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		elseif m == "enchant" then
+			local isEnch = AH.ShowDisenchant()
+			deWrap:SetAlpha(isEnch and 1 or 0.45)
+			note:SetText(isEnch and L.AH_DE_PV_ENCH_ON or L.AH_DE_PV_ENCH_OFF)
+			if isEnch then note:SetTextColor(0.45, 0.85, 0.45) else note:SetTextColor(1, 0.72, 0.32) end
+		else
+			deWrap:SetAlpha(1)
+			note:SetText(L.AH_DE_PV_ALWAYS)
+			note:SetTextColor(0.45, 0.85, 0.45)
+		end
+	end
+	UI.track[#UI.track + 1] = { Update = Update }
+end
+
+-- exemplo: uma dica de item desenhada, e itens das SUAS bolsas com a cor da escolha
+local function AHPreview(card, bagsOnly)
+	local p = UI.Preview(card)
+	if not bagsOnly then
+		local tip = CreateFrame("Frame", nil, p)
+		tip:SetPoint("TOPLEFT", 8, -22)
+		tip:SetPoint("TOPRIGHT", -8, -22)
+		tip:SetHeight(70)
+		UI.Box(tip, { 0.3, 0.3, 0.3, 1 }, { 0.05, 0.05, 0.08, 0.95 })
+		local name = UI.Label(tip, L.AH_PV_ITEM, "GameFontNormalSmall", { 0.12, 1, 0 })
+		name:SetPoint("TOPLEFT", 6, -6)
+		local rows = {}
+		for i = 1, 3 do
+			local a = UI.Label(tip, "", "GameFontHighlightSmall", C.muted)
+			a:SetPoint("TOPLEFT", 6, -8 - i * 14)
+			local b = UI.Label(tip, "", "GameFontHighlightSmall")
+			b:SetPoint("TOPRIGHT", -6, -8 - i * 14)
+			rows[i] = { a, b }
+		end
+		rows[1][1]:SetText(L.AH_TT_PRICE); rows[1][2]:SetText(Money(1240))
+		rows[2][1]:SetText(L.AH_TT_VENDOR); rows[2][2]:SetText(Money(210))
+		rows[3][1]:SetText("Engenhoca")
+		rows[3][2]:SetText("|cffffd14d" .. L.AH_AUCTION .. "|r")
+	end
 	local cells = {}
-	for i = 1, 8 do
+	local maxCells = bagsOnly and 16 or 8
+	local sz, step = bagsOnly and 28 or 20, bagsOnly and 34 or 24
+	local topY = bagsOnly and -48 or -104
+	local cols = 4
+	local leftX = bagsOnly and 35 or 10
+	for i = 1, maxCells do
 		local c = CreateFrame("Frame", nil, p)
-		c:SetSize(20, 20)
-		c:SetPoint("TOPLEFT", p, "TOPLEFT", 10 + ((i - 1) % 4) * 24, -104 - math.floor((i - 1) / 4) * 24)
+		c:SetSize(sz, sz)
+		c:SetPoint("TOPLEFT", p, "TOPLEFT", leftX + ((i - 1) % cols) * step, topY - math.floor((i - 1) / cols) * step)
 		c.icon = c:CreateTexture(nil, "ARTWORK")
 		c.icon:SetAllPoints()
 		c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -1741,16 +1990,23 @@ local function AHPreview(card)
 		cells[i] = c
 	end
 	local legend = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
-	legend:SetPoint("TOPLEFT", p, "TOPLEFT", 112, -104)
-	legend:SetWidth(NS.PREV_W - 120)
-	legend:SetJustifyH("LEFT")
-	legend:SetText(string.format("|cff73d973%s|r\n|cffffd14d%s|r\n|cffff7359%s|r\n|cffb38cf2%s|r", L.AH_KEEP, L.AH_AUCTION, L.AH_SELL, L.AH_DISCARD))
+	if bagsOnly then
+		legend:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 10, 14)
+		legend:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -10, 14)
+		legend:SetJustifyH("CENTER")
+		legend:SetText(string.format("|cff73d973%s|r · |cffffd14d%s|r\n|cffff7359%s|r · |cffb38cf2%s|r", L.AH_KEEP, L.AH_AUCTION, L.AH_SELL, L.AH_DISCARD))
+	else
+		legend:SetPoint("TOPLEFT", p, "TOPLEFT", 112, -104)
+		legend:SetWidth(NS.PREV_W - 120)
+		legend:SetJustifyH("LEFT")
+		legend:SetText(string.format("|cff73d973%s|r\n|cffffd14d%s|r\n|cffff7359%s|r\n|cffb38cf2%s|r", L.AH_KEEP, L.AH_AUCTION, L.AH_SELL, L.AH_DISCARD))
+	end
 	local acc = 9
 	p:SetScript("OnUpdate", function(_, e)
 		acc = acc + e
 		if acc < 2 then return end
 		acc = 0
-		local items = AH.BagItems(8)
+		local items = AH.BagItems(maxCells)
 		for i, c in ipairs(cells) do
 			local it = items[i]
 			c:SetShown(it ~= nil)
@@ -1768,6 +2024,8 @@ NS.Previews.ah = AHPreview -- (o guia mostra o mesmo exemplo)
 
 local DUR = { { 1, L.AH_DUR_1 }, { 2, L.AH_DUR_2 }, { 3, L.AH_DUR_3 } }
 for _, d in ipairs(DUR) do NS.LocTrack(d, { 2 }) end
+local DE_MODES = { { "off", L.AH_DE_OFF }, { "enchant", L.AH_DE_ENCH }, { "always", L.AH_DE_ALWAYS } }
+for _, d in ipairs(DE_MODES) do NS.LocTrack(d, { 2 }) end
 function AH.PostPreview(card)
 	local p = UI.Preview(card)
 	local rows = {}
@@ -1822,24 +2080,32 @@ NS.AddPage({
 	icon = "Interface\\Icons\\INV_Misc_Coin_02", desc = L.AH_DESC,
 	build = function(body)
 		-- preços
-		local c1 = NS.CardAt(body, L.AH_SEC_PRICES, 0, 150)
+		local c1 = NS.CardAt(body, L.AH_SEC_PRICES, 0, 214)
 		local tt = UI.Check(c1, L.AH_TOOLTIP, function() return D().tooltip end, function(v)
 			D().tooltip = v and true or false
+			NS.Refresh()
 		end, L.AH_TOOLTIP_DESC)
 		tt:SetPoint("TOPLEFT", 14, -34)
 		tt:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+		local deLbl = UI.Label(c1, L.AH_DE_LABEL, "GameFontHighlightSmall", C.muted)
+		deLbl:SetPoint("TOPLEFT", 14, -74)
+		UI.Chips(c1, 14, -92, 118, DE_MODES, function() return D().deMode or "off" end, function(v)
+			D().deMode = v
+			NS.Refresh()
+		end)
 		local bag = UI.Check(c1, L.AH_BAGS, function() return D().bags ~= false end, function(v)
 			D().bags = v and true or false
 			if AH.Changed then AH.Changed() end
 		end, L.AH_BAGS_DESC)
-		bag:SetPoint("TOPLEFT", 14, -74)
+		bag:SetPoint("TOPLEFT", 14, -128)
 		bag:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 		local status = UI.Label(c1, "", "GameFontHighlightSmall", C.muted)
-		status:SetPoint("TOPLEFT", 14, -118)
+		status:SetPoint("TOPLEFT", 14, -172)
 		status:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 		status:SetJustifyH("LEFT")
+		TooltipPreview(c1)
 		-- separar a bolsa
-		local c2 = NS.CardAt(body, L.AH_SEC_BAGS, -160, 300)
+		local c2 = NS.CardAt(body, L.AH_SEC_BAGS, -224, 300)
 		local s = UI.Slider(c2, L.AH_RATIO, 12, 40, 1,
 			function() return math.floor((tonumber(D().ratio) or 1.5) * 10 + 0.5) end,
 			function(v) D().ratio = v / 10; if AH.Changed then AH.Changed() end end,
@@ -1892,7 +2158,11 @@ NS.AddPage({
 				for _ in pairs(Prices()) do n = n + 1 end
 				local last = D().lastScan and D().lastScan[RealmKey()]
 				status:SetText(n > 0 and string.format(L.AH_STATUS, n, last and Ago(last) or "?") or L.AH_STATUS_NONE)
-				bag:SetShown(type(rawget(_G, "Baganator")) == "table")
+				local hasBag = type(rawget(_G, "Baganator")) == "table"
+				bag:SetShown(hasBag)
+				status:ClearAllPoints()
+				status:SetPoint("TOPLEFT", 14, hasBag and -172 or -132)
+				status:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 				drop.icon:SetTexture(picked and ((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(picked)) or 134400) or nil)
 				for _, ch in ipairs(chips) do ch:SetShown(picked ~= nil) end
 				local cnt = 0
@@ -1905,9 +2175,9 @@ NS.AddPage({
 				end
 			end,
 		}
-		AHPreview(c2)
+		AHPreview(c2, true)
 		-- anunciar
-		local c3 = NS.CardAt(body, L.AH_SEC_POST, -470, 170)
+		local c3 = NS.CardAt(body, L.AH_SEC_POST, -534, 170)
 		local pc = UI.Check(c3, L.AH_PANEL, function() return D().panel ~= false end, function(v)
 			D().panel = v and true or false
 		end, L.AH_PANEL_DESC)

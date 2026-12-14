@@ -451,6 +451,7 @@ fora de alcance=out of range;sem alcance=out of range;quase la=almost there;quas
 nao ta afim de=aren't you down to;nao esta afim de=aren't you down to;nao ta a fim de=aren't you down to;nao esta a fim de=aren't you down to;ta afim de=down to;esta afim de=down to;ta a fim de=down to;esta a fim de=down to;to afim de=I'm down to;estou afim de=I'm down to;nao to afim de=I'm not down to;afim de=down to;a fim de=down to;vamo logo=let's hurry;vamos logo=let's hurry;bora logo=let's hurry;
 tamo junto=we got this;calma ai=hold on;calma ae=hold on;segura ai=hold on;segura ae=hold on;espera ae=wait a sec;pera ae=wait a sec;falta pouco=almost done;quase morri=almost died;deu ruim=it went wrong;deu bom=it worked out;sem querer=by accident;manda inv=send invite;me da inv=invite me;me da res=res me;me da buff=buff me;bolsa cheia=bags full;vou reparar=gonna repair;vou vender=gonna sell;alguem on=anyone on;partiu dg=let's do a dungeon;
 poderia nos convidar=could you invite us;poderia me convidar=could you invite me;poderia nos ajudar=could you help us;poderia me ajudar=could you help me;nos convidar=invite us;nos ajudar=help us;nos curar=heal us;nos invocar=summon us;nos ressuscitar=res us;me convidar=invite me;me ajudar=help me;me curar=heal me;me invocar=summon me;
+pode testar=can you test;pode baixar=can you download;pode me avisar=can you let me know;me avisa=let me know;me avise=let me know;se gostou=if you liked it;se voce gostou=if you liked it;se vc gostou=if you liked it;se gostar=if you like it;se curtiu=if you liked it;eu agradeco=I appreciate it;te agradeco=I thank you;muito agradecido=much appreciated;nao funciona=doesn't work;ta bugado=it's bugged;esta bugado=it's bugged;ta travando=it's lagging;esta travando=it's lagging;me fala=tell me;me diz=tell me;o que achou=what did you think;que achou=what did you think;o que acha=what do you think;
 
 ]]
 LD.PT_EN = [[
@@ -518,6 +519,22 @@ drop=loot;drops=loot;pegando=taking;pegamos=we took;pegaram=they took;
 poxa=man;
 tamo=we're;tamu=we're;vamu=let's go;vdd=true;ctz=for sure;glr=guys;mlk=dude;demoro=let's do it;cheguei=I'm here;voltei=I'm back;tavam=they were;tavamo=we were;nois=we;ae=hey;aew=hey;perae=wait a sec;aguenta=hang on;tankando=tanking;curando=healing;farmando=farming;upando=leveling;rolando=rolling;wipei=I wiped;wipou=wiped;wipamo=we wiped;agrei=I pulled aggro;kitando=kiting;buffa=buff;ressa=res;morremo=we died;matamo=we killed it;precisamo=we need;queremo=we want;
 poderia=could you;dps=dps;
+testar=test;testa=test;testo=I test;testei=I tested;testou=tested;testando=testing;testado=tested;
+gostar=like;gostei=I liked;gostou=liked;gostaria=I would like;gostando=liking;curtir=enjoy;curte=enjoys;curti=I enjoyed;curtiu=enjoyed;
+agradecer=thank;agradeco=I appreciate it;agradece=thanks;agradeci=I thanked;agradeceu=thanked;
+comentar=comment;comenta=comment;comento=I comment;comentei=I commented;comentou=commented;
+baixar=download;baixa=download;baixei=I downloaded;baixou=downloaded;baixando=downloading;instalar=install;instala=install;instalei=I installed;instalou=installed;
+atualizar=update;atualiza=update;atualizei=I updated;atualizou=updated;atualizacao=update;
+acha=think;avisa=let me know;avisar=let know;avisei=I let know;avisou=let know;
+paga=pay;pago=I pay;paguei=I paid;pagou=paid;cobrar=charge;cobra=charge;cobro=I charge;cobrei=I charged;cobrou=charged;
+cancelar=cancel;cancela=cancel;cancelo=I cancel;cancelei=I canceled;cancelou=canceled;
+sentir=feel;sente=feels;sinto=I feel;senti=I felt;sentiu=felt;leu=read;trago=I bring;mato=I kill;
+muda=change;mudo=I change;tirar=remove;tira=remove;tiro=I remove;tirei=I removed;tirou=removed;
+mandar=send;manda=send;mando=I send;mandei=I sent;mandou=sent;bater=hit;bate=hits;bato=I hit;bati=I hit;bateu=hit;curei=I healed;curou=healed;
+apagar=delete;apaga=delete;apago=I delete;apaguei=I deleted;apagou=deleted;clicar=click;clica=click;clico=I click;cliquei=I clicked;clicou=clicked;
+travar=freeze;trava=freezes;travado=stuck;bugar=bug out;buga=bugs out;bugou=bugged out;bugado=bugged;
+salva=save;salvo=saved;tento=I try;abro=I open;fecho=I close;mostra=show;escolho=I choose;cria=create;
+esquece=forget;entendeu=understood;colocar=put;coloca=put;coloco=I put;coloquei=I put;colocou=put;troca=trade;troco=I trade;troquei=I traded;trocou=traded;
 
 ]]
 LD.PT_ES2 = [[
@@ -583,6 +600,7 @@ quase pronto=casi listo;tudo pronto=todo listo;nao faco ideia=no tengo idea;culp
 nao ta afim de=no tienes ganas de;nao esta afim de=no tienes ganas de;nao ta a fim de=no tienes ganas de;ta afim de=tienes ganas de;esta afim de=tienes ganas de;ta a fim de=tienes ganas de;to afim de=tengo ganas de;estou afim de=tengo ganas de;nao to afim de=no tengo ganas de;afim de=ganas de;a fim de=ganas de;vamo logo=apurémonos;vamos logo=apurémonos;bora logo=apurémonos;
 tamo junto=estamos juntos;calma ai=espera un poco;calma ae=espera un poco;segura ai=aguanta;segura ae=aguanta;espera ae=espera un segundo;pera ae=espera un segundo;falta pouco=falta poco;quase morri=casi muero;deu ruim=salió mal;deu bom=salió bien;sem querer=sin querer;manda inv=manda invitación;me da inv=invítame;me da res=resucítame;me da buff=dame buff;bolsa cheia=bolsas llenas;vou reparar=voy a reparar;vou vender=voy a vender;alguem on=¿alguien conectado;partiu dg=vamos a mazmorra;
 poderia nos convidar=podrías invitarnos;poderia me convidar=podrías invitarme;poderia nos ajudar=podrías ayudarnos;poderia me ajudar=podrías ayudarme;nos convidar=invitarnos;nos ajudar=ayudarnos;nos curar=curarnos;nos invocar=invocarnos;me convidar=invitarme;me ajudar=ayudarme;me curar=curarme;
+pode testar=puedes probar;pode baixar=puedes descargar;pode me avisar=me puedes avisar;me avisa=avísame;me avise=avísame;se gostou=si te gustó;se voce gostou=si te gustó;se vc gostou=si te gustó;se gostar=si te gusta;se curtiu=si te gustó;eu agradeco=te lo agradezco;te agradeco=te lo agradezco;muito agradecido=muy agradecido;nao funciona=no funciona;ta bugado=está bugueado;esta bugado=está bugueado;ta travando=se está trabando;esta travando=se está trabando;me fala=dime;me diz=dime;o que achou=qué te pareció;que achou=qué te pareció;o que acha=qué te parece;
 
 ]]
 LD.PT_ES = [[
@@ -632,6 +650,34 @@ drop=botín;drops=botín;pegando=tomando;peguei=tomé;pega=toma;pegamos=tomamos;
 poxa=vaya;puxa=vaya;
 tamo=estamos;tamu=estamos;vamu=vamos;vdd=verdad;ctz=seguro;glr=gente;mlk=tío;demoro=dale;cheguei=llegué;voltei=volví;tavam=estaban;tavamo=estábamos;nois=nosotros;ae=hola;aew=hola;perae=espera un segundo;aguenta=aguanta;tankando=tanqueando;curando=curando;farmando=farmeando;upando=subiendo de nivel;rolando=tirando;wipei=morí;wipou=murió;wipamo=morimos;agrei=agarré aggro;kitando=kiteando;buffa=da buff;ressa=resucita;morremo=morimos;matamo=lo matamos;precisamo=necesitamos;queremo=queremos;
 poderia=podrías;dps=dps;
+testar=probar;testa=prueba;~testa=pruebas;testo=pruebo;testei=probé;testou=probó;~testou=probaste;testando=probando;testado=probado;
+gostar=gustar;gosta=gusta;~gosta=te gusta;gostei=me gustó;gostou=te gustó;~gostou=te gustó;gostaria=me gustaría;gostando=gustando;
+curtir=disfrutar;curte=disfruta;~curte=disfrutas;curti=me gustó;curtiu=le gustó;~curtiu=te gustó;
+agradecer=agradecer;agradeco=agradezco;agradece=agradece;agradeci=agradecí;agradeceu=agradeció;
+comentar=comentar;comenta=comenta;~comenta=comentas;comento=comento;comentei=comenté;comentou=comentó;~comentou=comentaste;
+baixar=descargar;baixa=descarga;~baixa=descargas;baixei=descargué;baixou=descargó;~baixou=descargaste;baixando=descargando;
+instalar=instalar;instala=instala;~instala=instalas;instalei=instalé;instalou=instaló;~instalou=instalaste;
+atualizar=actualizar;atualiza=actualiza;atualizei=actualicé;atualizou=actualizó;atualizacao=actualización;
+acha=cree;~acha=crees;achar=encontrar;achei=encontré;corre=corre;~corre=corres;puxo=pulleo;puxei=pulleé;puxou=pulleó;~puxou=pulleaste;
+bater=pegar;bate=pega;~bate=pegas;bato=pego;bati=pegué;bateu=pegó;~bateu=pegaste;
+olhar=mirar;olha=mira;~olha=miras;olho=miro;olhei=miré;olhou=miró;~olhou=miraste;
+tirar=quitar;tira=quita;~tira=quitas;tiro=quito;tirei=quité;tirou=quitó;~tirou=quitaste;
+mudar=cambiar;muda=cambia;~muda=cambias;mudo=cambio;mudei=cambié;mudou=cambió;~mudou=cambiaste;
+avisar=avisar;avisa=avisa;~avisa=avisas;aviso=aviso;avisei=avisé;avisou=avisó;~avisou=avisaste;
+pagar=pagar;paga=paga;~paga=pagas;pago=pago;paguei=pagué;pagou=pagó;~pagou=pagaste;
+cobrar=cobrar;cobra=cobra;~cobra=cobras;cobro=cobro;cobrei=cobré;cobrou=cobró;~cobrou=cobraste;
+cancelar=cancelar;cancela=cancela;~cancela=cancelas;cancelo=cancelo;cancelei=cancelé;cancelou=canceló;
+sentir=sentir;sente=siente;~sente=sientes;sinto=siento;senti=sentí;sentiu=sintió;~sentiu=sentiste;
+leu=leyó;~leu=leíste;trago=traigo;levar=llevar;leva=lleva;~leva=llevas;levo=llevo;levei=llevé;levou=llevó;~levou=llevaste;
+pedir=pedir;pede=pide;~pede=pides;peco=pido;pedi=pedí;pediu=pidió;~pediu=pediste;
+convida=invita;~convida=invitas;convido=invito;convidei=invité;convidou=invitó;~convidou=invitaste;
+esquecer=olvidar;esquece=olvida;~esquece=olvidas;esqueco=olvido;esqueceu=olvidó;~esqueceu=olvidaste;entendeu=entendió;~entendeu=entendiste;
+apagar=borrar;apaga=borra;~apaga=borras;apago=borro;apaguei=borré;apagou=borró;~apagou=borraste;
+clicar=hacer clic;clica=haz clic;clico=hago clic;cliquei=hice clic;clicou=hizo clic;
+travar=trabarse;trava=se traba;travou=se trabó;travado=trabado;bugar=buguearse;buga=se buguea;bugou=se bugueó;bugado=bugueado;
+ficar=quedarse;fica=queda;~fica=quedas;fico=me quedo;fiquei=me quedé;ficou=quedó;~ficou=quedaste;
+trocar=cambiar;troca=cambia;~troca=cambias;troco=cambio;troquei=cambié;trocou=cambió;~trocou=cambiaste;
+tento=intento;abro=abro;fecho=cierro;escolho=elijo;cria=crea;~cria=creas;salva=salva;~salva=salvas;chama=llama;~chama=llamas;
 
 ]]
 
@@ -673,11 +719,15 @@ unless=a não ser que;power=poder;drop=dropar;havent=não;haven't=não;hasnt=nã
 wants=quer;shit=merda;fuck=porra;graveyard=cemitério;us=a gente;nameless=sem nome;amulet=amuleto;spanish=espanhol;
 buff=buff;buffs=buffs;grabbing=pegando;pop=fazer aparecer;combine=juntar;offline=offline;online=online;somewhere=algum lugar;these=esses;
 spriest=sacerdote sombra;mallet=marreta;
+bracer=braçadeira;bracers=braçadeiras;neck=colar;necks=colares;hands=mãos;gloves=luvas;boots=botas;cloak=capa;chest=peito;shoulders=ombros;wrist=pulso;wrists=pulsos;waist=cintura;legs=pernas;feet=pés;trinket=berloque;trinkets=berloques;
+offhand=mão secundária;mainhand=mão principal;twohand=duas mãos;onehand=uma mão;
+arcane=arcano;frost=gelo;shadow=sombra;nature=natureza;holy=sagrado;spellpower=poder mágico;spellblasting=explosão mágica;insight=intuição;revelation=revelação;recovery=recuperação;haste=aceleração;stamina=vigor;agility=agilidade;strength=força;intellect=intelecto;defense=defesa;speed=velocidade;
+skinning=esfolamento;herbalism=herborismo;mining=mineração;tailoring=alfaiataria;blacksmithing=ferraria;alchemy=alquimia;engineering=engenharia;enchanting=encantamento;enchants=encantamentos;cooking=culinária;fishing=pesca;
 ]]
 
 -- só na tradução (não ajudam a adivinhar a língua: também são português ou siglas)
 LD.EN_GLOSS = [[
-sw=ventobravo;org=orgrimmar;ah=leilão;dg=masmorra;em=eles;n=e;til=até;
+sw=ventobravo;org=orgrimmar;ah=leilão;dg=masmorra;em=eles;n=e;til=até;sp=poder mágico;agi=agilidade;str=força;int=intelecto;stam=vigor;def=defesa;
 ]]
 
 LD.EN2_FIX = [[

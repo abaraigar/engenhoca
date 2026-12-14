@@ -501,6 +501,7 @@ function CT.OnLog(...)
 	local periodic = sub == "SPELL_PERIODIC_DAMAGE" or sub == "SPELL_PERIODIC_HEAL"
 	if periodic and not CT.Shows("dot") then return end
 	A.src = "log"
+	A.lastLog = GetTime and GetTime() or 0
 	if sub == "SWING_DAMAGE" then
 		if not (pet or CT.Shows("dmg")) then return end
 		A.logHits = A.logHits + 1
@@ -541,8 +542,9 @@ end
 -- de sair (UNIT_SPELLCAST_SUCCEEDED; a magia pode levar um tempo voando).
 -- Por isso, em grupo, cada número espera um instante antes de aparecer.
 -- Os que não batem são dos outros: somem, ou aparecem menores e cinza.
-local SWING_WIN, CAST_WIN, WAIT = 0.3, 1.5, 0.25
+local SWING_WIN, CAST_WIN, WAIT = 0.22, 0.75, 0.25
 local HEAL_WIN = 0.8 -- cura chega logo depois de sair (e pode pegar vários: a marca não se gasta)
+local TOTEM_DOTS = { [3599] = true, [8190] = true } -- totens de fogo: não causam dano instantâneo ao soltar
 -- curas contínuas (HoTs e totens de cura): janela em segundos em que os ticks em grupo contam como seus
 local HOT_IDS = {
 	[5394] = 65, [6375] = 65, [6377] = 65, [10462] = 65, [10463] = 65, -- Xamã: Totem de Torrente Curativa
@@ -594,7 +596,7 @@ local function DotInfo(id)
 	return v
 end
 A.marks, A.wait, A.ucMine, A.ucOther, A.hotUntil, A.healActive = {}, {}, 0, 0, 0, 0
-A.dotSchool, A.dotAnyUntil = {}, 0
+A.dotSchool, A.dotAnyUntil, A.lastDotSchool, A.lastDotTick = {}, 0, {}, 0
 local function Now() return GetTime and GetTime() or 0 end
 local function InGroup() return IsInGroup and IsInGroup() and true or false end
 local function AmHealer()
@@ -624,13 +626,20 @@ local function TakeMark(h, heal, school)
 			if AmHealer() and h <= (A.healActive or 0) then return true end
 		else
 			local sc = Plain(school)
-			if sc and h <= (A.dotSchool[sc] or 0) then return true end
-			if not sc and h <= (A.dotAnyUntil or 0) then return true end
+			if sc and h <= (A.dotSchool[sc] or 0) and (h - (A.lastDotSchool[sc] or 0)) >= 1.5 then
+				A.lastDotSchool[sc] = h
+				return true
+			end
+			-- no Forever a escola vem secreta: limita a 1 tick a cada ~1,8s (senão todo golpe do grupo passava como seu DoT)
+			if not sc and h <= (A.dotAnyUntil or 0) and (h - (A.lastDotTick or 0)) >= 1.8 then
+				A.lastDotTick = h
+				return true
+			end
 		end
 	end
 	return false
 end
--- sua habilidade saiu: de cura (marca "heal") ou não ("cast")
+-- sua habilidade saiu: de cura (marca "heal") ou de dano ("cast")
 local function IsHelpful(id)
 	id = Plain(id)
 	if not id then return false end
@@ -639,8 +648,18 @@ local function IsHelpful(id)
 	local ok, v = pcall(fn, id)
 	return ok and Plain(v) == true
 end
+local function IsHarmful(id)
+	id = Plain(id)
+	if not id then return nil end
+	local fn = (C_Spell and C_Spell.IsSpellHarmful) or rawget(_G, "IsHarmfulSpell")
+	if not fn then return nil end
+	local ok, v = pcall(fn, id)
+	if ok then return Plain(v) end
+	return nil
+end
 function CT.OnCast(spellID)
 	local now = Now()
+	local pid = Plain(spellID)
 	local hot = HotDuration(spellID)
 	local dot = DotInfo(spellID)
 	local help = hot ~= nil or IsHelpful(spellID)
@@ -651,7 +670,11 @@ function CT.OnCast(spellID)
 		A.dotSchool[sc] = math.max(A.dotSchool[sc] or 0, now + dur)
 		A.dotAnyUntil = math.max(A.dotAnyUntil or 0, now + dur)
 	end
-	CT.Mark(help and "heal" or "cast")
+	if help then
+		CT.Mark("heal")
+	elseif not (pid and TOTEM_DOTS[pid]) and (dot ~= nil or IsHarmful(spellID) ~= false) then
+		CT.Mark("cast")
+	end
 end
 function CT.Flush()
 	local now = Now()
@@ -705,6 +728,25 @@ local function IsMe(unit)
 	local ok, v = pcall(UnitIsUnit, unit, "player")
 	return ok and Plain(v) == true
 end
+-- o alvo é de outro jogador (cinza/tap denied, batendo em outro jogador) ou você nem está em combate?
+local function TargetIsOthers()
+	if UnitIsTapDenied then
+		local ok, d = pcall(UnitIsTapDenied, "target")
+		if ok and Plain(d) == true then return true end
+	end
+	if UnitExists and UnitExists("targettarget") and UnitIsPlayer then
+		local okP, isp = pcall(UnitIsPlayer, "targettarget")
+		if okP and Plain(isp) == true then
+			local okM, me = pcall(UnitIsUnit, "targettarget", "player")
+			if not (okM and Plain(me) == true) then return true end
+		end
+	end
+	if UnitAffectingCombat then
+		local ok, c = pcall(UnitAffectingCombat, "player")
+		if ok and Plain(c) == false then return true end
+	end
+	return false
+end
 function CT.OnUnitHeal(unit, crit, amount)
 	if not CT.Shows("heal") or Plain(amount) == 0 or type(unit) ~= "string" then return end
 	local grp = InGroup()
@@ -712,18 +754,20 @@ function CT.OnUnitHeal(unit, crit, amount)
 		if not (unit:find("^party%d") or unit:find("^raid%d")) then return end
 	elseif unit ~= "target" then
 		return
+	else
+		-- inimigo se curando (ou sendo curado por outro jogador): nunca é cura sua
+		if UnitCanAttack then
+			local okA, atk = pcall(UnitCanAttack, "player", "target")
+			if okA and Plain(atk) == true then return end
+		end
 	end
 	if IsMe(unit) then return end -- (em você: o texto sobre você)
 	local x, y = OriginFor(unit)
-	if not grp then
-		CT.Spawn(amount, "heal", crit, nil, nil, nil, nil, x, y)
-		return
-	end
 	A.wait[#A.wait + 1] = { t = Now(), amount = amount, crit = crit, heal = true, x = x, y = y }
 	if C_Timer and C_Timer.After then C_Timer.After(WAIT, CT.Flush) else CT.Flush() end
 end
 function CT.OnUnitCombat(unit, action, flag, amount, school)
-	if not CT.Anim() or A.src == "log" or IsSecret(action) or IsSecret(unit) then return end
+	if not CT.Anim() or (A.lastLog and (Now() - A.lastLog) < 2) or IsSecret(action) or IsSecret(unit) then return end
 	if action == "HEAL" then
 		CT.OnUnitHeal(unit, not IsSecret(flag) and flag == "CRITICAL", amount)
 		return
@@ -732,7 +776,7 @@ function CT.OnUnitCombat(unit, action, flag, amount, school)
 	A.ucHits = A.ucHits + 1
 	A.src = A.src or "unit"
 	local crit = not IsSecret(flag) and flag == "CRITICAL"
-	if not InGroup() then
+	if not InGroup() and not TargetIsOthers() then
 		CT.Spawn(amount, "dmg", crit, school, nil)
 		return
 	end
@@ -758,6 +802,11 @@ do
 			if (...) == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
 			pcall(CT.OnUnitCombat, ...)
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+			if event == "PLAYER_REGEN_ENABLED" then
+				A.dotAnyUntil, A.lastDotTick = 0, 0
+				wipe(A.dotSchool)
+				wipe(A.lastDotSchool)
+			end
 			pcall(CT.OnSelfState, event == "PLAYER_REGEN_DISABLED")
 		elseif event == "PLAYER_SWING" then
 			if CT.Anim() then CT.Mark("swing") end
@@ -765,6 +814,7 @@ do
 			if CT.Anim() and (...) == "player" then CT.OnCast(select(3, ...)) end
 		else
 			playerGUID = UnitGUID and UnitGUID("player")
+			A.src, A.lastLog = nil, nil
 		end
 	end)
 end

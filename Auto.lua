@@ -14,7 +14,7 @@ local UI = NS.UI
 local Auto = {}
 NS.Auto = Auto
 
-NS.DEFAULTS.auto = { quests = true, gossip = true, gossipMode = "always", res = true, repair = true, guild = true, junk = true,
+NS.DEFAULTS.auto = { quests = true, skipRepeat = true, gossip = true, gossipMode = "always", res = true, repair = true, guild = true, junk = true,
 	invite = "off" } -- invite: "off" | "friends" | "guild" (amigos e guilda)
 
 ------------------------------------------------------------------------
@@ -182,16 +182,86 @@ local function QuickGossip(options)
 	end
 end
 
+-- missão repetível ou diária? (trocas, doações, buffs da Barreira do Inferno...)
+local function SkipRepeat()
+	local a = NS.db and NS.db.auto
+	return a == nil or a.skipRepeat ~= false
+end
+
+local function QuestieRepeatable(qid)
+	if not (qid and qid > 0) then return false end
+	local ld = rawget(_G, "QuestieLoader")
+	if type(ld) == "table" and ld.ImportModule then
+		local okM, QDB = pcall(ld.ImportModule, ld, "QuestieDB")
+		if okM and type(QDB) == "table" and QDB.IsRepeatable then
+			local ok, r = pcall(QDB.IsRepeatable, qid)
+			if ok and r == true then return true end
+		end
+	end
+	return false
+end
+
+local function OnQuestLog(qid)
+	if not (qid and qid > 0) then return nil end
+	if C_QuestLog and C_QuestLog.IsOnQuest then
+		local ok, v = pcall(C_QuestLog.IsOnQuest, qid)
+		if ok and Plain(v) and type(v) == "boolean" then return v end
+	end
+	if GetQuestLogIndexByID then
+		local ok, idx = pcall(GetQuestLogIndexByID, qid)
+		if ok and Plain(idx) and type(idx) == "number" then return idx > 0 end
+	end
+	return nil
+end
+
+local function IsRepeatableQuest(qid, entry, isTurnIn)
+	if type(entry) == "table" then
+		if entry.repeatable == true then return true end
+		if type(entry.frequency) == "number" and Plain(entry.frequency) and entry.frequency > 0 then return true end
+		if type(entry.icon) == "string" and Plain(entry.icon)
+			and (entry.icon:find("Daily", 1, true) or entry.icon:find("Repeatable", 1, true)) then
+			return true
+		end
+		if not qid then qid = entry.questID end
+	end
+	if not qid and GetQuestID then
+		local ok, id = pcall(GetQuestID)
+		if ok and Plain(id) and type(id) == "number" and id > 0 then qid = id end
+	end
+	if qid and qid > 0 then
+		if C_QuestLog and C_QuestLog.IsRepeatableQuest then
+			local ok, r = pcall(C_QuestLog.IsRepeatableQuest, qid)
+			if ok and Plain(r) and r == true then return true end
+		end
+		if QuestieRepeatable(qid) then return true end
+		-- entrega direta de "?" azul (não está no seu diário de missões)
+		if isTurnIn and OnQuestLog(qid) == false then return true end
+	end
+	if QuestIsDaily then
+		local ok, d = pcall(QuestIsDaily)
+		if ok and Plain(d) and d == true then return true end
+	end
+	if QuestIsWeekly then
+		local ok, w = pcall(QuestIsWeekly)
+		if ok and Plain(w) and w == true then return true end
+	end
+	return false
+end
+
 local function OnGossip()
 	if Hold() or not C_GossipInfo then return end
 	local options = C_GossipInfo.GetOptions and C_GossipInfo.GetOptions() or {}
 	if On("quests") and not SpecialNpc(options) then
+		local skip = SkipRepeat()
 		for _, q in ipairs(C_GossipInfo.GetActiveQuests and C_GossipInfo.GetActiveQuests() or {}) do
-			if q.isComplete and q.questID then return C_GossipInfo.SelectActiveQuest(q.questID) end
+			if q.isComplete and q.questID and not (skip and IsRepeatableQuest(q.questID, q, true)) then
+				return C_GossipInfo.SelectActiveQuest(q.questID)
+			end
 		end
 		for _, q in ipairs(C_GossipInfo.GetAvailableQuests and C_GossipInfo.GetAvailableQuests() or {}) do
-			-- repetíveis (doações, trocas) ficam com você
-			if q.questID and not q.repeatable then return C_GossipInfo.SelectAvailableQuest(q.questID) end
+			if q.questID and not (skip and IsRepeatableQuest(q.questID, q, false)) then
+				return C_GossipInfo.SelectAvailableQuest(q.questID)
+			end
 		end
 	end
 	QuickGossip(options)
@@ -200,19 +270,26 @@ end
 -- NPC antigo (tela de saudação em vez de conversa)
 local function OnGreeting()
 	if Hold() or not On("quests") then return end
+	local skip = SkipRepeat()
 	for i = 1, GetNumActiveQuests() or 0 do
 		local title, done = GetActiveTitle(i)
-		if title and done then return SelectActiveQuest(i) end
+		local qid = GetActiveQuestID and GetActiveQuestID(i) or nil
+		if title and done and not (skip and IsRepeatableQuest(qid, nil, true)) then
+			return SelectActiveQuest(i)
+		end
 	end
 	for i = 1, GetNumAvailableQuests() or 0 do
-		local _, _, repeatable = GetAvailableQuestInfo(i)
-		if not repeatable then return SelectAvailableQuest(i) end
+		local _, freq, repeatable, _, qid = GetAvailableQuestInfo(i)
+		local isRep = repeatable == true or (type(freq) == "number" and freq > 0) or IsRepeatableQuest(qid, nil, false)
+		if not (skip and isRep) then return SelectAvailableQuest(i) end
 	end
 end
 
 local function OnQuest(event, arg1)
 	if Hold() or not On("quests") then return end
+	local skip = SkipRepeat()
 	if event == "QUEST_DETAIL" then
+		if skip and IsRepeatableQuest(nil, nil, false) then return end
 		if QuestGetAutoAccept and QuestGetAutoAccept() then
 			CloseQuest() -- já foi aceita pelo jogo
 		else
@@ -222,8 +299,10 @@ local function OnQuest(event, arg1)
 		ConfirmAcceptQuest()
 		StaticPopup_Hide("QUEST_ACCEPT")
 	elseif event == "QUEST_PROGRESS" then
+		if skip and IsRepeatableQuest(nil, nil, true) then return end
 		if IsQuestCompletable() and not NeedsSpecial() then CompleteQuest() end
 	elseif event == "QUEST_COMPLETE" then
+		if skip and IsRepeatableQuest(nil, nil, true) then return end
 		if NeedsGold() then return end
 		local n = GetNumQuestChoices() or 0
 		if n <= 1 then GetQuestReward(n) end -- mais de uma recompensa: você escolhe
@@ -250,8 +329,9 @@ end
 ------------------------------------------------------------------------
 -- Vendedor: reparar e vender lixo
 ------------------------------------------------------------------------
+local merchantOpen = false
 local function AtMerchant()
-	return MerchantFrame and MerchantFrame:IsShown()
+	return merchantOpen or (MerchantFrame and MerchantFrame:IsShown())
 end
 
 local function PayRepair(cost)
@@ -288,10 +368,24 @@ local function Repair()
 	PayRepair(cost)
 end
 
-local sell -- { passes, count, value, seen }
+local sell -- { passes, count, value, seen, triedAll }
 
 local function LastBag()
 	return NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
+end
+
+local function ItemSellInfo(info)
+	if not info then return nil, 0 end
+	local fn = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
+	local q, price = info.quality, 0
+	if fn and (info.itemID or info.hyperlink) then
+		local ok, _, _, iq, _, _, _, _, _, _, _, sellP = pcall(fn, info.itemID or info.hyperlink)
+		if ok then
+			if q == nil then q = iq end
+			price = tonumber(sellP) or 0
+		end
+	end
+	return q, price
 end
 
 local function StopSelling()
@@ -309,28 +403,37 @@ local function SellPass()
 		StopSelling()
 		return
 	end
+	local useItem = (C_Container and C_Container.UseContainerItem) or rawget(_G, "UseContainerItem")
 	local left = 0
 	for bag = 0, LastBag() do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+		local slots = C_Container and C_Container.GetContainerNumSlots and (C_Container.GetContainerNumSlots(bag) or 0) or 0
+		for slot = 1, slots do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and info.quality == 0 and not info.hasNoValue then
-				local price = select(11, C_Item.GetItemInfo(info.itemID or info.hyperlink)) or 0
-				local cur, max = C_Container.GetContainerItemDurability(bag, slot)
-				local broken = max and max > 0 and cur == 0 -- vendedor não compra quebrado
-				if price > 0 and not broken then
-					left = left + 1
-					if not info.isLocked then
-						local key = bag * 1000 + slot
-						if not sell.seen[key] then
-							sell.seen[key] = true
-							sell.count = sell.count + 1
-							sell.value = sell.value + price * (info.stackCount or 1)
+			if info and not info.hasNoValue then
+				local q, price = ItemSellInfo(info)
+				if q == 0 then
+					local okD, cur, max = pcall(C_Container.GetContainerItemDurability, bag, slot)
+					local broken = okD and max and max > 0 and cur == 0 -- vendedor não compra quebrado
+					if price > 0 and not broken then
+						left = left + 1
+						if not info.isLocked and useItem then
+							local key = bag * 1000 + slot
+							if not sell.seen[key] then
+								sell.seen[key] = true
+								sell.count = sell.count + 1
+								sell.value = sell.value + price * (info.stackCount or 1)
+							end
+							pcall(useItem, bag, slot)
 						end
-						C_Container.UseContainerItem(bag, slot)
 					end
 				end
 			end
 		end
+	end
+	-- se ainda sobrou lixo depois da 1ª passada, tenta o botão nativo do jogo
+	if left > 0 and sell.passes == 1 and not sell.triedAll and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems then
+		sell.triedAll = true
+		pcall(C_MerchantFrame.SellAllJunkItems)
 	end
 	sell.passes = sell.passes + 1
 	if left == 0 or sell.passes >= 10 then
@@ -341,15 +444,21 @@ local function SellPass()
 end
 
 local function SellJunk()
-	if not (C_Container and C_Container.UseContainerItem) then return end
+	if not ((C_Container and C_Container.UseContainerItem) or rawget(_G, "UseContainerItem")) then return end
 	sell = { passes = 0, count = 0, value = 0, seen = {} }
 	SellPass()
 end
 
 local function OnMerchant()
+	merchantOpen = true
 	if Hold() then return end
-	if On("repair") then Repair() end
-	if On("junk") then SellJunk() end
+	-- espera um instante para a janela do vendedor terminar de abrir antes de reparar/vender
+	local function Go()
+		if not merchantOpen or Hold() then return end
+		if On("repair") then Repair() end
+		if On("junk") then SellJunk() end
+	end
+	if C_Timer and C_Timer.After then C_Timer.After(0.15, Go) else Go() end
 end
 
 ------------------------------------------------------------------------
@@ -383,6 +492,7 @@ ev:SetScript("OnEvent", function(_, event, arg1, arg2, ...)
 	elseif event == "MERCHANT_SHOW" then
 		OnMerchant()
 	elseif event == "MERCHANT_CLOSED" then
+		merchantOpen = false
 		if sell then StopSelling() end
 	elseif event == "UI_ERROR_MESSAGE" then
 		-- vendedor que não compra, ou ouro no limite: para de vender
@@ -487,6 +597,7 @@ local function QuestsPreview(card)
 	local rows, y = Steps(p, {
 		{ icon = "Interface\\GossipFrame\\AvailableQuestIcon", on = function() return a.quests end, text = function() return L.PV_Q_ACCEPT end },
 		{ icon = "Interface\\GossipFrame\\ActiveQuestIcon", on = function() return a.quests end, text = function() return L.PV_Q_TURNIN end },
+		{ icon = "Interface\\GossipFrame\\DailyQuestIcon", on = function() return a.quests and a.skipRepeat ~= false end, text = function() return L.PV_Q_SKIP_REP end },
 		{ icon = "Interface\\GossipFrame\\GossipGossipIcon", on = function() return a.gossip end,
 			text = function() return a.gossipMode == "alt" and L.PV_GOSSIP_ALT or L.PV_GOSSIP end },
 		{ icon = "Interface\\Icons\\Spell_Holy_Resurrection", crop = true, on = function() return a.res end, text = function() return L.PV_RES end },
@@ -544,22 +655,28 @@ NS.AddPage({
 	key = "auto", order = 60, title = L.AUTO_TAB, sub = L.AUTO_SUB,
 	icon = "Interface\\Icons\\INV_Gizmo_01", desc = L.AUTO_DESC,
 	build = function(body)
-		local quests = CardAt(body, L.SEC_QUESTS, 0, 208)
-		Checks(quests, {
-			{ "quests", L.A_QUESTS, L.A_QUESTS_DESC },
-			{ "gossip", L.A_GOSSIP, L.A_GOSSIP_DESC },
-		})
+		local quests = CardAt(body, L.SEC_QUESTS, 0, 248)
+		local getQ, setQ = Opt("quests")
+		UI.Check(quests, L.A_QUESTS, getQ, setQ, L.A_QUESTS_DESC):SetPoint("TOPLEFT", 14, -40)
+		local sr = UI.Check(quests, L.A_SKIP_REP, function() return NS.db.auto.skipRepeat ~= false end, function(v)
+			NS.db.auto.skipRepeat = v and true or false
+			NS.Refresh()
+		end, L.A_SKIP_REP_DESC)
+		sr:SetPoint("TOPLEFT", 42, -78)
+		sr:SetPoint("RIGHT", quests, "RIGHT", NS.PREV_R, 0)
+		local getG, setG = Opt("gossip")
+		UI.Check(quests, L.A_GOSSIP, getG, setG, L.A_GOSSIP_DESC):SetPoint("TOPLEFT", 14, -118)
 		-- quando a conversa rápida age: sempre ou só com Alt
-		UI.Chips(quests, 42, -120, 130, { { "always", L.GOSSIP_ALWAYS }, { "alt", L.GOSSIP_ALT } },
+		UI.Chips(quests, 42, -158, 130, { { "always", L.GOSSIP_ALWAYS }, { "alt", L.GOSSIP_ALT } },
 			function() return NS.db.auto.gossipMode end,
 			function(v)
 				NS.db.auto.gossipMode = v
 				NS.Refresh()
 			end)
 		local getRes, setRes = Opt("res")
-		UI.Check(quests, L.A_RES, getRes, setRes, L.A_RES_DESC):SetPoint("TOPLEFT", 14, -160)
+		UI.Check(quests, L.A_RES, getRes, setRes, L.A_RES_DESC):SetPoint("TOPLEFT", 14, -198)
 		QuestsPreview(quests)
-		local merchant = CardAt(body, L.SEC_MERCHANT, -220, 168)
+		local merchant = CardAt(body, L.SEC_MERCHANT, -258, 168)
 		Checks(merchant, {
 			{ "repair", L.A_REPAIR, L.A_REPAIR_DESC },
 			{ "guild", L.A_GUILD, L.A_GUILD_DESC },
@@ -567,7 +684,7 @@ NS.AddPage({
 		})
 		MerchantPreview(merchant)
 		-- convites de grupo
-		local inv = CardAt(body, L.SEC_INVITE, -398, 138)
+		local inv = CardAt(body, L.SEC_INVITE, -436, 138)
 		local il = UI.TipLabel(inv, L.A_INVITE, L.A_INVITE_TT)
 		il:SetPoint("TOPLEFT", 14, -34)
 		UI.Chips(inv, 14, -54, 132, { { "off", L.A_INVITE_OFF }, { "friends", L.A_INVITE_FRIENDS }, { "guild", L.A_INVITE_GUILD } },
@@ -581,7 +698,7 @@ NS.AddPage({
 		inote:SetPoint("RIGHT", inv, "RIGHT", NS.PREV_R, 0)
 		InvitePreview(inv)
 		local note = UI.Label(body, "", "GameFontHighlightSmall", C.warn)
-		note:SetPoint("TOPLEFT", 2, -546)
+		note:SetPoint("TOPLEFT", 2, -584)
 		note:SetPoint("RIGHT", body, "RIGHT", 0, 0)
 		note:SetSpacing(2)
 		UI.track[#UI.track + 1] = {

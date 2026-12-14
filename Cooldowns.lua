@@ -81,7 +81,7 @@ local PRESETS = {
 	},
 	DRUID = {
 		{ aura = 408255, specs = { 102 }, spells = { 2912 } }, -- Eclipse -> Fogo Estelar mais rápido
-		{ aura = 16870, specs = { 103 }, spells = { 5221 } },  -- Presságio de Clareza -> Retalhar de graça
+		{ aura = 16870, spells = { 5221, 6807, 2912, 5176, 5185, 8936 } }, -- Presságio de Clareza (base no Forever)
 	},
 	PALADIN = {
 		{ aura = 437063, specs = { 65 }, spells = { 635 } }, -- Infusão de Luz -> Luz Sagrada mais rápida
@@ -120,7 +120,7 @@ local DOTS = {
 	SHAMAN = { 8050 },                                              -- Choque Flamejante
 	PRIEST = { 589, 2944, 34914 },                                  -- Palavra Sombria: Dor, Praga Devoradora, Toque Vampírico
 	WARLOCK = { 172, 348, 980, 603, 18265, 30108, 1490, 704, 17862 }, -- Corrupção, Imolar, Perdições, Sifão, Aflição, Maldições
-	DRUID = { 8921, 5570, 1822, 1079, 770, 99 },                    -- Fogo Lunar, Enxame, Rasgar, Estripar, Fogo Feérico, Rugido Desmoralizador
+	DRUID = { 8921, 5570, 1822, 1079, 33876, 33878, 770, 99 },      -- Fogo Lunar, Enxame, Rasgar, Estripar, Mutilar, Fogo Feérico, Rugido Desmoralizador
 	HUNTER = { 1978, 1130 },                                        -- Picada de Serpente, Marca do Caçador
 	WARRIOR = { 772, 7386, 1160, 6343 },                            -- Dilacerar, Fender Armadura, Brado Desmoralizador, Trovoada
 	ROGUE = { 1943, 703, 8647 },                                    -- Ruptura, Garrote, Expor Armadura
@@ -177,14 +177,16 @@ local function PerChar(field)
 	local d = D()
 	if type(d[field]) ~= "table" then d[field] = {} end
 	local key = CharKey()
-	local spec = SPEC_FIELDS[field] and CD.CurrentSpec and CD.CurrentSpec() or nil
-	if spec then
-		local skey = key .. "#" .. spec
+	local spec, _, pkey
+	if SPEC_FIELDS[field] and CD.CurrentSpec then spec, _, pkey = CD.CurrentSpec() end
+	local tag = pkey or (spec and tostring(spec)) or nil
+	if tag then
+		local skey = key .. "#" .. tag
 		if type(d[field][skey]) ~= "table" then
 			-- primeira vez nesta árvore: se havia configuração antiga, ela vai
 			-- só para a árvore dona (a antiga fica guardada como estava)
 			local old = d[field][key]
-			if type(old) == "table" and next(old) ~= nil and OldOwner(d, key, spec) == spec then
+			if type(old) == "table" and next(old) ~= nil and OldOwner(d, key, spec or tag) == (spec or tag) then
 				d[field][skey] = Copy(old)
 			else
 				d[field][skey] = {}
@@ -195,6 +197,36 @@ local function PerChar(field)
 	if type(d[field][key]) ~= "table" then d[field][key] = {} end
 	return d[field][key]
 end
+
+-- configurações (Barra, Desenhos, Interromper) separadas por árvore de talentos ativa;
+-- na primeira vez de cada árvore, herda os valores atuais do bloco raiz (nada zera ao atualizar)
+function CD.SpecTable(root, keys)
+	if type(root) ~= "table" then return root end
+	local spec, _, pkey
+	if CD.CurrentSpec then spec, _, pkey = CD.CurrentSpec() end
+	local tag = pkey or (spec and tostring(spec)) or nil
+	if not tag then return root end
+	if type(root.specs) ~= "table" then root.specs = {} end
+	local skey = CharKey() .. "#" .. tag
+	local t = root.specs[skey]
+	if type(t) ~= "table" then
+		t = {}
+		for _, k in ipairs(keys) do
+			if root[k] ~= nil then t[k] = Copy(root[k]) end
+		end
+		root.specs[skey] = t
+	else
+		for _, k in ipairs(keys) do
+			if t[k] == nil and root[k] ~= nil then t[k] = Copy(root[k]) end
+		end
+	end
+	return t
+end
+
+local BAR_KEYS = { "enabled", "click", "when", "size", "gap", "cdLook", "rangeLook", "procs",
+	"remindAt", "remindSplit", "remindSmall", "x", "y" }
+local function BarCfg() return CD.SpecTable(D().bar, BAR_KEYS) end
+CD.BarCfg = BarCfg
 
 -- habilidades escolhidas deste personagem
 local function Chosen() return PerChar("chars") end
@@ -310,6 +342,17 @@ local function IsChosen(chosen, id)
 end
 CD.IsChosen = IsChosen
 
+local function RuleSpellOff(r, id)
+	if not (r and type(r.off) == "table" and id) then return false end
+	if r.off[id] then return true end
+	local n = SpellName(id)
+	if not n then return false end
+	for oid, v in pairs(r.off) do
+		if v and SpellName(oid) == n then return true end
+	end
+	return false
+end
+
 -- regra que acende esta habilidade (pelo número ou pelo nome: outra
 -- patente do mesmo feitiço também vale)
 local function RuleFor(id)
@@ -318,7 +361,7 @@ local function RuleFor(id)
 	local name = SpellName(id)
 	for _, r in ipairs(rules) do
 		for _, s in ipairs(r.spells) do
-			if s == id or (name and SpellName(s) == name) then return r end
+			if (s == id or (name and SpellName(s) == name)) and not RuleSpellOff(r, s) then return r end
 		end
 	end
 end
@@ -559,7 +602,9 @@ local function Overlay(btn)
 	o.btn = btn
 	o:SetAllPoints(btn)
 	o:Hide()
-	o.cd = CreateFrame("Cooldown", nil, o, "CooldownFrameTemplate")
+	o.cdWrap = CreateFrame("Frame", nil, o)
+	o.cdWrap:SetAllPoints()
+	o.cd = CreateFrame("Cooldown", nil, o.cdWrap, "CooldownFrameTemplate")
 	o.cd:SetAllPoints()
 	-- nos botões do jogo só o número (o escurecido girando já é deles);
 	-- na nossa barra, o escurecido também
@@ -582,8 +627,10 @@ local function Overlay(btn)
 	o.ready:SetAllPoints()
 	o.g = CD.MakeGlow(o.ready, GOLD)
 	o.ring = o.g.ring
-	-- brilho azul do buff
-	o.aura = CreateFrame("Frame", nil, o)
+	-- brilho do proc/DoT (só aparece quando a habilidade está pronta, fora de recarga)
+	o.auraGate = CreateFrame("Frame", nil, o)
+	o.auraGate:SetAllPoints()
+	o.aura = CreateFrame("Frame", nil, o.auraGate)
 	o.aura:SetAllPoints()
 	o.aura:SetAlpha(0)
 	o.ag = CD.MakeGlow(o.aura, BLUE)
@@ -592,6 +639,7 @@ local function Overlay(btn)
 end
 
 local inCombat = false
+local testUntil, auraTestUntil = 0, 0
 local function GlowOn()
 	local d = D()
 	return d.glow and (d.glowWhen == "always" or inCombat)
@@ -671,7 +719,7 @@ end
 local function Paint(o)
 	local id = o.spell
 	if not id then return end
-	if not (o.picked or o.bar) then
+	if not (o.picked or o.bar or o.rule) then
 		o.cd:Clear()
 		return
 	end
@@ -682,22 +730,51 @@ local function Paint(o)
 	if okC and type(info) == "table" and not IsSecret(info.isOnGCD) and info.isOnGCD then return end
 	local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, id)
 	if not (okD and dur) then return end
+	local look = o.bar and BarCfg().cdLook or "normal"
+	local hideCd = o.bar and (look == "hide" or o.onlyLit)
 	if o.bar then
-		-- barra: sempre o escurecido; o número segue a opção
-		pcall(o.cd.SetHideCountdownNumbers, o.cd, not D().numbers)
-		pcall(o.cd.SetCooldownFromDurationObject, o.cd, dur)
-	elseif D().numbers then
+		-- barra: no modo "Some" ou botão de proc/DoT ("só quando acender"),
+		-- não desenha número nem escurecido (em recarga ele some até ficar pronto)
+		if hideCd then
+			pcall(o.cd.SetHideCountdownNumbers, o.cd, true)
+			pcall(o.cd.SetDrawSwipe, o.cd, false)
+			o.cd:Clear()
+		else
+			pcall(o.cd.SetHideCountdownNumbers, o.cd, not D().numbers)
+			pcall(o.cd.SetDrawSwipe, o.cd, true)
+			pcall(o.cd.SetCooldownFromDurationObject, o.cd, dur)
+		end
+	elseif o.picked and D().numbers then
 		pcall(o.cd.SetCooldownFromDurationObject, o.cd, dur)
 	else
 		o.cd:Clear()
 	end
 	local okZ, zero = pcall(dur.IsZero, dur)
-	if okZ then pcall(o.ready.SetAlphaFromBoolean, o.ready, zero, 1, 0) end
-	if o.bar and okZ and o.btn.art and not (o.native and o.onlyLit) then
-		local look = D().bar.cdLook
-		local low = look == "hide" and 0 or look == "dim" and 0.3 or 1
-		pcall(o.btn.art.SetAlphaFromBoolean, o.btn.art, zero, 1, low)
-		pcall(o.cd.SetAlphaFromBoolean, o.cd, zero, 1, low)
+	if okZ then
+		pcall(o.ready.SetAlphaFromBoolean, o.ready, zero, 1, 0)
+		if o.auraGate then
+			if GetTime() < auraTestUntil then
+				o.auraGate:SetAlpha(1)
+			else
+				pcall(o.auraGate.SetAlphaFromBoolean, o.auraGate, zero, 1, 0)
+			end
+		end
+	end
+	if o.bar and okZ and o.btn.art then
+		if o.onlyLit and not o.native then
+			if GetTime() < auraTestUntil then
+				o.btn.art:SetAlpha(1)
+			else
+				pcall(o.btn.art.SetAlphaFromBoolean, o.btn.art, zero, 1, 0)
+			end
+			if o.cdWrap then o.cdWrap:SetAlpha(0) end
+		elseif not (o.native and o.onlyLit) then
+			local low = look == "hide" and 0 or look == "dim" and 0.3 or 1
+			pcall(o.btn.art.SetAlphaFromBoolean, o.btn.art, zero, 1, low)
+			pcall(o.cdWrap.SetAlphaFromBoolean, o.cdWrap, zero, 1, low)
+		end
+	elseif o.cdWrap and not (o.native and o.onlyLit) then
+		o.cdWrap:SetAlpha(1)
 	end
 end
 
@@ -706,7 +783,7 @@ end
 local function RangePaint(o)
 	local vis = o.btn and o.btn.vis
 	if not vis then return end
-	local look = D().bar.rangeLook or "normal"
+	local look = BarCfg().rangeLook or "normal"
 	if look == "normal" or not o.spell or o.btn.tioRemind then
 		vis:SetAlpha(1)
 		return
@@ -814,13 +891,222 @@ local function Mine(a)
 	if ok then return v end
 end
 
+-- Acompanhamento de DoTs ("falta no alvo") em combate:
+-- no Forever, em combate os nomes dos debuffs do alvo ficam secretos, então
+-- C_UnitAuras não consegue confirmar se o seu DoT está lá. Mantemos um relógio
+-- próprio a partir dos seus lançamentos (UNIT_SPELLCAST_SUCCEEDED), usando a
+-- duração real já observada no alvo, a descrição do feitiço ou um valor padrão.
+local TargetDotLeft, SyncObservedAura
+do
+	local DOT_FALLBACK = {
+		[8050] = 12,  -- Choque Flamejante
+		[589] = 18, [2944] = 24, [34914] = 15,
+		[172] = 18, [348] = 15, [980] = 24, [603] = 60, [18265] = 30, [30108] = 18,
+		[1490] = 300, [704] = 120, [17862] = 300,
+		[8921] = 12, [5570] = 12, [1822] = 9, [1079] = 12, [33876] = 12, [33878] = 12, [770] = 40, [99] = 30,
+		[1978] = 15, [1130] = 120,
+		[772] = 15, [7386] = 30, [1160] = 30, [6343] = 30,
+		[1943] = 12, [703] = 18, [8647] = 30,
+		[20271] = 20, [44457] = 12,
+	}
+	local observedDur = {} -- [nome] = segundos (lido direto de C_UnitAuras quando não está secreto)
+	local parsedDur = {}   -- [spellID] = segundos ou false (lido da descrição do feitiço)
+	local fallbackByName
+	local dotByGuid = {}   -- [guid] = { [nome] = exp }
+	local curDots = {}     -- [nome] = exp (do alvo atual, mesmo quando o GUID é secreto)
+	local sentTarget = {}  -- [castGUID] = nome do alvo de UNIT_SPELLCAST_SENT
+
+	local function PlainStr(v)
+		if type(v) == "string" and not IsSecret(v) and v ~= "" then return v end
+	end
+	local function TargetGuid()
+		if not UnitGUID then return nil end
+		local ok, g = pcall(UnitGUID, "target")
+		return ok and PlainStr(g) or nil
+	end
+	local function TargetName()
+		if not UnitName then return nil end
+		local ok, n = pcall(UnitName, "target")
+		return ok and PlainStr(n) or nil
+	end
+	local function ParseDescDuration(id)
+		if not id then return nil end
+		if parsedDur[id] ~= nil then return parsedDur[id] or nil end
+		if not (C_Spell and C_Spell.GetSpellDescription) then return nil end
+		local ok, raw = pcall(C_Spell.GetSpellDescription, id)
+		if not (ok and type(raw) == "string" and raw ~= "" and not IsSecret(raw)) then
+			if C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, id) end
+			return nil
+		end
+		local txt = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("(%d),(%d)", "%1.%2"):lower()
+		local minPats = {
+			"ao longo de%s+(%d+%.?%d*)%s*min",
+			"durante%s+(%d+%.?%d*)%s*min",
+			"por%s+(%d+%.?%d*)%s*min",
+			"over%s+(%d+%.?%d*)%s*min",
+			"for%s+(%d+%.?%d*)%s*min",
+			"lasts%s+(%d+%.?%d*)%s*min",
+		}
+		for _, pat in ipairs(minPats) do
+			local m = tonumber(txt:match(pat))
+			if m and m > 0 and m <= 15 then
+				parsedDur[id] = m * 60
+				return parsedDur[id]
+			end
+		end
+		local secPats = {
+			"ao longo de%s+(%d+%.?%d*)%s*s",
+			"durante%s+(%d+%.?%d*)%s*s",
+			"por%s+(%d+%.?%d*)%s*s",
+			"over%s+(%d+%.?%d*)%s*sec",
+			"for%s+(%d+%.?%d*)%s*sec",
+			"lasts%s+(%d+%.?%d*)%s*sec",
+			"em%s+(%d+%.?%d*)%s*s",
+			"en%s+(%d+%.?%d*)%s*s",
+		}
+		for _, pat in ipairs(secPats) do
+			local s = tonumber(txt:match(pat))
+			if s and s >= 3 and s <= 600 then
+				parsedDur[id] = s
+				return s
+			end
+		end
+		parsedDur[id] = false
+		return nil
+	end
+	local function FallbackDur(name, baseID)
+		if baseID and DOT_FALLBACK[baseID] then return DOT_FALLBACK[baseID] end
+		if not fallbackByName then
+			fallbackByName = {}
+			for sid, sec in pairs(DOT_FALLBACK) do
+				local n = SpellName(sid)
+				if n then fallbackByName[n] = sec end
+			end
+		end
+		return (name and fallbackByName[name]) or 12
+	end
+	local function DotDuration(name, castID, baseID)
+		if name and observedDur[name] then return observedDur[name] end
+		return ParseDescDuration(castID) or ParseDescDuration(baseID) or FallbackDur(name, baseID)
+	end
+	local function MatchingMissingRule(name)
+		if not (NS.db and name) then return nil end
+		for _, r in ipairs(Rules()) do
+			if r.kind == "missing" then
+				local rn = r.auraName or SpellName(r.aura)
+				if rn == name then return r end
+			end
+		end
+	end
+	SyncObservedAura = function(name, a)
+		if not (name and a) then return end
+		local ok, dur, exp = pcall(function() return a.duration, a.expirationTime end)
+		if not ok then return end
+		if type(dur) == "number" and not IsSecret(dur) and dur >= 3 and dur <= 600 then
+			observedDur[name] = dur
+		end
+		if type(exp) == "number" and not IsSecret(exp) and exp > GetTime() then
+			curDots[name] = exp
+			local g = TargetGuid()
+			if g then
+				dotByGuid[g] = dotByGuid[g] or {}
+				dotByGuid[g][name] = exp
+			end
+		end
+	end
+	TargetDotLeft = function(name)
+		if not name then return nil end
+		local now = GetTime()
+		local g = TargetGuid()
+		if g and dotByGuid[g] then
+			local exp = dotByGuid[g][name]
+			if exp and exp > now then return exp - now end
+		end
+		local exp = curDots[name]
+		if exp and exp > now then return exp - now end
+		return nil
+	end
+	local function RepaintMissing()
+		for _, o in pairs(overlays) do
+			if o:IsShown() and o.rule and o.rule.kind == "missing" then
+				local a = CD.AuraAlpha(o.rule)
+				if not pcall(o.aura.SetAlpha, o.aura, a) then o.aura:SetAlpha(1) end
+				local onlyLit = o.bar and o.rule and not o.picked and BarCfg().procs == "lit"
+				if onlyLit and not pcall(o.btn.SetAlpha, o.btn, a) then o.btn:SetAlpha(1) end
+			end
+		end
+	end
+	local dev = CreateFrame("Frame")
+	pcall(dev.RegisterUnitEvent or dev.RegisterEvent, dev, "UNIT_SPELLCAST_SENT", "player")
+	pcall(dev.RegisterUnitEvent or dev.RegisterEvent, dev, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	pcall(dev.RegisterEvent, dev, "PLAYER_TARGET_CHANGED")
+	pcall(dev.RegisterEvent, dev, "PLAYER_REGEN_ENABLED")
+	dev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
+		if not NS.db then return end
+		if event == "PLAYER_TARGET_CHANGED" then
+			wipe(curDots)
+			local g = TargetGuid()
+			if g and dotByGuid[g] then
+				local now = GetTime()
+				for n, exp in pairs(dotByGuid[g]) do
+					if exp > now then curDots[n] = exp end
+				end
+			end
+			return
+		end
+		if event == "PLAYER_REGEN_ENABLED" then
+			local now = GetTime()
+			for g, t in pairs(dotByGuid) do
+				local any = false
+				for n, exp in pairs(t) do
+					if exp <= now then t[n] = nil else any = true end
+				end
+				if not any then dotByGuid[g] = nil end
+			end
+			wipe(sentTarget)
+			return
+		end
+		if a1 ~= "player" then return end
+		if event == "UNIT_SPELLCAST_SENT" then
+			local tname, cguid = PlainStr(a2), PlainStr(a3)
+			if cguid and tname then sentTarget[cguid] = tname end
+			return
+		end
+		-- UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID)
+		local cguid = PlainStr(a2)
+		local sent = cguid and sentTarget[cguid] or nil
+		if cguid then sentTarget[cguid] = nil end
+		local spellID = a3
+		if IsSecret(spellID) or type(spellID) ~= "number" then return end
+		local name = SpellName(spellID)
+		local rule = MatchingMissingRule(name)
+		if not rule then return end
+		if not (UnitExists and UnitExists("target")) then return end
+		if UnitCanAttack and not UnitCanAttack("player", "target") then return end
+		if UnitIsDeadOrGhost and UnitIsDeadOrGhost("target") then return end
+		local curName = TargetName()
+		if sent and curName and sent ~= curName then return end
+		local exp = GetTime() + DotDuration(name, spellID, rule.aura)
+		curDots[name] = exp
+		local g = TargetGuid()
+		if g then
+			dotByGuid[g] = dotByGuid[g] or {}
+			dotByGuid[g][name] = exp
+		end
+		RepaintMissing()
+	end)
+end
+
 -- o alvo tem o SEU efeito? true / false / nil (não deu para ler).
 -- Confere pelo nome (qualquer patente) ou pelo número do feitiço.
 local function TargetHasMine(name, id)
 	local U = C_UnitAuras
 	if U.GetAuraDataBySpellName then
 		local ok, a = pcall(U.GetAuraDataBySpellName, "target", name, "HARMFUL|PLAYER")
-		if ok and a ~= nil then return true, "achou pelo nome" end
+		if ok and a ~= nil then
+			SyncObservedAura(name, a)
+			return true, "achou pelo nome"
+		end
 	end
 	local unknown = false
 	if U.GetAuraDataByIndex then
@@ -836,7 +1122,10 @@ local function TargetHasMine(name, id)
 				unknown = true
 			elseif n == name or (id and sid == id) then
 				local m = Mine(a)
-				if m == true then return true, "achou na lista do alvo" end
+				if m == true then
+					SyncObservedAura(name, a)
+					return true, "achou na lista do alvo"
+				end
 				if m == nil then unknown = true end
 			end
 		end
@@ -855,10 +1144,12 @@ local function MissingAlpha(r)
 	local name = r.auraName or SpellName(r.aura)
 	if not name then return 0, "nome desconhecido" end
 	local has, how = TargetHasMine(name, r.aura)
-	-- sem certeza: não acende (melhor apagado do que aceso sempre)
-	if has == nil then return 0, how end
-	if has then return 0, "alvo já tem (" .. how .. ")" end
-	return 1, "falta no alvo"
+	if has == true then return 0, "alvo já tem (" .. how .. ")" end
+	if has == false then return 1, "falta no alvo" end
+	-- em combate o jogo esconde os debuffs do alvo: usa o relógio dos seus lançamentos
+	local left = TargetDotLeft(name)
+	if left then return 0, ("alvo já tem (lançado, ~%.0fs)"):format(left) end
+	return 1, "falta no alvo (combate)"
 end
 
 -- regra "efeito seu ativo": 1 = o seu efeito está no alvo ou em você
@@ -901,8 +1192,6 @@ function CD.AuraAlpha(r)
 	lastRead[r] = how
 	return a
 end
-
-local testUntil, auraTestUntil = 0, 0
 
 -- Sinal de proc do próprio jogo (o mesmo que acende os botões de proc):
 -- não passa pela leitura dos buffs, que o jogo pode esconder em combate.
@@ -1119,33 +1408,36 @@ function Native.SizeGlow(g, w)
 end
 
 -- liga a leitura do jogo neste quadro (botão de habilidade).
--- Só para regra de buff em você; "falta no alvo"/"ativo" seguem a leitura normal.
+-- Para buff em você e "seu, ativo" no alvo (ex.: Ataque da Tempestade);
+-- "falta no alvo" segue MissingAlpha (com acompanhamento de lançamentos em combate).
 local function UseNative(o, rule, w, onlyLit)
-	if not (rule and rule.kind == nil) or nativeState == false then
+	if not (rule and (rule.kind == nil or rule.kind == "present")) or nativeState == false then
 		if o.hold then o.hold:Hide() end
+		if o.native and o.bar and o.btn and o.btn.art then o.btn.art:SetAlpha(1) end
 		o.native = false
 		return
 	end
+	local unit = rule.kind == "present" and "target" or "player"
 	local need = rule.stacks or 1
 	if Native.Locked() then
 		-- em combate não dá para montar nem mudar: vale o que já estava certo
-		local ok = Native.Matches(o.nat, rule.aura, need)
+		local ok = Native.Matches(o.nat, rule.aura, need, unit)
 		if not ok then nativePending = true end
 		if o.hold then o.hold:SetShown(ok) end
 		o.native = ok
 		return
 	end
-	local key = rule.aura .. ":" .. need .. ":" .. w .. ":" .. tostring(onlyLit) .. ":" .. tostring(o.spell)
+	local key = unit .. ":" .. rule.aura .. ":" .. need .. ":" .. w .. ":" .. tostring(onlyLit) .. ":" .. tostring(o.spell)
 	if o.native and o.natKey == key then return end
 	if not o.hold then
-		o.hold = CreateFrame("Frame", nil, o)
+		o.hold = CreateFrame("Frame", nil, o.auraGate or o)
 		o.hold:SetAllPoints()
 		o.hold:SetFrameLevel(o:GetFrameLevel() + 5)
 	end
 	if not o.nat then
-		o.nat = Native.New(o.hold, rule.aura, need)
+		o.nat = Native.New(o.hold, rule.aura, need, unit)
 		if o.nat then o.nat.g = Native.Glow(o.nat, BLUE) end
-	elseif not Native.Set(o.nat, rule.aura, need) then
+	elseif not Native.Set(o.nat, rule.aura, need, unit) then
 		o.native = false
 		o.hold:Hide()
 		return
@@ -1477,7 +1769,7 @@ local function RemindPaint(o)
 	if only then o.btn:SetAlpha(has == true and 0 or 1) end
 	-- clicável: botão escondido não pode ficar clicável (lançaria sem querer
 	-- ao clicar no chão ali). Só fora de combate (regra do jogo).
-	local d = D().bar
+	local d = BarCfg()
 	if (d.click == true or d.click == "buffs") and not (InCombatLockdown and InCombatLockdown()) then
 		local want = not (only and has == true)
 		if o.btn.tioMouse ~= want then
@@ -1492,7 +1784,7 @@ end
 
 local function AuraPaint0(o)
 	-- barra: botão de proc/DoT (não escolhido em Habilidades) só aparece aceso
-	local onlyLit = o.bar and o.rule and not o.picked and D().bar.procs == "lit"
+	local onlyLit = o.bar and o.rule and not o.picked and BarCfg().procs == "lit"
 	if not onlyLit and o.bar then o.btn:SetAlpha(1) end
 	if not o.rule then return end
 	if o.native then
@@ -1505,6 +1797,7 @@ local function AuraPaint0(o)
 			-- some só o desenho do botão e a cópia do ícone aparece com o brilho)
 			o.btn:SetAlpha(1)
 			if o.btn.art then o.btn.art:SetAlpha(a) end
+			if o.cdWrap then o.cdWrap:SetAlpha(a) end
 		end
 		return
 	end
@@ -1572,7 +1865,7 @@ local function MapOne(b, d, chosen, now)
 			o.picked, o.rule = picked, rule
 			if rule then CD.ColorGlow(o.ag, rule.kind == "missing" and ORANGE or BLUE) end
 			o.spell = id
-			o.onlyLit = o.bar and rule ~= nil and not picked and d.bar.procs == "lit"
+			o.onlyLit = o.bar and rule ~= nil and not picked and BarCfg().procs == "lit"
 			UseNative(o, rule, w, o.onlyLit)
 			if changed then
 				Paint(o)
@@ -1601,6 +1894,7 @@ function CD.Refresh()
 	for _, o in pairs(overlays) do o.spell = nil end
 	if CD.LayoutBar then CD.LayoutBar() else Map() end
 	if CD.ArtLayout then CD.ArtLayout() end
+	if NS.Cut and NS.Cut.Update then pcall(NS.Cut.Update, false) end
 end
 
 -- pulso do brilho e conferência das barras (4 vezes por segundo)
@@ -1620,11 +1914,15 @@ driver:SetScript("OnUpdate", function(_, e)
 	acc = 0
 	-- a árvore de talentos apareceu (o jogo só diz uns instantes depois de
 	-- entrar) ou mudou: refaz a barra e os desenhos com as escolhas dela
-	local spec = CD.CurrentSpec and CD.CurrentSpec() or nil
-	if spec ~= CD.lastSpec then
+	local spec, _, pkey = CD.CurrentSpec and CD.CurrentSpec()
+	local skey = pkey or spec
+	if skey ~= CD.lastSpec then
 		local first = CD.lastSpec == nil and not CD.specSeen
-		CD.lastSpec, CD.specSeen = spec, true
-		if not first or spec ~= nil then CD.Refresh() end
+		CD.lastSpec, CD.specSeen = skey, true
+		if not first or skey ~= nil then
+			CD.Refresh()
+			if NS.Refresh then NS.Refresh() end
+		end
 	end
 	Map()
 	-- a recarga acaba sem aviso do jogo: confere de novo (acende o brilho)
@@ -1739,6 +2037,8 @@ function CD.AuraTest()
 	for _, o in pairs(overlays) do
 		if o:IsShown() and o.rule then
 			n = n + 1
+			if o.auraGate then o.auraGate:SetAlpha(1) end
+			if o.bar and o.onlyLit and not o.native and o.btn.art then o.btn.art:SetAlpha(1) end
 			o.aura:SetAlpha(1)
 			NS.Ping(o)
 		end
@@ -2044,7 +2344,8 @@ NS.AddPage({
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
 				empty:SetShown(#list == 0)
-				count:SetText(L.CD_COUNT:format(n))
+				local _, sname = CD.CurrentSpec and CD.CurrentSpec()
+				count:SetText(L.CD_COUNT:format(n) .. (sname and ("  ·  " .. sname) or ""))
 			end,
 		}
 	end,
@@ -2090,30 +2391,174 @@ function CD.AddRule(aura, stacks, spells, auraName, auraIcon, kind)
 	return true
 end
 
--- especialização atual (número e nome), se o jogo disser
-local function CurrentSpec()
-	if not (GetSpecialization and GetSpecializationInfo) then return nil end
-	local ok, idx = pcall(GetSpecialization)
-	if not ok or type(idx) ~= "number" then return nil end
-	local ok2, id, name = pcall(GetSpecializationInfo, idx)
-	if ok2 and type(id) == "number" then return id, name end
+-- especialização atual (número padrão, nome da árvore e chave do perfil).
+-- Suporta Retail (GetSpecialization), WoW Forever (C_SpecializationInfo + C_Traits)
+-- e Classic (GetTalentTabInfo), incluindo Dual Spec (mesma árvore ou ainda sem pontos).
+do
+	local TREE_SPECS = {
+		SHAMAN = { 262, 263, 264 }, MAGE = { 62, 63, 64 }, DRUID = { 102, 103, 105 },
+		PALADIN = { 65, 66, 70 }, PRIEST = { 256, 257, 258 }, ROGUE = { 259, 260, 261 },
+		WARLOCK = { 265, 266, 267 }, WARRIOR = { 71, 72, 73 }, HUNTER = { 253, 254, 255 },
+	}
+	local function PlainVal(v, kind)
+		if v == nil or IsSecret(v) then return nil end
+		if kind and type(v) ~= kind then return nil end
+		return v
+	end
+	local function Call(fn, ...)
+		if not fn then return nil end
+		local ok, r = pcall(fn, ...)
+		if ok then return r end
+	end
+	local function TreeOfGroup(group)
+		local T = C_Traits
+		if type(T) == "table" then
+			local S = C_SpecializationInfo
+			local cfg
+			if S and S.GetCombatConfigIDForSpecGroup then
+				cfg = PlainVal(Call(S.GetCombatConfigIDForSpecGroup, group), "number")
+			end
+			if not cfg and group == 1 and C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+				cfg = PlainVal(Call(C_ClassTalents.GetActiveConfigID), "number")
+			end
+			local config = cfg and Call(T.GetConfigInfo, cfg)
+			local treeID = type(config) == "table" and type(config.treeIDs) == "table" and PlainVal(config.treeIDs[1], "number")
+			local displays = treeID and Call(T.GetGroupDisplayInfoByTreeID, treeID)
+			if type(displays) == "table" then
+				local groups, list = {}, {}
+				for _, d in ipairs(displays) do
+					local gid = type(d) == "table" and PlainVal(d.groupID, "number")
+					if gid then
+						local g = { name = PlainVal(d.displayName, "string"), order = PlainVal(d.orderIndex, "number") or #list, pts = 0 }
+						groups[gid] = g
+						list[#list + 1] = g
+					end
+				end
+				local nodes = Call(T.GetTreeNodes, treeID)
+				for _, nodeID in ipairs(type(nodes) == "table" and nodes or {}) do
+					local info = Call(T.GetNodeInfo, cfg, nodeID)
+					if type(info) == "table" and type(info.groupIDs) == "table" then
+						local rank = PlainVal(info.ranksPurchased, "number") or 0
+						if rank <= 0 then rank = PlainVal(info.activeRank, "number") or 0 end
+						if rank > 0 then
+							for _, gid in ipairs(info.groupIDs) do
+								local g = groups[gid]
+								if g then g.pts = g.pts + rank; break end
+							end
+						end
+					end
+				end
+				table.sort(list, function(a, b) return a.order < b.order end)
+				local best, idx
+				for i, g in ipairs(list) do
+					if g.pts > 0 and (not best or g.pts > best.pts) then best, idx = g, i end
+				end
+				if best then return idx, best.name, true end
+				return nil, nil, #list > 0
+			end
+		end
+		if GetNumTalentTabs and GetTalentTabInfo then
+			local okT, n = pcall(GetNumTalentTabs)
+			local cnt = okT and PlainVal(n, "number") or 0
+			local bestPts, idx, bname = 0, nil, nil
+			for i = 1, cnt do
+				local okG, a, b, c, d, e = pcall(GetTalentTabInfo, i, false, false, group)
+				if okG then
+					local name = PlainVal(a, "string") or PlainVal(b, "string")
+					local pts = PlainVal(c, "number") or PlainVal(e, "number") or 0
+					if pts > bestPts then bestPts, idx, bname = pts, i, name end
+				end
+			end
+			if idx then return idx, bname, true end
+			return nil, nil, cnt > 0
+		end
+		return nil, nil, false
+	end
+	local function ActiveGroup()
+		local S = C_SpecializationInfo
+		if S and S.GetActiveSpecGroup then
+			local ok, g = pcall(S.GetActiveSpecGroup)
+			local n = ok and PlainVal(g, "number")
+			if n and n >= 1 then return n end
+		end
+		if GetActiveTalentGroup then
+			local ok, g = pcall(GetActiveTalentGroup)
+			local n = ok and PlainVal(g, "number")
+			if n and n >= 1 then return n end
+		end
+		return 1
+	end
+	local function NumGroups()
+		local S = C_SpecializationInfo
+		if S and S.GetNumSpecGroups then
+			local ok, n = pcall(S.GetNumSpecGroups)
+			local v = ok and PlainVal(n, "number")
+			if v and v >= 1 then return v end
+		end
+		if GetNumTalentGroups then
+			local ok, n = pcall(GetNumTalentGroups)
+			local v = ok and PlainVal(n, "number")
+			if v and v >= 1 then return v end
+		end
+		return 1
+	end
+	function CD.ResetSpec()
+		CD._specCache = nil
+		if NS.Upgrades and NS.Upgrades.ResetTree then pcall(NS.Upgrades.ResetTree) end
+	end
+	function CD.CurrentSpec()
+		local g = ActiveGroup()
+		if CD._specCache and CD._specCache[4] == g then
+			return CD._specCache[1], CD._specCache[2], CD._specCache[3]
+		end
+		if GetSpecialization and GetSpecializationInfo then
+			local ok, idx = pcall(GetSpecialization)
+			if ok and type(idx) == "number" then
+				local ok2, id, name = pcall(GetSpecializationInfo, idx)
+				if ok2 and type(id) == "number" then
+					CD._specCache = { id, name, tostring(id), g }
+					return id, name, tostring(id)
+				end
+			end
+		end
+		local idx, tname, ready = TreeOfGroup(g)
+		if idx then
+			local _, class = UnitClass("player")
+			local id = (TREE_SPECS[class or ""] and TREE_SPECS[class or ""][idx]) or idx
+			local pkey = tostring(id)
+			-- Dual Spec com as duas árvores na mesma especialização: mantém perfis separados
+			if g > 1 then
+				local idx1 = TreeOfGroup(1)
+				if idx1 == idx then pkey = pkey .. ":" .. g end
+			end
+			CD._specCache = { id, tname, pkey, g }
+			return id, tname, pkey
+		end
+		if ready and (g > 1 or NumGroups() > 1) then
+			return nil, nil, "g" .. g
+		end
+		return nil
+	end
 end
-CD.CurrentSpec = CurrentSpec
+local function CurrentSpec() return CD.CurrentSpec() end
 do
 	local sev = CreateFrame("Frame")
-	for _, e in ipairs({ "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED", "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" }) do
-		pcall(sev.RegisterEvent, sev, e)
-	end
+	local SPEC_EVENTS = {
+		PLAYER_SPECIALIZATION_CHANGED = true, ACTIVE_TALENT_GROUP_CHANGED = true,
+		ACTIVE_PLAYER_SPECIALIZATION_CHANGED = true, PLAYER_TALENT_UPDATE = true,
+		TRAIT_CONFIG_UPDATED = true, TRAIT_TREE_CHANGED = true,
+	}
+	for e in pairs(SPEC_EVENTS) do pcall(sev.RegisterEvent, sev, e) end
 	sev:SetScript("OnEvent", function(_, event, unit)
-		if not NS.db then return end
-		if event ~= "PLAYER_SPECIALIZATION_CHANGED" and event ~= "ACTIVE_TALENT_GROUP_CHANGED"
-			and event ~= "ACTIVE_PLAYER_SPECIALIZATION_CHANGED" then return end
+		if not NS.db or not SPEC_EVENTS[event] then return end
 		if event == "PLAYER_SPECIALIZATION_CHANGED" and unit and unit ~= "player" then return end
+		CD.ResetSpec()
 		local function Again()
+			CD.ResetSpec()
 			CD.Refresh()
 			if NS.Refresh then NS.Refresh() end
 		end
-		if C_Timer and C_Timer.After then C_Timer.After(0.5, Again) else Again() end
+		if C_Timer and C_Timer.After then C_Timer.After(0.35, Again) else Again() end
 	end)
 end
 
@@ -2248,10 +2693,38 @@ local function MakeRow(card, i, nSkills, nameW, right)
 	for k = 1, nSkills do
 		local c = SmallIcon(r, MINI, BLUE)
 		c:SetPoint("LEFT", MINI + nameW + 30 + (k - 1) * (MINI + MGAP), 0)
+		c:SetScript("OnClick", function(self)
+			local rule = self.rule
+			if not (rule and self.id and #rule.spells > 1) then return end
+			rule.off = type(rule.off) == "table" and rule.off or {}
+			if RuleSpellOff(rule, self.id) then
+				local n = SpellName(self.id)
+				for oid in pairs(rule.off) do
+					if oid == self.id or (n and SpellName(oid) == n) then rule.off[oid] = nil end
+				end
+			else
+				local active = 0
+				for _, sid in ipairs(rule.spells) do
+					if not RuleSpellOff(rule, sid) then active = active + 1 end
+				end
+				if active <= 1 then return end
+				rule.off[self.id] = true
+			end
+			Changed()
+		end)
 		c:SetScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
 				GameTooltip:AddLine(SpellName(self.id) or "?")
+			end
+			if self.rule and #self.rule.spells > 1 then
+				local off = RuleSpellOff(self.rule, self.id)
+				GameTooltip:AddLine(" ")
+				if off then
+					GameTooltip:AddLine(L.BG_SKILL_OFF, 1, 0.65, 0.25)
+				else
+					GameTooltip:AddLine(L.BG_SKILL_ON, 0.45, 0.85, 0.45)
+				end
 			end
 			GameTooltip:Show()
 		end)
@@ -2282,9 +2755,13 @@ local function FillRow(row, r, isSug)
 	for k, c in ipairs(row.skills) do
 		local id = r.spells[k]
 		c.id = id
+		c.rule = (not isSug) and r or nil
 		if id then
+			local off = (not isSug) and RuleSpellOff(r, id) or false
 			c.icon:SetTexture(SpellIcon(id) or EX_SKILL)
-			UI.Paint(c.edge, isSug and C.line or (miss and ORANGE or BLUE))
+			c.icon:SetDesaturated(off)
+			c.icon:SetAlpha(off and 0.35 or 1)
+			UI.Paint(c.edge, (isSug or off) and C.line or (miss and ORANGE or BLUE))
 			c:Show()
 		else
 			c:Hide()
@@ -2306,6 +2783,11 @@ NS.AddPage({
 
 		-- suas regras
 		local list = NS.CardAt(body, L.SEC_BG_RULES, 0, 214)
+		local toggleHint = UI.Label(list, L.BG_TOGGLE_HINT, "GameFontHighlightSmall", C.muted)
+		toggleHint:SetPoint("LEFT", list.title, "RIGHT", 8, 0)
+		toggleHint:SetPoint("RIGHT", list, "RIGHT", NS.PREV_R, 0)
+		toggleHint:SetJustifyH("LEFT")
+		toggleHint:SetWordWrap(false)
 		local empty = UI.Label(list, L.BG_EMPTY, "GameFontHighlightSmall", C.muted)
 		empty:SetPoint("TOPLEFT", 14, -40)
 		empty:SetPoint("RIGHT", list, "RIGHT", NS.PREV_R, 0)
@@ -2416,7 +2898,7 @@ local unlocked = false
 local pendingBar = false
 local BAR_MAX, REM_MAX, BAR_GAP = 12, 10, 4
 
-local function B() return D().bar end
+local function B() return BarCfg() end
 local function Locked() return InCombatLockdown and InCombatLockdown() end
 
 -- ordena uma lista de feitiços respeitando a ordem personalizada (padrão = ordem das barras do jogo)
@@ -3124,7 +3606,71 @@ NS.AddPage({
 		note:SetPoint("BOTTOMLEFT", 14, 12)
 		note:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		local cells = {}
-		local dragIdx
+		local dragIdx, suppressClickUntil = nil, 0
+		-- ícone flutuante que acompanha o mouse durante o arraste (no WoW, OnDragStop
+		-- só dispara com StartMoving; acompanhando IsMouseButtonDown funciona sempre)
+		local dragGhost = CreateFrame("Frame", nil, UIParent)
+		dragGhost:SetSize(36, 36)
+		dragGhost:SetFrameStrata("TOOLTIP")
+		dragGhost:EnableMouse(false)
+		UI.Box(dragGhost, C.gold, { 0, 0, 0, 0.85 })
+		dragGhost.icon = dragGhost:CreateTexture(nil, "ARTWORK")
+		dragGhost.icon:SetPoint("TOPLEFT", 2, -2)
+		dragGhost.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+		dragGhost.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		dragGhost:SetAlpha(0.9)
+		dragGhost:Hide()
+		local function FinishDrag()
+			dragGhost:SetScript("OnUpdate", nil)
+			dragGhost:Hide()
+			local from = dragIdx
+			dragIdx = nil
+			for _, other in ipairs(cells) do
+				if other:IsShown() then other:SetAlpha(1) end
+			end
+			if not from then return end
+			suppressClickUntil = GetTime() + 0.15
+			-- primeiro: solto exatamente em cima de outro ícone
+			for _, other in ipairs(cells) do
+				if other:IsShown() and other:IsMouseOver() and other.idx ~= from then
+					CD.MoveBarItem(from, other.idx)
+					return
+				end
+			end
+			-- fallback: solto perto (no vão entre dois ícones da mesma fileira)
+			local cx, cy = GetCursorPosition()
+			local sc = previewBox:GetEffectiveScale() or 1
+			cx, cy = cx / sc, cy / sc
+			local best, bestD = nil, 60
+			for _, other in ipairs(cells) do
+				if other:IsShown() then
+					local ox, oy = other:GetCenter()
+					if ox and oy and math.abs(cy - oy) <= 28 then
+						local d = math.abs(cx - ox)
+						if d < bestD then best, bestD = other.idx, d end
+					end
+				end
+			end
+			if best and best ~= from then CD.MoveBarItem(from, best) end
+		end
+		local function StartDrag(self)
+			if not self.idx then return end
+			dragIdx = self.idx
+			self:SetAlpha(0.35)
+			dragGhost:SetSize(self:GetWidth() or 36, self:GetHeight() or 36)
+			dragGhost.icon:SetTexture(SpellIcon(self.id) or EX_SKILL)
+			dragGhost:Show()
+			dragGhost:SetScript("OnUpdate", function(g)
+				if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) or not previewBox:IsVisible() then
+					FinishDrag()
+					return
+				end
+				local cx, cy = GetCursorPosition()
+				local sc = UIParent:GetEffectiveScale() or 1
+				g:ClearAllPoints()
+				g:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / sc, cy / sc)
+			end)
+		end
 		UI.track[#UI.track + 1] = {
 			Update = function()
 				-- 1) prévia ao vivo da barra (reflete Embaixo/Em cima/Direita/Esquerda, Por grupo, Menores e ordem!)
@@ -3152,25 +3698,12 @@ NS.AddPage({
 						c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 						c:RegisterForDrag("LeftButton")
 						c:SetScript("OnClick", function(self, btn)
+							if GetTime() < suppressClickUntil then return end
 							local delta = btn == "RightButton" and 1 or -1
 							CD.MoveBarItem(self.idx, self.idx + delta)
 						end)
-						c:SetScript("OnDragStart", function(self)
-							dragIdx = self.idx
-							self:SetAlpha(0.5)
-						end)
-						c:SetScript("OnDragStop", function(self)
-							self:SetAlpha(1)
-							local from = dragIdx
-							dragIdx = nil
-							if not from then return end
-							for _, other in ipairs(cells) do
-								if other:IsShown() and other:IsMouseOver() and other.idx ~= from then
-									CD.MoveBarItem(from, other.idx)
-									return
-								end
-							end
-						end)
+						c:SetScript("OnDragStart", StartDrag)
+						c:SetScript("OnDragStop", FinishDrag)
 						c:SetScript("OnEnter", function(self)
 							GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 							if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
@@ -3293,14 +3826,14 @@ local function BuffReport()
 			tostring(lastRead[r]), IsSecret(a) and "secreto" or tostring(a), secret))
 	end
 	for i, r in ipairs(rules) do
-		if not r.kind then
+		if not r.kind or r.kind == "present" then
 			local o = {}
 			for _, sid in ipairs(r.spells) do o[#o + 1] = tostring(SpellName(sid)) .. "=" .. (NativeProc(sid) and "SIM" or "não") end
 			print(("   %d. proc avisado pelo jogo agora: %s"):format(i, table.concat(o, ", ")))
 		end
 	end
 	for i, r in ipairs(rules) do
-		if not r.kind then
+		if not r.kind or r.kind == "present" then
 			local lv = "?"
 			if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
 				local ok, v = pcall(C_Secrets.GetSpellAuraSecrecy, r.aura)
@@ -3329,7 +3862,7 @@ local function BuffReport()
 			has == nil and "o jogo escondeu (escurece pelo quadro do jogo)" or (has and "você tem" or "FALTA")))
 	end
 	if CD.ArtCount then
-		local art = NS.db.cooldowns.art
+		local art = CD.ArtCfg and CD.ArtCfg() or NS.db.cooldowns.art
 		print(("   desenhos na tela: %s | pedaços ligados ao jogo: %d"):format(art and art.enabled and "ligado" or "desligado",
 			CD.ArtCount()))
 	end
