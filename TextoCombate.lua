@@ -545,21 +545,24 @@ local SWING_WIN, CAST_WIN, WAIT = 0.3, 1.5, 0.25
 local HEAL_WIN = 0.8 -- cura chega logo depois de sair (e pode pegar vários: a marca não se gasta)
 -- curas contínuas (HoTs e totens de cura): janela em segundos em que os ticks em grupo contam como seus
 local HOT_IDS = {
-	[5394] = 65, [6375] = 65, [6377] = 65, [10462] = 65, [10463] = 65, -- Totem de Torrente Curativa
-	[61295] = 22, [974] = 60,                                          -- Contracorrente, Escudo da Terra
-	[139] = 20, [33076] = 30,                                          -- Renovar, Prece da Recomposição
-	[774] = 20, [8936] = 24, [33763] = 14, [740] = 12, [48438] = 12,   -- Rejuvenescer, Recrescimento, Brotar da Vida, Tranquilidade, Crescimento Silvestre
+	[5394] = 65, [6375] = 65, [6377] = 65, [10462] = 65, [10463] = 65, -- Xamã: Totem de Torrente Curativa
+	[61295] = 22, [974] = 60,                                          -- Xamã: Contracorrente, Escudo da Terra
+	[139] = 20, [33076] = 30, [47540] = 6,                             -- Sacerdote: Renovar, Prece da Recomposição, Penitência
+	[774] = 20, [8936] = 24, [33763] = 14, [740] = 12, [48438] = 12,   -- Druida: Rejuvenescer, Recrescimento, Brotar da Vida, Tranquilidade, Crescimento Silvestre
+	[20473] = 6, [53563] = 60,                                         -- Paladino: Choque Sagrado (Vigília da Luz), Sinal de Luz
 }
--- danos contínuos (DoTs e totens de fogo): { duração, escola } para casar pela escola do dano em grupo
+-- danos contínuos e canalizados (DoTs, totens de fogo, AoEs): { duração, escola } para casar em grupo
 local DOT_IDS = {
-	[8050] = { 18, 4 }, [3599] = { 55, 4 }, [8190] = { 22, 4 },             -- Choque Flamejante, Totem Calcinante, Totem de Magma
-	[589] = { 24, 32 }, [2944] = { 24, 32 }, [34914] = { 18, 32 }, [14914] = { 10, 2 }, -- Sacerdote
-	[172] = { 20, 32 }, [980] = { 26, 32 }, [18265] = { 30, 32 }, [348] = { 18, 4 }, [30108] = { 18, 32 }, -- Bruxo
-	[8921] = { 14, 64 }, [5570] = { 14, 8 }, [1822] = { 10, 1 }, [1079] = { 14, 1 }, -- Druida
-	[1978] = { 18, 8 },                                                     -- Caçador: Picada de Serpente
+	[8050] = { 18, 4 }, [3599] = { 55, 4 }, [8190] = { 22, 4 },             -- Xamã: Choque Flamejante, Totem Calcinante, Totem de Magma
+	[589] = { 24, 32 }, [2944] = { 24, 32 }, [34914] = { 18, 32 }, [15407] = { 6, 32 }, [14914] = { 10, 2 }, [47540] = { 5, 2 }, -- Sacerdote
+	[172] = { 20, 32 }, [980] = { 26, 32 }, [603] = { 62, 32 }, [18265] = { 30, 32 }, [30108] = { 18, 32 },
+	[689] = { 6, 32 }, [1120] = { 16, 32 }, [348] = { 18, 4 }, [1949] = { 16, 4 }, [5740] = { 10, 4 }, -- Bruxo
+	[8921] = { 14, 64 }, [5570] = { 14, 8 }, [16914] = { 12, 8 }, [1822] = { 10, 1 }, [1079] = { 14, 1 }, -- Druida
+	[1978] = { 18, 8 }, [13795] = { 18, 4 }, [13813] = { 22, 4 }, [1510] = { 8, 64 }, -- Caçador: Picada, Armadilhas, Saraivada
 	[772] = { 22, 1 },                                                      -- Guerreiro: Dilacerar
-	[1943] = { 18, 1 }, [703] = { 20, 1 },                                  -- Ladino: Ruptura, Garrote
-	[11366] = { 14, 4 }, [2120] = { 10, 4 }, [44457] = { 14, 4 },           -- Mago: Ignimpacto, Golpe Flamejante, Bomba Viva
+	[1943] = { 18, 1 }, [703] = { 20, 1 }, [2818] = { 14, 8 },              -- Ladino: Ruptura, Garrote, Veneno Mortal
+	[133] = { 10, 4 }, [11366] = { 14, 4 }, [2120] = { 10, 4 }, [44457] = { 14, 4 }, [10] = { 10, 16 }, [5143] = { 6, 64 }, -- Mago
+	[26573] = { 10, 2 },                                                    -- Paladino: Consagração
 }
 local hotByName, dotByName
 local function LookupPeriodic(id, tableById, cacheRef)

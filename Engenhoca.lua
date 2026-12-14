@@ -6,7 +6,7 @@
 -- Botão flutuante: clique abre a janela, direito liga/desliga o contorno.
 local ADDON, NS = ...
 local L = NS.L
-NS.VERSION = "1.0.3" -- (igual ao "## Version" do .toc: mudar os dois juntos)
+NS.VERSION = "1.0.4" -- (igual ao "## Version" do .toc: mudar os dois juntos)
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local ICON = "Interface\\Icons\\Trade_Engineering" -- (engrenagem: "Engenhoca")
@@ -3371,10 +3371,46 @@ local function PlaceBox(box)
 	box:SetSize(math.max(28, w), math.max(16, h))
 	box:ClearAllPoints()
 	box:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	if box.coords then
+		box.coords:SetText(string.format("%d, %d", Round(x), Round(y)))
+		box.coords:SetShown(Movers.selected == box and h >= 28)
+	end
+end
+
+function Movers.PaintBox(box, active)
+	if not box then return end
+	local fill = active and { 0.14, 0.24, 0.38, 0.42 } or { 0.08, 0.10, 0.14, 0.30 }
+	local edge = active and { 0.45, 0.85, 1.00, 1.00 } or { C.gold[1], C.gold[2], C.gold[3], 0.85 }
+	if box.bg then box.bg:SetVertexColor(fill[1], fill[2], fill[3], fill[4]) end
+	for _, t in ipairs(box.edges or {}) do t:SetVertexColor(edge[1], edge[2], edge[3], edge[4]) end
+	if box.label then
+		if active then box.label:SetTextColor(1, 1, 1) else box.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3]) end
+	end
+	if box.coords then box.coords:SetShown(active and (box:GetHeight() or 0) >= 28) end
+end
+
+function Movers.SelectBox(box)
+	local prev = Movers.selected
+	if prev and prev ~= box then
+		Movers.PaintBox(prev, false)
+		prev:SetFrameLevel(10)
+	end
+	Movers.selected = box
+	if box then
+		box:SetFrameLevel(30)
+		Movers.PaintBox(box, true)
+		if editBar and editBar.selInfo then
+			local x, y = PiecePos(box.piece)
+			editBar.selInfo:SetText(string.format("%s (%d, %d) · %s", box.piece.name or "", Round(x), Round(y), L.MV_NUDGE_HINT))
+		end
+	elseif editBar and editBar.selInfo then
+		editBar.selInfo:SetText(L.EDIT_HINT)
+	end
 end
 
 local function Move(p, x, y)
 	if InCombatLockdown and InCombatLockdown() then return end
+	if Movers.moved then Movers.moved[p.key] = true end
 	pcall(p.set, Round(x), Round(y))
 end
 
@@ -3386,24 +3422,39 @@ local function MoverBox(p)
 	end
 	box = CreateFrame("Button", nil, UIParent)
 	box:SetFrameStrata("FULLSCREEN_DIALOG")
+	box:SetFrameLevel(10)
 	box:SetMovable(true)
 	box:SetClampedToScreen(true)
 	box:EnableMouse(true)
 	box:RegisterForDrag("LeftButton")
-	box:RegisterForClicks("RightButtonUp")
-	UI.Box(box, C.gold, { 0, 0, 0, 0.35 })
+	box:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	box.bg = Tex(box, "BACKGROUND", { 0.08, 0.10, 0.14, 0.30 })
+	box.bg:SetAllPoints()
+	box.edges = UI.Border(box, { C.gold[1], C.gold[2], C.gold[3], 0.85 }, 0, "OVERLAY")
 	box.label = box:CreateFontString(nil, "OVERLAY")
 	box.label:SetFont(PERF_FONT, 11, "OUTLINE")
 	box.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
-	box.label:SetPoint("CENTER")
+	box.label:SetPoint("CENTER", 0, 2)
+	box.coords = box:CreateFontString(nil, "OVERLAY")
+	box.coords:SetFont(PERF_FONT, 9, "OUTLINE")
+	box.coords:SetTextColor(0.85, 0.92, 1)
+	box.coords:SetPoint("BOTTOM", 0, 2)
+	box.coords:Hide()
 	box.piece = p
 	box:SetScript("OnDragStart", function(self)
 		if InCombatLockdown and InCombatLockdown() then return end
+		Movers.SelectBox(self)
 		self:StartMoving()
 		-- a peça anda junto com a moldura
 		self:SetScript("OnUpdate", function(s)
 			local x, y = Center(s)
-			if x then Move(s.piece, x, y) end
+			if x then
+				Move(s.piece, x, y)
+				if s.coords then s.coords:SetText(string.format("%d, %d", Round(x), Round(y))) end
+				if editBar and editBar.selInfo then
+					editBar.selInfo:SetText(string.format("%s (%d, %d) · %s", s.piece.name or "", Round(x), Round(y), L.MV_NUDGE_HINT))
+				end
+			end
 		end)
 	end)
 	box:SetScript("OnDragStop", function(self)
@@ -3415,20 +3466,39 @@ local function MoverBox(p)
 			Move(self.piece, x, y)
 		end
 		PlaceBox(self)
+		Movers.SelectBox(self)
 	end)
 	box:SetScript("OnClick", function(self, mouse)
-		if mouse ~= "RightButton" then return end
 		if InCombatLockdown and InCombatLockdown() then return end
+		if mouse == "LeftButton" then
+			Movers.SelectBox(self)
+			return
+		end
+		if mouse ~= "RightButton" then return end
+		if Movers.moved then Movers.moved[self.piece.key] = true end
 		pcall(self.piece.reset)
 		PlaceBox(self)
+		Movers.SelectBox(self)
 	end)
 	box:SetScript("OnEnter", function(self)
+		if Movers.selected ~= self then
+			self:SetFrameLevel(25)
+			if self.bg then self.bg:SetVertexColor(0.14, 0.18, 0.26, 0.40) end
+		end
+		local x, y = PiecePos(self.piece)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:AddLine(self.piece.name, C.gold[1], C.gold[2], C.gold[3])
+		GameTooltip:AddLine(string.format("%s (%d, %d)", self.piece.name or "", Round(x), Round(y)), C.gold[1], C.gold[2], C.gold[3])
 		GameTooltip:AddLine(L.EDIT_BOX_TIP, 1, 1, 1, true)
+		GameTooltip:AddLine(L.MV_NUDGE_HINT, 0.75, 0.85, 1, true)
 		GameTooltip:Show()
 	end)
-	box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	box:SetScript("OnLeave", function(self)
+		if Movers.selected ~= self then
+			self:SetFrameLevel(10)
+			Movers.PaintBox(self, false)
+		end
+		GameTooltip:Hide()
+	end)
 	box:Hide()
 	Movers.boxes[p.key] = box
 	return box
@@ -3482,6 +3552,7 @@ function Movers.ResetAll()
 	for _, p in ipairs(Movers.list) do
 		local box = Movers.boxes[p.key]
 		if box and box:IsShown() then
+			if Movers.moved then Movers.moved[p.key] = true end
 			pcall(p.reset)
 			PlaceBox(box)
 		end
@@ -3489,34 +3560,87 @@ function Movers.ResetAll()
 end
 
 local function BuildBar()
+	local hasEM = rawget(_G, "EditModeManagerFrame") ~= nil
 	editBar = CreateFrame("Frame", "EngenhocaEditBar", UIParent)
 	editBar:SetFrameStrata("FULLSCREEN_DIALOG")
 	editBar:SetFrameLevel(60)
-	editBar:SetSize(700, 62)
+	editBar:SetSize(hasEM and 860 or 700, 62)
 	editBar:SetPoint("TOP", UIParent, "TOP", 0, -36)
 	editBar:EnableMouse(true)
+	editBar:EnableKeyboard(true)
+	if editBar.SetPropagateKeyboardInput then pcall(editBar.SetPropagateKeyboardInput, editBar, true) end
+	editBar:SetScript("OnKeyDown", function(self, key)
+		local sel = editing and Movers.selected
+		if not sel or (InCombatLockdown and InCombatLockdown()) then
+			if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, true) end
+			return
+		end
+		local step = (IsShiftKeyDown and IsShiftKeyDown()) and 10 or 1
+		local dx, dy = 0, 0
+		if key == "LEFT" then dx = -step
+		elseif key == "RIGHT" then dx = step
+		elseif key == "UP" then dy = step
+		elseif key == "DOWN" then dy = -step
+		else
+			if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, true) end
+			return
+		end
+		if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, false) end
+		local x, y = PiecePos(sel.piece)
+		Move(sel.piece, x + dx, y + dy)
+		PlaceBox(sel)
+		Movers.SelectBox(sel)
+	end)
 	UI.Box(editBar, C.gold, { 0.06, 0.05, 0.04, 0.95 })
 	local title = Label(editBar, L.EDIT_TITLE, "GameFontNormal", C.gold)
 	title:SetPoint("TOPLEFT", 14, -12)
 	local hint = Label(editBar, L.EDIT_HINT, "GameFontHighlightSmall", C.muted)
 	hint:SetPoint("TOPLEFT", 14, -32)
-	-- (até o botão "Linhas": 700 - 14 - botões 410 - folga 12)
 	hint:SetWidth(262)
 	hint:SetJustifyH("LEFT")
+	editBar.selInfo = hint
 	local done = Button(editBar, 90, 26, L.EDIT_DONE, "primary")
 	done:SetPoint("RIGHT", -14, 0)
 	done:SetScript("OnClick", function() Movers.Stop() end)
-	local reset = Button(editBar, 150, 26, L.EDIT_RESET_ALL)
+	local reset = Button(editBar, 146, 26, L.EDIT_RESET_ALL)
 	reset:SetPoint("RIGHT", done, "LEFT", -8, 0)
 	reset:SetScript("OnClick", function() Movers.ResetAll() end)
-	local gb = Button(editBar, 140, 26, L.EDIT_GRID_OFF)
+	local gb = Button(editBar, 134, 26, L.EDIT_GRID_OFF)
 	gb:SetPoint("RIGHT", reset, "LEFT", -8, 0)
 	gb:SetScript("OnClick", function() Movers.ToggleGrid() end)
 	editBar.gridBtn = gb
+	if hasEM then
+		local em = Button(editBar, 156, 26, L.MV_EDITMODE)
+		em:SetPoint("RIGHT", gb, "LEFT", -8, 0)
+		em:SetScript("OnClick", function()
+			if InCombatLockdown and InCombatLockdown() then Print(L.EDIT_NOCOMBAT) return end
+			local m = rawget(_G, "EditModeManagerFrame")
+			if not m then return end
+			reopenWin = false
+			Movers.Stop()
+			if ShowUIPanel then pcall(ShowUIPanel, m) else pcall(m.Show, m) end
+		end)
+	end
 	editBar:Hide()
-	-- Esc fecha (e sai do modo)
-	editBar:SetScript("OnHide", function() if editing then Movers.Stop() end end)
+	-- Esc fecha cancelando as alterações feitas nesta sessão
+	editBar:SetScript("OnHide", function() if editing then Movers.Cancel() end end)
 	tinsert(UISpecialFrames, "EngenhocaEditBar")
+end
+
+function Movers.Cancel()
+	if not editing then return end
+	local restored = false
+	if not (InCombatLockdown and InCombatLockdown()) and Movers.snap and Movers.moved then
+		for _, p in ipairs(Movers.list) do
+			local s = Movers.moved[p.key] and Movers.snap[p.key]
+			if s then
+				pcall(p.set, Round(s.x), Round(s.y))
+				restored = true
+			end
+		end
+	end
+	Movers.Stop()
+	if restored then Print(L.EDIT_CANCELED) end
 end
 
 function Movers.Start()
@@ -3538,6 +3662,7 @@ function Movers.Start()
 	-- peça der erro ao desenhar, a barra continua lá para sair do modo
 	UpdateBar()
 	editBar:Show()
+	Movers.snap, Movers.moved = {}, {}
 	pcall(function() BuildGrid():SetShown(db.editGrid == true) end)
 	for _, p in ipairs(Movers.list) do
 		-- cada peça separada: uma com problema não atrapalha as outras
@@ -3545,6 +3670,8 @@ function Movers.Start()
 			local ok, on = pcall(p.active)
 			local box = Movers.boxes[p.key]
 			if ok and on then
+				local sx, sy = PiecePos(p)
+				Movers.snap[p.key] = { x = sx, y = sy }
 				box = MoverBox(p)
 				box.label:SetText(p.name or "")
 				PlaceBox(box)
@@ -3561,6 +3688,8 @@ end
 function Movers.Stop()
 	if not editing then return end
 	editing = false
+	Movers.snap, Movers.moved = nil, nil
+	Movers.SelectBox(nil)
 	for _, b in pairs(Movers.boxes) do b:Hide() end
 	if grid then grid:Hide() end
 	if editBar and editBar:IsShown() then editBar:Hide() end

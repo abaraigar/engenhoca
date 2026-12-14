@@ -1,5 +1,15 @@
 # Engenhoca
 
+## 1.0.4
+
+- Frames — **Your bar** (new sub-tab): optional personal health & resource bar (mana, rage, focus, energy) near the center of the screen, with 3 styles (Blizzard, Flat, Stylized), custom colors/sizes, and an option to hide Blizzard's default player portrait in combat (or always).
+- Party frames: fixed duplicated buff icons (switched to native `AddAuraGroup`), added duration filter & numeric countdown so healing HoTs/shields like Riptide show cleanly without passive self-buffs, added option to keep Blizzard's party frames visible alongside Engenhoca's, plus customizable mana bar thickness, 3 visual styles (Blizzard, Flat, Stylized), Horizontal/Vertical layout, and cleaner mini-preview.
+- Cooldowns & Highlight bar: full **WoW Forever** 9-class audit — added Shaman totem tracking (`GetTotemInfo`), Forever custom talents/buffs (e.g., Warrior *Reckless Swings*, Paladin *Seal of Fury / Templar's Bulwark / Oath of Light / Light's Vigil*), maintenance debuffs in Procs & DoTs, separate cap for reminders (up to 10), categorized reminder picker (*Buffs & weapon*, *Combat*, *Totems*), custom drag/click button ordering per spec, **Together / By group** row splitting, and optional **Smaller** reminder icons.
+- Combat text: expanded HoT and DoT/channeled tick detection for all 9 classes in WoW Forever.
+- Macros: live editable macro command box with Reset button, plus Shift+click on created macros to load and edit them.
+- Meter: collapsed sword icon tooltip now shows a compact mini-summary with top 5 players, abbreviated totals, DPS/HPS, `%`, and group total.
+- Move pieces on screen: translucent Blizzard-style frames, live `(X, Y)` coordinates, arrow-key fine nudging (`1 px` / `Shift = 10 px`), **ESC to cancel** and revert accidental moves, and a one-click **Game Edit Mode** shortcut button.
+
 ## 1.0.3
 
 - Upgrades: Dual Wield support evaluates one-handed weapons for both **Main hand** and **Off hand** (Warrior, Rogue, Hunter, Death Knight, Enhancement Shaman) across the Upgrades list, Auction House, and quest rewards.

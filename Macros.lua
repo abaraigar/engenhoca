@@ -16,7 +16,8 @@ local ICON = 134400 -- o "?" do jogo: com #showtooltip vira o ícone da habilida
 local MAX_BODY = 255
 
 -- o que está sendo montado
-local state = { spell = nil, who = "mouseover", stop = false, altSelf = false, trinkets = false, recipe = "spell" }
+local state = { spell = nil, who = "mouseover", stop = false, altSelf = false, trinkets = false, recipe = "spell",
+	customBody = nil, customName = nil, customIcon = nil }
 MC.state = state
 
 ------------------------------------------------------------------------
@@ -26,7 +27,7 @@ local WHO_COND = {
 	mouseover = "[@mouseover,exists,nodead]", tot = "[@targettarget,exists,nodead]", focus = "[@focus,exists,nodead]",
 	self = "[@player]", cursor = "[@cursor]",
 }
-function MC.Body(st)
+function MC.AutoBody(st)
 	st = st or state
 	if st.recipe == "mount" then return "#showtooltip\n/run C_MountJournal.SummonByID(0)" end
 	local sp = st.spell
@@ -46,6 +47,11 @@ function MC.Body(st)
 	lines[#lines + 1] = "/cast " .. (#conds > 0 and (table.concat(conds) .. " ") or "") .. sp.name
 	return table.concat(lines, "\n")
 end
+function MC.Body(st)
+	st = st or state
+	if type(st.customBody) == "string" and st.customBody ~= "" then return st.customBody end
+	return MC.AutoBody(st)
+end
 
 -- nome da macro (o jogo aceita 16 letras): o nome da habilidade, cortado
 local function Cut16(s)
@@ -59,6 +65,7 @@ local function Cut16(s)
 end
 function MC.Name(st)
 	st = st or state
+	if type(st.customName) == "string" and st.customName ~= "" then return Cut16(st.customName) end
 	if st.recipe == "mount" then return Cut16(L.MC_MOUNT_NAME) end
 	return st.spell and Cut16(st.spell.name) or nil
 end
@@ -202,6 +209,7 @@ NS.AddPage({
 					c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 					c:SetScript("OnClick", function(self)
 						state.recipe, state.spell = "spell", self.e
+						state.customBody, state.customName, state.customIcon = nil, nil, nil
 						NS.Refresh()
 					end)
 					c:SetScript("OnEnter", function(self)
@@ -236,9 +244,9 @@ NS.AddPage({
 		local l2 = UI.Label(card, L.MC_STEP2, "GameFontHighlight", C.gold)
 		l2:SetPoint("TOPLEFT", 14, y)
 		local whoRow1 = UI.Chips(card, 14, y - 20, 132, { { "normal", L.MC_WHO_NORMAL }, { "mouseover", L.MC_WHO_MOUSE }, { "tot", L.MC_WHO_TOT } },
-			function() return state.who end, function(v) state.who = v; NS.Refresh() end)
+			function() return state.who end, function(v) state.who = v; state.customBody = nil; NS.Refresh() end)
 		local whoRow2 = UI.Chips(card, 14, y - 50, 132, { { "self", L.MC_WHO_SELF }, { "cursor", L.MC_WHO_CURSOR }, { "focus", L.MC_WHO_FOCUS } },
-			function() return state.who end, function(v) state.who = v; NS.Refresh() end)
+			function() return state.who end, function(v) state.who = v; state.customBody = nil; NS.Refresh() end)
 		for _, row in ipairs({ whoRow1, whoRow2 }) do
 			for _, ch in ipairs(row) do
 				ch:SetHeight(24)
@@ -262,6 +270,7 @@ NS.AddPage({
 		for i, o in ipairs(ex) do
 			local ck = UI.Check(card, o[2], function() return state[o[1]] end, function(v)
 				state[o[1]] = v and true or false
+				state.customBody = nil
 				NS.Refresh()
 			end)
 			ck:SetPoint("TOPLEFT", 14, y - 18 - (i - 1) * 22)
@@ -278,10 +287,45 @@ NS.AddPage({
 		nm:SetPoint("LEFT", icon, "RIGHT", 8, 0)
 		nm:SetPoint("RIGHT", p, "RIGHT", -8, 0)
 		nm:SetWordWrap(false)
-		local txt = UI.Label(p, "", "GameFontHighlightSmall", C.text)
-		txt:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -8)
-		txt:SetPoint("RIGHT", p, "RIGHT", -8, 0)
-		txt:SetJustifyV("TOP")
+		-- caixa editável do comando (atualiza ao vivo ao montar e permite ajustar na mão)
+		local txtWrap = CreateFrame("Frame", nil, p)
+		txtWrap:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -8)
+		txtWrap:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+		txtWrap:SetPoint("BOTTOM", p, "BOTTOM", 0, 96)
+		UI.Box(txtWrap, C.line, { 0.04, 0.04, 0.04, 0.9 })
+		local txtScroll = CreateFrame("ScrollFrame", nil, txtWrap)
+		txtScroll:SetPoint("TOPLEFT", 6, -6)
+		txtScroll:SetPoint("BOTTOMRIGHT", -6, 6)
+		local txt = CreateFrame("EditBox", nil, txtScroll)
+		txt:SetMultiLine(true)
+		txt:SetAutoFocus(false)
+		txt:SetMaxLetters(MAX_BODY)
+		txt:SetFontObject("GameFontHighlightSmall")
+		txt:SetTextColor(C.text[1], C.text[2], C.text[3])
+		txt:SetWidth(NS.PREV_W - 32)
+		txtScroll:SetScrollChild(txt)
+		txtWrap:EnableMouse(true)
+		txtWrap:SetScript("OnMouseDown", function() if txt:IsEnabled() then txt:SetFocus() end end)
+		local txtPlaceholder = UI.Label(txtWrap, L.MC_PICK_HINT, "GameFontHighlightSmall", C.muted)
+		txtPlaceholder:SetPoint("TOPLEFT", 6, -6)
+		txtPlaceholder:SetPoint("RIGHT", txtWrap, "RIGHT", -6, 0)
+		local editHint = UI.Label(p, L.MC_EDIT_HINT, "GameFontDisableSmall", C.muted)
+		editHint:SetPoint("TOPLEFT", txtWrap, "BOTTOMLEFT", 0, -3)
+		editHint:SetPoint("RIGHT", p, "RIGHT", -56, 0)
+		editHint:SetWordWrap(false)
+		local resetTxt = CreateFrame("Button", nil, p)
+		resetTxt:SetSize(52, 14)
+		resetTxt:SetPoint("TOPRIGHT", txtWrap, "BOTTOMRIGHT", 0, -2)
+		resetTxt.t = UI.Label(resetTxt, L.MC_RESET_TXT, "GameFontHighlightSmall", C.gold)
+		resetTxt.t:SetPoint("RIGHT", 0, 0)
+		resetTxt:SetScript("OnClick", function()
+			state.customBody = nil
+			txt:ClearFocus()
+			NS.Refresh()
+		end)
+		resetTxt:Hide()
+		local syncTxt = false
+		txt:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 		local count = UI.Label(p, "", "GameFontDisableSmall", C.muted)
 		count:SetPoint("BOTTOMRIGHT", -8, 66)
 		local status = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
@@ -292,6 +336,19 @@ NS.AddPage({
 		create:SetPoint("BOTTOM", 0, 36)
 		local drag = UI.Button(p, NS.PREV_W - 16, 22, L.MC_DRAG)
 		drag:SetPoint("BOTTOM", 0, 8)
+		txt:SetScript("OnTextChanged", function(self, user)
+			if syncTxt or not user then return end
+			local t = self:GetText() or ""
+			local auto = MC.AutoBody()
+			state.customBody = (t ~= (auto or "")) and t or nil
+			local n = #t
+			count:SetText(n > 0 and (n .. "/" .. MAX_BODY) or "")
+			if n > MAX_BODY then count:SetTextColor(1, 0.4, 0.35) else count:SetTextColor(C.muted[1], C.muted[2], C.muted[3]) end
+			resetTxt:SetShown(state.customBody ~= nil and auto ~= nil)
+			local ok = n > 0 and MC.Name() ~= nil and not InCombat()
+			create:SetEnabled(ok)
+			create:SetAlpha(ok and 1 or 0.45)
+		end)
 		create:SetScript("OnClick", function()
 			local i, why = MC.Create()
 			if i then
@@ -320,6 +377,7 @@ NS.AddPage({
 		mount:SetPoint("TOPLEFT", 14, -36)
 		mount:SetScript("OnClick", function()
 			state.recipe = "mount"
+			state.customBody, state.customName, state.customIcon = nil, nil, nil
 			NS.Refresh()
 		end)
 		mount:SetScript("OnEnter", function(self)
@@ -363,6 +421,15 @@ NS.AddPage({
 								UI.Paint(self.edge, { 1, 0.3, 0.25 })
 								if C_Timer and C_Timer.After then C_Timer.After(3, function() self.armed = nil; NS.Refresh() end) end
 							end
+						elseif IsShiftKeyDown and IsShiftKeyDown() and GetMacroInfo then
+							local okM, mname, micon, mbody = pcall(GetMacroInfo, self.m.index)
+							if okM and mname then
+								state.customName = mname
+								state.customIcon = micon
+								state.customBody = type(mbody) == "string" and mbody or ""
+								status:SetText("")
+								NS.Refresh()
+							end
 						else
 							MC.Pickup(self.m.name)
 						end
@@ -370,7 +437,7 @@ NS.AddPage({
 					b:SetScript("OnEnter", function(self)
 						GameTooltip:SetOwner(self, "ANCHOR_TOP")
 						GameTooltip:SetText(self.m.name, 1, 1, 1)
-						GameTooltip:AddLine(self.armed and L.MC_DEL_ARMED or L.MC_MINE_TT, 0.9, 0.9, 0.9, true)
+						GameTooltip:AddLine(self.armed and L.MC_DEL_ARMED or L.MC_LOAD_TT, 0.9, 0.9, 0.9, true)
 						GameTooltip:Show()
 					end)
 					b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -394,17 +461,25 @@ NS.AddPage({
 				PaintMine()
 				local bodyText = MC.Body()
 				local name = MC.Name()
-				if state.recipe == "mount" then
+				if state.customIcon then
+					icon:SetTexture(state.customIcon)
+				elseif state.recipe == "mount" then
 					icon:SetTexture("Interface\\Icons\\Ability_Mount_RidingHorse")
 				else
 					icon:SetTexture(state.spell and state.spell.icon or ICON)
 				end
 				nm:SetText(name or L.MC_PICK)
-				txt:SetText(bodyText or L.MC_PICK_HINT)
+				syncTxt = true
+				txt:SetText(bodyText or "")
+				syncTxt = false
+				txt:SetEnabled(bodyText ~= nil)
+				txtPlaceholder:SetShown(bodyText == nil)
+				editHint:SetShown(bodyText ~= nil)
+				resetTxt:SetShown(state.customBody ~= nil and MC.AutoBody() ~= nil)
 				local n = bodyText and #bodyText or 0
 				count:SetText(bodyText and (n .. "/" .. MAX_BODY) or "")
 				if n > MAX_BODY then count:SetTextColor(1, 0.4, 0.35) else count:SetTextColor(C.muted[1], C.muted[2], C.muted[3]) end
-				local ok = bodyText ~= nil and not InCombat()
+				local ok = bodyText ~= nil and name ~= nil and n <= MAX_BODY and not InCombat()
 				create:SetEnabled(ok)
 				create:SetAlpha(ok and 1 or 0.45)
 				create.text:SetText(name and IndexOf(name) and L.MC_UPDATE or L.MC_CREATE)

@@ -32,7 +32,11 @@ NS.DEFAULTS.party = {
 	hpMode = "pct",     -- vida: "pct" (72%) | "num" (2,2 mil) | "both"
 	showLevel = true,   -- nível antes do nome, só quando é diferente do seu
 	debuffIcon = true,  -- ícone do debuff que você tira (canto de baixo da barra)
-	myBuffs = false,    -- seus buffs no membro do grupo (canto inferior direito, ex.: Contracorrente)
+	myBuffs = false,    -- seus buffs de cura no membro do grupo (canto inferior direito, ex.: Contracorrente)
+	keepGame = false,   -- mantém os quadros de grupo da Blizzard ativos junto com os da Engenhoca
+	manaH = 5,          -- altura da barra de mana (3 fina, 6 média, 10 grossa)
+	barStyle = "blizz", -- "blizz" | "flat" | "toon"
+	orient = "h",       -- "h" (lado a lado) | "v" (um embaixo do outro)
 	-- pos = { x, y } depois de arrastar; sem pos = lugar padrão (no meio,
 	-- logo abaixo dos quadros do jogador e do alvo)
 }
@@ -58,6 +62,36 @@ local HEAL_SPECS = { [65] = true, [105] = true, [256] = true, [257] = true, [264
 
 local function D() return NS.db.party end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+local function ManaH()
+	local m = tonumber(NS.db and D().manaH) or 5
+	if m <= 4 then return 3 end
+	if m >= 8 then return 10 end
+	return 6
+end
+local function IsVert() return NS.db and D().orient == "v" or false end
+local function StyleKey()
+	local st = NS.db and D().barStyle
+	if st == "flat" or st == "toon" then return st end
+	return "blizz"
+end
+local function BarTex()
+	local st = StyleKey()
+	if st == "flat" or st == "toon" then return NS.FLAT end
+	return BAR_TEX
+end
+local function ApplyStyle(b)
+	local tex = BarTex()
+	local st = StyleKey()
+	if b.health then b.health:SetStatusBarTexture(tex) end
+	if b.incAll then b.incAll:SetStatusBarTexture(tex) end
+	if b.incMine then b.incMine:SetStatusBarTexture(tex) end
+	if b.power then
+		b.power:SetStatusBarTexture(tex)
+		b.power:SetHeight(ManaH())
+	end
+	if b.toonGloss then b.toonGloss:SetShown(st == "toon") end
+	if b.toonEdge then b.toonEdge:SetShown(st == "toon") end
+end
 local function Bool(v, default)
 	if v == nil or IsSecret(v) then return default end
 	return v and true or false
@@ -85,13 +119,27 @@ local function BuildVisual(b)
 	bg:SetAllPoints()
 	bg:SetColorTexture(0.05, 0.05, 0.05, 0.85)
 	UI.Border(c, { 0, 0, 0, 1 }, 0, "BORDER")
+	-- borda grossa extra + brilho no topo para o estilo "Estilizada"
+	local te = CreateFrame("Frame", nil, c)
+	te:SetAllPoints()
+	te:SetFrameLevel(c:GetFrameLevel() + 1)
+	UI.Border(te, { 0, 0, 0, 1 }, 1, "BORDER")
+	te:Hide()
+	b.toonEdge = te
 	local hp = CreateFrame("StatusBar", nil, c)
-	hp:SetStatusBarTexture(BAR_TEX)
+	hp:SetStatusBarTexture(BarTex())
 	hp:SetMinMaxValues(0, 1)
 	hp:SetValue(1)
 	hp.bg = hp:CreateTexture(nil, "BACKGROUND")
 	hp.bg:SetAllPoints()
 	hp.bg:SetColorTexture(0.12, 0.02, 0.02, 0.9)
+	local gloss = hp:CreateTexture(nil, "OVERLAY")
+	gloss:SetPoint("TOPLEFT", 0, 0)
+	gloss:SetPoint("TOPRIGHT", 0, 0)
+	gloss:SetHeight(6)
+	gloss:SetColorTexture(1, 1, 1, 0.16)
+	gloss:Hide()
+	b.toonGloss = gloss
 	b.health = hp
 	-- cura chegando: começa onde a vida termina. "Todas" (mais fraca, inclui as
 	-- dos outros) e por cima a SUA. O jogo diz os números (mesmo secretos).
@@ -151,7 +199,7 @@ local function BuildVisual(b)
 	pw:SetStatusBarColor(MANA[1], MANA[2], MANA[3])
 	pw:SetPoint("BOTTOMLEFT", 1, 1)
 	pw:SetPoint("BOTTOMRIGHT", -1, 1)
-	pw:SetHeight(5)
+	pw:SetHeight(ManaH())
 	b.power = pw
 	local over = CreateFrame("Frame", nil, c)
 	over:SetAllPoints()
@@ -565,49 +613,111 @@ local function DebuffIcon(b)
 end
 G.DebuffIcon = DebuffIcon
 
--- seus buffs no membro do grupo (Contracorrente, Rejuvenescer, Renovar, Escudo da Terra...):
--- usa o mesmo AuraContainer nativo do jogo ("HELPFUL|PLAYER"), então funciona em combate
--- mesmo com auras secretas e sem bloquear os cliques de cura.
-local MAX_MY_BUFFS = 3
+-- seus buffs úteis para cura no membro do grupo (Contracorrente, Rejuvenescer, Renovar, Escudo da Terra...):
+-- usa "HELPFUL|PLAYER" com maxDuration = 60 (mostra HoTs/escudos/curas de até 60s como Contracorrente,
+-- Renovar, Rejuvenescer, Recrescimento, Brotar da Vida, PW: Escudo, Vigília da Luz e ignora buffs longos
+-- de 10-60 min como Escudo de Raios/Água, comida e elixires). Se o cliente não aceitar maxDuration, cai
+-- para exclusão explícita dos escudos passivos.
+local MAX_MY_BUFFS, MY_BUFF_PX = 3, 15
+local PASSIVE_SELF_IDS = {
+	-- Escudo de Raios (patentes 1-9) e Escudo de Água (patentes 1-9)
+	[324] = true, [325] = true, [905] = true, [945] = true, [8134] = true, [10431] = true, [10432] = true, [25469] = true, [25472] = true,
+	[52127] = true, [52129] = true, [52131] = true, [52134] = true, [52136] = true, [52138] = true, [24398] = true, [33736] = true,
+	-- Buffs longos de 30 min / 1 h comuns (Fortitude, Intelecto, Marca do Indomado, Fogo Interior)
+	[1243] = true, [1244] = true, [1245] = true, [2791] = true, [10937] = true, [10938] = true, [21562] = true, [21564] = true,
+	[588] = true, [7128] = true, [602] = true, [1006] = true, [10951] = true, [10952] = true,
+	[1126] = true, [5232] = true, [6756] = true, [5234] = true, [8907] = true, [9884] = true, [9885] = true, [21849] = true, [21850] = true,
+	[1459] = true, [1460] = true, [1461] = true, [10156] = true, [10157] = true, [23028] = true,
+}
+local buffDurFmt
+local function BuffDurFmt()
+	if buffDurFmt ~= nil then return buffDurFmt or nil end
+	buffDurFmt = false
+	if C_StringUtil and C_StringUtil.CreateNumericRuleFormatter and Enum and Enum.NumericRuleFormatRounding then
+		local ok, fm = pcall(function()
+			local f = C_StringUtil.CreateNumericRuleFormatter()
+			local up = Enum.NumericRuleFormatRounding.Up
+			f:SetBreakpoints({
+				{ threshold = 0, step = 1, rounding = up, format = "%d" },
+				{ threshold = 90, format = "%dm", components = { { div = 60, step = 1, rounding = up } } },
+			})
+			return f
+		end)
+		if ok and fm then buffDurFmt = fm end
+	end
+	return buffDurFmt or nil
+end
+local function InitMyBuff(ab)
+	pcall(function()
+		if PixelUtil and PixelUtil.SetSize then PixelUtil.SetSize(ab, MY_BUFF_PX, MY_BUFF_PX) else ab:SetSize(MY_BUFF_PX, MY_BUFF_PX) end
+		if ab.EnableMouse then pcall(ab.EnableMouse, ab, false) end
+		if ab.SetMouseMotionEnabled then pcall(ab.SetMouseMotionEnabled, ab, false) end
+		local icon = ab:CreateTexture(nil, "ARTWORK")
+		icon:SetAllPoints()
+		icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		ab:SetIcon(icon)
+		if ab.SetCooldown then
+			local cd = CreateFrame("Cooldown", nil, ab, "CooldownFrameTemplate")
+			cd:SetAllPoints()
+			cd:SetDrawEdge(false)
+			cd:SetReverse(true)
+			if cd.SetHideCountdownNumbers then pcall(cd.SetHideCountdownNumbers, cd, true) end
+			pcall(ab.SetCooldown, ab, cd)
+		end
+		local over = CreateFrame("Frame", nil, ab)
+		over:SetAllPoints()
+		over:SetFrameLevel(ab:GetFrameLevel() + 4)
+		local tm = over:CreateFontString(nil, "OVERLAY")
+		tm:SetFont(FONT, 9, "OUTLINE")
+		tm:SetPoint("CENTER", 0, 0)
+		tm:SetTextColor(1, 1, 1)
+		if ab.SetDurationText then
+			local fmt = BuffDurFmt()
+			if not (fmt and pcall(ab.SetDurationText, ab, tm, { textFormatter = fmt })) then
+				pcall(ab.SetDurationText, ab, tm)
+			end
+		end
+		UI.Border(ab, { 0.35, 0.95, 0.45, 0.9 }, 0, "OVERLAY")
+	end)
+end
+
 local function BuffIcons(b)
 	if b.buffBox or Locked() then return end
 	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
 	if load then pcall(load, "Blizzard_AuraContainer") end
 	local okC, c = pcall(CreateFrame, "AuraContainer", nil, b.content, "CustomAuraContainerTemplate")
 	if not (okC and c) then return end
-	local slots = {}
 	local ok = pcall(function()
-		local sz = 14
-		c:SetSize(sz * MAX_MY_BUFFS + (MAX_MY_BUFFS - 1) * 2, sz)
+		local opts = { initializeFrame = InitMyBuff, candidateFilters = { maxDuration = 60 } }
+		if _G.AuraContainerSortMethod then opts.sortMethod = _G.AuraContainerSortMethod.Expiration end
+		local added = pcall(c.AddAuraGroup, c, "main", "HELPFUL|PLAYER", opts)
+		if not added then
+			opts.candidateFilters = { excludeSpellIDs = PASSIVE_SELF_IDS }
+			added = pcall(c.AddAuraGroup, c, "main", "HELPFUL|PLAYER", opts)
+		end
+		if not added then
+			opts.candidateFilters = nil
+			c:AddAuraGroup("main", "HELPFUL|PLAYER", opts)
+		end
+		pcall(c.SetAuraGroupMaxFrameCount, c, "main", MAX_MY_BUFFS)
+		pcall(c.SetAuraGroupLayout, c, "main", { elementWidth = MY_BUFF_PX, elementHeight = MY_BUFF_PX, elementSpacing = 2, lineSpacing = 2 })
+		pcall(c.SetFlowLayoutMaximumLineSize, c, MAX_MY_BUFFS * (MY_BUFF_PX + 2))
 		c:SetPoint("BOTTOMRIGHT", b.health, "BOTTOMRIGHT", -2, 2)
 		c:SetFrameLevel(b.health:GetFrameLevel() + 6)
-		if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
-		c:SetUnit(b.unit)
-		for k = 1, MAX_MY_BUFFS do
-			local f = c:AddAuraSlot("b" .. k, "HELPFUL|PLAYER")
-			f:SetSize(sz, sz)
-			f:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -((k - 1) * (sz + 2)), 0)
-			local tex = f:CreateTexture(nil, "ARTWORK")
-			tex:SetAllPoints()
-			tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			f:SetIcon(tex)
-			if f.SetCooldown then
-				local cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
-				cd:SetAllPoints()
-				cd:SetDrawEdge(false)
-				cd:SetReverse(true)
-				pcall(f.SetCooldown, f, cd)
-			end
-			UI.Border(f, { 0.35, 0.95, 0.45, 0.9 }, 0, "OVERLAY")
-			if f.EnableMouse then pcall(f.EnableMouse, f, false) end
-			slots[k] = f
+		if c.SetFlowLayoutAnchorPoint then pcall(c.SetFlowLayoutAnchorPoint, c, "BOTTOMRIGHT") end
+		local flow = AnchorUtil and AnchorUtil.FlowDirection
+		if flow and c.SetFlowLayoutGrowthDirection then
+			pcall(c.SetFlowLayoutGrowthDirection, c, flow.Left, flow.Up)
 		end
+		if c.SetEditModePreviewEnabled then pcall(c.SetEditModePreviewEnabled, c, false) end
 		if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+		c:SetUnit(b.unit)
+		local on = D().myBuffs == true
+		if c.SetEnabled then pcall(c.SetEnabled, c, on) end
+		c:SetShown(on)
 	end)
 	if not ok then pcall(c.Hide, c) return end
 	b.buffBox = c
-	b.buffSlots = slots
-	c:SetShown(D().myBuffs == true)
 end
 G.BuffIcons = BuffIcons
 
@@ -903,12 +1013,18 @@ function G.Layout()
 	pending = false
 	local d = D()
 	local ours = d.kind == "tio"
-	-- os do jogo só saem quando os nossos podem aparecer
-	GameFrames(ours and (d.when ~= "heal" or G.IsHealerNow()))
+	-- os do jogo só saem quando os nossos podem aparecer (e o usuário não pediu para manter juntos)
+	GameFrames(ours and not d.keepGame and (d.when ~= "heal" or G.IsHealerNow()))
 	if not ours and not anchor then return end
 	if not Build() then return end
 	local w, h = Size()
-	anchor:SetSize(#UNITS * w + (#UNITS - 1) * Gap(), h)
+	local vert = IsVert()
+	local gap = Gap()
+	if vert then
+		anchor:SetSize(w, #UNITS * h + (#UNITS - 1) * gap)
+	else
+		anchor:SetSize(#UNITS * w + (#UNITS - 1) * gap, h)
+	end
 	local x, y = Pos()
 	anchor:ClearAllPoints()
 	anchor:SetPoint("CENTER", UIParent, "CENTER", x, y)
@@ -920,7 +1036,13 @@ function G.Layout()
 	for i, b in ipairs(buttons) do
 		b:SetSize(w, h)
 		b:ClearAllPoints()
-		b:SetPoint("TOPLEFT", anchor, "TOPLEFT", ((slot[i] or i) - 1) * (w + Gap()), 0)
+		local idx = (slot[i] or i) - 1
+		if vert then
+			b:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -idx * (h + gap))
+		else
+			b:SetPoint("TOPLEFT", anchor, "TOPLEFT", idx * (w + gap), 0)
+		end
+		ApplyStyle(b)
 		Fonts(b, h)
 	end
 	if RegisterStateDriver then RegisterStateDriver(anchor, "visibility", G.Condition()) end
@@ -928,7 +1050,11 @@ function G.Layout()
 		pcall(DebuffIcon, b)
 		if b.debuffBox then b.debuffBox:SetShown(D().debuffIcon ~= false) end
 		pcall(BuffIcons, b)
-		if b.buffBox then b.buffBox:SetShown(D().myBuffs == true) end
+		if b.buffBox then
+			local on = D().myBuffs == true
+			if b.buffBox.SetEnabled then pcall(b.buffBox.SetEnabled, b.buffBox, on) end
+			b.buffBox:SetShown(on)
+		end
 		UpdateButton(b)
 	end
 	if G.PlaceMover then G.PlaceMover() end
@@ -1017,8 +1143,13 @@ function G.PlaceMover()
 	if not mover then return end
 	local w, h = Size()
 	local x, y = Pos()
+	local gap = Gap()
 	mover:ClearAllPoints()
-	mover:SetSize(#UNITS * w + (#UNITS - 1) * Gap() + 8, h + 8)
+	if IsVert() then
+		mover:SetSize(w + 8, #UNITS * h + (#UNITS - 1) * gap + 8)
+	else
+		mover:SetSize(#UNITS * w + (#UNITS - 1) * gap + 8, h + 8)
+	end
 	mover:SetPoint("CENTER", UIParent, "CENTER", x, y)
 	-- (mover agora é pelo modo de edição: a moldura antiga não aparece)
 	local show = false
@@ -1154,12 +1285,21 @@ function G.PlaceDemo()
 	end
 	local w, h = Size()
 	local x, y = Pos()
-	local total = #UNITS * w + (#UNITS - 1) * Gap()
+	local vert = IsVert()
+	local gap = Gap()
+	local totalW = vert and w or (#UNITS * w + (#UNITS - 1) * gap)
+	local totalH = vert and (#UNITS * h + (#UNITS - 1) * gap) or h
 	local slot = FakeSlots()
 	for i, f in ipairs(demo) do
 		f:SetSize(w, h)
 		f:ClearAllPoints()
-		f:SetPoint("TOPLEFT", UIParent, "CENTER", x - total / 2 + ((slot[i] or i) - 1) * (w + Gap()), y + h / 2)
+		local idx = (slot[i] or i) - 1
+		if vert then
+			f:SetPoint("TOPLEFT", UIParent, "CENTER", x - totalW / 2, y + totalH / 2 - idx * (h + gap))
+		else
+			f:SetPoint("TOPLEFT", UIParent, "CENTER", x - totalW / 2 + idx * (w + gap), y + totalH / 2)
+		end
+		ApplyStyle(f)
 		Fonts(f, h)
 	end
 end
@@ -1212,7 +1352,9 @@ if NS.Movers then
 		active = function() return D().kind == "tio" end,
 		size = function()
 			local w, h = Size()
-			return #UNITS * w + (#UNITS - 1) * Gap(), h
+			local gap = Gap()
+			if IsVert() then return w, #UNITS * h + (#UNITS - 1) * gap end
+			return #UNITS * w + (#UNITS - 1) * gap, h
 		end,
 		get = function() return Pos() end,
 		set = function(x, y)
@@ -1254,10 +1396,13 @@ local function PartyPreview(card)
 			local game = D().kind ~= "tio"
 			for i, fk in ipairs(FAKE) do
 				local f = cells[i]
+				ApplyStyle(f)
 				PaintFake(f, fk, i, game)
 				SetClassIcon(f, nil)
 				SetRoleIcon(f, nil)
-				if fk.dead then f.hpText:SetText("") end
+				-- no mini-preview (34 px) mostra só a % curta para nunca vazar para fora da barrinha
+				if fk.dead then f.hpText:SetText("")
+				elseif not game then f.hpText:SetText(math.floor(fk.hp * 100 + 0.5) .. "%") end
 				f.incText:SetText("") -- (no quadrinho pequeno não cabe: a barra verde-clara já mostra)
 				f:ClearAllPoints()
 				if game then
@@ -1267,7 +1412,7 @@ local function PartyPreview(card)
 				else
 					f:SetSize(34, 26)
 					f:SetPoint("TOPLEFT", p, "TOPLEFT", 6 + ((FakeSlots()[i] or i) - 1) * 38, -48)
-					if f.power then f.power:SetHeight(3) end
+					if f.power then f.power:SetHeight(math.min(5, math.max(2, math.floor(ManaH() * 0.6)))) end
 				end
 				f.name:SetText(game and (i == 1 and (UnitName("player") or "") or fk.name or "") or "")
 			end
@@ -1319,8 +1464,10 @@ local function PosPreview(card)
 			tg:ClearAllPoints()
 			tg:SetSize(26, 6)
 			tg:SetPoint("CENTER", scr, "TOPLEFT", sw / 2 + 34, -fy)
-			local rw = math.max(20, (#UNITS * w + (#UNITS - 1) * Gap()) * k)
-			row:SetSize(rw, math.max(3, h * k))
+			local gap = Gap()
+			local rw = IsVert() and math.max(8, w * k) or math.max(20, (#UNITS * w + (#UNITS - 1) * gap) * k)
+			local rh = IsVert() and math.max(14, (#UNITS * h + (#UNITS - 1) * gap) * k) or math.max(3, h * k)
+			row:SetSize(rw, rh)
 			row:ClearAllPoints()
 			row:SetPoint("CENTER", scr, "TOPLEFT", sw / 2 + x * k, -(sh / 2 - y * sh / H))
 		end,
@@ -1346,7 +1493,7 @@ NS.AddPage({
 					Changed()
 				end)
 		end
-		local card = NS.CardAt(body, L.SEC_PARTY, 0, 296)
+		local card = NS.CardAt(body, L.SEC_PARTY, 0, 326)
 		ChipRow(card, -36, L.PARTY_KIND, 130, { { "game", L.PARTY_KIND_GAME }, { "tio", L.PARTY_KIND_TIO } }, "kind")
 		ChipRow(card, -68, L.PARTY_WHEN, 108, { { "always", L.PARTY_WHEN_ALWAYS }, { "group", L.PARTY_WHEN_GROUP },
 			{ "heal", L.PARTY_WHEN_HEAL } }, "when")
@@ -1430,8 +1577,21 @@ NS.AddPage({
 			GameTooltip:Show()
 		end)
 		gc:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		local kg = UI.Check(card, L.PARTY_KEEP_GAME, function() return D().keepGame == true end, function(v)
+			D().keepGame = v and true or false
+			Changed()
+		end)
+		kg:SetPoint("TOPLEFT", 14, -162)
+		kg:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		kg:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.PARTY_KEEP_GAME, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.PARTY_KEEP_GAME_TT, 0.85, 0.85, 0.85, true)
+			GameTooltip:Show()
+		end)
+		kg:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		local how = UI.Label(card, L.PARTY_HOW, "GameFontHighlightSmall", C.muted)
-		how:SetPoint("TOPLEFT", 14, -170)
+		how:SetPoint("TOPLEFT", 14, -196)
 		how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		how:SetSpacing(2)
 		local ag = UI.Check(card, L.PARTY_AGGRO, function() return D().aggro end, function(v)
@@ -1440,7 +1600,7 @@ NS.AddPage({
 			if DemoShown() then G.ShowDemo() end
 			NS.Refresh()
 		end)
-		ag:SetPoint("TOPLEFT", 14, -260)
+		ag:SetPoint("TOPLEFT", 14, -288)
 		ag:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		ag:HookScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1449,45 +1609,61 @@ NS.AddPage({
 			GameTooltip:Show()
 		end)
 		ag:HookScript("OnLeave", function() GameTooltip:Hide() end)
-		UI.track[#UI.track + 1] = { Update = function() ag:SetShown(D().kind == "tio") end }
+		UI.track[#UI.track + 1] = { Update = function()
+			local tio = D().kind == "tio"
+			ag:SetShown(tio)
+			kg:SetShown(tio)
+		end }
 		PartyPreview(card)
 
 		-- o que aparece em cada quadro (só nos da Engenhoca)
-		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -306, 210)
-		ChipRow(show, -36, L.PARTY_NAME, 100, { { "full", L.PARTY_NAME_FULL }, { "short", L.PARTY_NAME_SHORT } }, "nameMode")
-		ChipRow(show, -68, L.PARTY_HP, 100, { { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "both", L.PARTY_HP_BOTH } }, "hpMode")
-		local lv = UI.Check(show, L.PARTY_LEVEL, function() return D().showLevel ~= false end, function(v)
+		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -336, 304)
+		local showIn = CreateFrame("Frame", nil, show)
+		showIn:SetAllPoints()
+		ChipRow(showIn, -36, L.PARTY_NAME, 100, { { "full", L.PARTY_NAME_FULL }, { "short", L.PARTY_NAME_SHORT } }, "nameMode")
+		ChipRow(showIn, -68, L.PARTY_HP, 100, { { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "both", L.PARTY_HP_BOTH } }, "hpMode")
+		UI.Label(showIn, L.PARTY_MANA, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -108)
+		UI.Chips(showIn, 90, -100, 100, { { 3, L.PARTY_MANA_S }, { 6, L.PARTY_MANA_M }, { 10, L.PARTY_MANA_L } },
+			function() return ManaH() end,
+			function(v) D().manaH = v; Changed() end)
+		UI.Label(showIn, L.PARTY_STYLE, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -140)
+		UI.Chips(showIn, 90, -132, 100, {
+			{ "blizz", L.PARTY_ST_BLIZZ }, { "flat", L.PARTY_ST_FLAT }, { "toon", L.PARTY_ST_TOON },
+		}, StyleKey, function(v) D().barStyle = v; Changed() end)
+		ChipRow(showIn, -164, L.PARTY_ORIENT, 100, { { "h", L.PARTY_OR_H }, { "v", L.PARTY_OR_V } }, "orient")
+		local lv = UI.Check(showIn, L.PARTY_LEVEL, function() return D().showLevel ~= false end, function(v)
 			D().showLevel = v and true or false
 			Changed()
 			if DemoShown() then G.ShowDemo() end
 		end)
-		lv:SetPoint("TOPLEFT", 14, -104)
-		lv:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
-		local di = UI.Check(show, L.PARTY_DEBUFF, function() return D().debuffIcon ~= false end, function(v)
+		lv:SetPoint("TOPLEFT", 14, -200)
+		lv:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
+		local di = UI.Check(showIn, L.PARTY_DEBUFF, function() return D().debuffIcon ~= false end, function(v)
 			D().debuffIcon = v and true or false
 			Changed()
 			if DemoShown() then G.ShowDemo() end
 		end)
-		di:SetPoint("TOPLEFT", 14, -132)
-		di:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
-		local mb = UI.Check(show, L.PARTY_BUFFS, function() return D().myBuffs == true end, function(v)
+		di:SetPoint("TOPLEFT", 14, -228)
+		di:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
+		local mb = UI.Check(showIn, L.PARTY_BUFFS, function() return D().myBuffs == true end, function(v)
 			D().myBuffs = v and true or false
 			Changed()
 			if DemoShown() then G.ShowDemo() end
 		end)
-		mb:SetPoint("TOPLEFT", 14, -160)
-		mb:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
-		local tip = UI.Label(show, L.PARTY_SHOW_TIP, "GameFontHighlightSmall", C.muted)
-		tip:SetPoint("TOPLEFT", 14, -186)
-		tip:SetPoint("RIGHT", show, "RIGHT", NS.PREV_R, 0)
+		mb:SetPoint("TOPLEFT", 14, -256)
+		mb:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
+		local tip = UI.Label(showIn, L.PARTY_SHOW_TIP, "GameFontHighlightSmall", C.muted)
+		tip:SetPoint("TOPLEFT", 14, -282)
+		tip:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
 		local off = UI.Label(show, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
 		off:SetPoint("TOPLEFT", 14, -40)
 		off:SetPoint("RIGHT", show, "RIGHT", -14, 0)
 		UI.track[#UI.track + 1] = { Update = function()
 			local tio = D().kind == "tio"
-			lv:SetShown(tio); di:SetShown(tio); mb:SetShown(tio); tip:SetShown(tio); off:SetShown(not tio)
+			showIn:SetShown(tio)
+			off:SetShown(not tio)
 		end }
-		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -526, 224)
+		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -650, 224)
 		local function Dim(label, key, min, max, x)
 			local s = UI.Slider(pos, label, min, max, 2,
 				function() return D()[key] end,

@@ -874,21 +874,56 @@ function MT.Skin()
 end
 
 -- ícone do medidor minimizado: o símbolo do que mede; clique abre,
--- arrastar muda a janela de lugar, mouse em cima mostra os 3 primeiros
+-- arrastar muda a janela de lugar, mouse em cima mostra mini-resumo com total, /s e %
+local function ShortK(n)
+	local a = math.abs(n)
+	if a < 1000 then return tostring(math.floor(n + 0.5)) end
+	local s
+	if a < 1e6 then s = string.format(a < 1e5 and "%.1fk" or "%.0fk", n / 1e3)
+	elseif a < 1e9 then s = string.format(a < 1e7 and "%.2fM" or (a < 1e8 and "%.1fM" or "%.0fM"), n / 1e6)
+	else s = string.format("%.1fB", n / 1e9) end
+	if L.DECIMAL == "," then s = s:gsub("%.", ",") end
+	return s
+end
 local function IconTip(self)
 	GameTooltip:SetOwner(self, MT.IconSide():sub(2, 2) == "l" and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
 	local m = BY_KEY[D().mode] or MODES[1]
 	GameTooltip:SetText(ModeName(m) .. "  ·  " .. SegText(), 1, 0.82, 0.2)
 	local s = C_DamageMeter and ReadSession()
 	local list = s and type(s.combatSources) == "table" and s.combatSources or {}
-	for i = 1, math.min(3, #list) do
+	local groupTot = s and Plain(s.totalAmount, "number")
+	local sumPS, hasPS = 0, false
+	if groupTot and groupTot > 0 then
+		for _, src in ipairs(list) do
+			local ps = m.ps and Plain(src.amountPerSecond, "number")
+			if ps then sumPS, hasPS = sumPS + ps, true end
+		end
+	end
+	for i = 1, math.min(5, #list) do
 		local src = list[i]
 		local cls = Plain(src.classFilename, "string")
 		local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
-		pcall(GameTooltip.AddDoubleLine, GameTooltip, i .. ". " .. (Plain(src.name, "string") or "?"), Fmt(src.totalAmount),
+		local nm = i .. ". " .. (Plain(src.name, "string") or "?")
+		local tot = Plain(src.totalAmount, "number")
+		local ps = m.ps and Plain(src.amountPerSecond, "number") or nil
+		local right
+		if tot then
+			local extra = {}
+			if ps and ps >= 0.5 then extra[#extra + 1] = ShortK(ps) .. "/s" end
+			if groupTot and groupTot > 0 then extra[#extra + 1] = math.floor(tot / groupTot * 100 + 0.5) .. "%" end
+			right = ShortK(tot) .. (#extra > 0 and (" |cff9a8f7a(" .. table.concat(extra, " · ") .. ")|r") or "")
+		else
+			right = Fmt(src.totalAmount)
+		end
+		pcall(GameTooltip.AddDoubleLine, GameTooltip, nm, right,
 			cc and cc.r or 0.9, cc and cc.g or 0.9, cc and cc.b or 0.9, 1, 1, 1)
 	end
+	if #list > 1 and groupTot and groupTot > 0 then
+		local gr = ShortK(groupTot) .. (hasPS and sumPS >= 0.5 and (" |cff9a8f7a(" .. ShortK(sumPS) .. "/s)|r") or "")
+		GameTooltip:AddDoubleLine(L.MT_TOTAL, gr, 0.78, 0.74, 0.65, 1, 0.88, 0.45)
+	end
 	if #list == 0 then GameTooltip:AddLine(L.MT_EMPTY, 0.7, 0.7, 0.7) end
+	GameTooltip:AddLine(" ")
 	GameTooltip:AddLine(L.MT_ICON_TT, 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
 end

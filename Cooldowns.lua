@@ -41,6 +41,8 @@ NS.DEFAULTS.cooldowns = {
 		rangeLook = "normal", -- longe do alvo (sem alcance): "normal" | "dim" | "hide"
 		procs = "always",  -- procs e DoTs: "always" | "lit" (só aparecem quando acendem)
 		remindAt = "right", -- buffs para lembrar: "right" | "left" | "below" | "above"
+		remindSplit = false, -- true = separa os lembretes em fileiras por grupo (Buffs / Combate / Totens)
+		remindSmall = false, -- true = ícones de lembrete um pouco menores (75%) que as skills principais
 		x = 0, y = -190,   -- centro da barra em relação ao centro da tela
 	},
 }
@@ -115,14 +117,15 @@ local SPECS = {
 -- DoTs/efeitos no alvo: brilha (laranja) quando o alvo inimigo está SEM o seu.
 -- Confere pelo nome, então vale qualquer patente.
 local DOTS = {
-	SHAMAN = { 8050 },                          -- Choque Flamejante
-	PRIEST = { 589, 2944, 34914 },              -- Palavra Sombria: Dor, Praga Devoradora, Toque Vampírico
-	WARLOCK = { 172, 348, 980, 18265 },         -- Corrupção, Imolar, Maldição da Agonia, Sifão de Vida
-	DRUID = { 8921, 5570, 1822, 770 },          -- Fogo Lunar, Enxame de Insetos, Rasgar, Fogo Feérico
-	HUNTER = { 1978, 1130 },                    -- Picada de Serpente, Marca do Caçador
-	WARRIOR = { 772 },                          -- Dilacerar
-	ROGUE = { 1943, 703 },                      -- Ruptura, Garrote
-	MAGE = { 44457 },                           -- Bomba Viva (se existir no seu jogo)
+	SHAMAN = { 8050 },                                              -- Choque Flamejante
+	PRIEST = { 589, 2944, 34914 },                                  -- Palavra Sombria: Dor, Praga Devoradora, Toque Vampírico
+	WARLOCK = { 172, 348, 980, 603, 18265, 30108, 1490, 704, 17862 }, -- Corrupção, Imolar, Perdições, Sifão, Aflição, Maldições
+	DRUID = { 8921, 5570, 1822, 1079, 770, 99 },                    -- Fogo Lunar, Enxame, Rasgar, Estripar, Fogo Feérico, Rugido Desmoralizador
+	HUNTER = { 1978, 1130 },                                        -- Picada de Serpente, Marca do Caçador
+	WARRIOR = { 772, 7386, 1160, 6343 },                            -- Dilacerar, Fender Armadura, Brado Desmoralizador, Trovoada
+	ROGUE = { 1943, 703, 8647 },                                    -- Ruptura, Garrote, Expor Armadura
+	PALADIN = { 20271 },                                            -- Julgamento
+	MAGE = { 44457 },                                               -- Bomba Viva (se existir no seu jogo)
 }
 
 local function D() return NS.db.cooldowns end
@@ -137,7 +140,7 @@ end
 -- regras de Procs e DoTs e os lembretes. Cada árvore tem as suas (a de cura
 -- não herda o Choque Flamejante do Aperfeiçoamento). Os buffs já vistos
 -- ("seen") continuam do personagem.
-local SPEC_FIELDS = { chars = true, rules = true, remind = true }
+local SPEC_FIELDS = { chars = true, rules = true, remind = true, barOrder = true }
 
 local function Copy(t)
 	if type(t) ~= "table" then return t end
@@ -212,6 +215,7 @@ local function Seen() return PerChar("seen") end
 CD.Seen = Seen
 -- buffs para lembrar na barra de destaque: { [habilidade] = número do buff (ou true) }
 local function Reminders() return PerChar("remind") end
+local function BarOrder() return PerChar("barOrder") end
 CD.Reminders = Reminders
 
 ------------------------------------------------------------------------
@@ -1246,16 +1250,63 @@ end
 -- Assim os buffs da classe já aparecem em "Lembrar buffs" assim que estiverem na barra,
 -- sem precisar apertar fora de combate antes.
 local KNOWN_BUFFS = {
-	WARRIOR = { 6673, 1719, 12292, 18499, 2687, 12328, 20230, 871, 2565, 12975, 469 },
-	SHAMAN = { 324, 52127, 974 },
-	MAGE = { 1459, 23028, 168, 7302, 6117, 1463, 11426, 12042, 12472, 11129 },
-	PRIEST = { 1243, 21562, 588, 14752, 976, 17, 15286, 10060 },
-	DRUID = { 1126, 21849, 467, 16864, 22812, 5217, 5229, 17116 },
-	PALADIN = { 19740, 19742, 20217, 1038, 20911, 25780, 20154, 20375, 21082, 20165, 20166, 31884 },
-	WARLOCK = { 687, 706, 28176, 19028, 18788, 132, 5697 },
-	HUNTER = { 13165, 13163, 5118, 13159, 20043, 34074, 19506, 3045, 19574 },
-	ROGUE = { 5171, 5277, 13750, 13877, 2983, 14177 },
+	WARRIOR = { 6673, 469, 1719, 12292, 18499, 2687, 12328, 20230, 871, 2565, 12975, 23920 },
+	SHAMAN = { 324, 52127, 974, 16166, 16188, 30823, 2825, 32182 },
+	MAGE = { 1459, 23028, 168, 7302, 6117, 30482, 1463, 11426, 12042, 12043, 12472, 11129, 604, 1008 },
+	PRIEST = { 1243, 21562, 588, 14752, 27681, 976, 27683, 17, 15286, 10060, 15473, 6346, 14751 },
+	DRUID = { 1126, 21849, 467, 16864, 22812, 5217, 5229, 17116, 22842, 29166, 50334, 52610 },
+	PALADIN = { 19740, 25782, 19742, 25894, 20217, 25898, 1038, 25895, 20911, 25899, 19977, 25890,
+		25780, 20154, 20375, 21082, 20165, 20166, 20164, 31801, 31892, 20925, 20216, 31842, 31884, 53563, 53601 },
+	WARLOCK = { 687, 706, 28176, 19028, 18788, 18288, 6229, 132, 5697 },
+	HUNTER = { 13165, 13163, 13161, 5118, 13159, 20043, 34074, 19506, 3045, 19574, 19263 },
+	ROGUE = { 5171, 5277, 13750, 13877, 2983, 14177, 31224, 14185, 36554 },
 }
+-- talentos/buffs exclusivos do WoW Forever (sem ID clássico): casados pelo nome da habilidade na barra
+local KNOWN_BUFF_NAMES = {
+	WARRIOR = { ["golpes imprudentes"] = true, ["reckless swings"] = true, ["reckless strikes"] = true },
+	PALADIN = {
+		["selo da fúria"] = true, ["selo de fúria"] = true, ["seal of fury"] = true,
+		["baluarte do templário"] = true, ["templar's bulwark"] = true,
+		["juramento de luz"] = true, ["juramento da luz"] = true, ["oath of light"] = true,
+		["vigília da luz"] = true, ["vigília de luz"] = true, ["light's vigil"] = true,
+	},
+	WARLOCK = { ["pacto demoníaco"] = true, ["demonic pact"] = true },
+}
+-- totens de xamã: no jogo a maioria aplica buff com nome diferente do feitiço (ou fica só no espaço de totem),
+-- então conferimos pelo GetTotemInfo(1..4) — funciona também em combate
+local SHAMAN_TOTEMS = {
+	8075, 8071, 5675, 5394, 8835, 8512, 8227, 3738, 30706,
+	8177, 8143, 8184, 8181, 10595, 15107, 25908, 3599, 8190, 16190,
+}
+local function TotemNames()
+	local _, class = UnitClass("player")
+	if class ~= "SHAMAN" then return nil end
+	local by = {}
+	for _, sid in ipairs(SHAMAN_TOTEMS) do
+		local n = SpellName(sid)
+		if n then by[n] = sid end
+	end
+	return by
+end
+local function IsTotemSpell(id)
+	local by = TotemNames()
+	local n = by and SpellName(id)
+	return n ~= nil and by[n] ~= nil
+end
+local function HasTotem(id)
+	if not GetTotemInfo then return nil end
+	local name = SpellName(id)
+	if not name then return false end
+	for slot = 1, 4 do
+		local ok, have, tname, _, dur = pcall(GetTotemInfo, slot)
+		if ok and have and not IsSecret(tname) and type(tname) == "string" then
+			if tname == name or tname:find(name, 1, true) == 1 then
+				if IsSecret(dur) or type(dur) ~= "number" or dur > 0 then return true end
+			end
+		end
+	end
+	return false
+end
 local function KnownBuffNames()
 	local _, class = UnitClass("player")
 	local by = {}
@@ -1267,19 +1318,52 @@ local function KnownBuffNames()
 end
 
 -- habilidades das suas barras que dá para lembrar: põem um buff em você
--- (buff conhecido da classe, ou o nome bate com um buff que você já teve) ou encantam a arma (xamã)
+-- (buff conhecido da classe, totem de xamã, ou o nome bate com um buff que você já teve) ou encantam a arma (xamã)
+local COMBAT_BUFF_IDS = {
+	1719, 12292, 18499, 2687, 12328, 20230, 871, 2565, 12975, 23920,
+	16166, 16188, 30823, 2825, 32182,
+	12042, 12043, 12472, 11129, 1463, 11426,
+	10060, 14751, 22812, 5217, 5229, 17116, 22842, 29166, 50334, 52610,
+	20925, 20216, 31842, 31884, 18288, 6229,
+	3045, 19574, 19263, 5171, 5277, 13750, 13877, 2983, 14177, 31224, 14185, 36554,
+}
+function CD.RemindGroupOf(id)
+	local n = SpellName(id)
+	if not n then return "buff" end
+	local totemBy = TotemNames()
+	if totemBy and totemBy[n] then return "totem" end
+	local low = n:lower()
+	if low == "golpes imprudentes" or low == "reckless swings" or low == "reckless strikes"
+		or low:find("bulwark", 1, true) or low:find("baluarte", 1, true) then
+		return "combat"
+	end
+	for _, sid in ipairs(COMBAT_BUFF_IDS) do
+		if SpellName(sid) == n then return "combat" end
+	end
+	return "buff"
+end
 function CD.RemindCandidates()
 	local seenBy = {}
 	for _, s in ipairs(Seen()) do
 		if s.name then seenBy[s.name] = s.id end
 	end
+	local _, class = UnitClass("player")
 	local knownBy = KnownBuffNames()
+	local knownNames = KNOWN_BUFF_NAMES[class or ""]
+	local totemBy = TotemNames()
 	local rem = Reminders()
 	local out = {}
 	for _, id in ipairs(CD.BarSpells()) do
 		local n = SpellName(id)
-		if n and (seenBy[n] or knownBy[n] or IsImbue(id) or rem[id]) then
-			out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or nil }
+		local low = n and n:lower()
+		local byName = low and knownNames and knownNames[low] or false
+		local isTotem = totemBy and n and totemBy[n] ~= nil
+		if n and (seenBy[n] or knownBy[n] or byName or isTotem or IsImbue(id) or rem[id]) then
+			out[#out + 1] = {
+				id = id,
+				aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (byName and id) or nil,
+				group = CD.RemindGroupOf(id),
+			}
 		end
 	end
 	return out
@@ -1313,6 +1397,9 @@ end
 -- você (ou o alvo amigo) está com o buff desta habilidade?
 -- true / false / nil (o jogo escondeu). Também devolve de quem olhou.
 function CD.HasBuff(id)
+	if IsTotemSpell(id) then
+		return HasTotem(id), "player"
+	end
 	local aura, imbue = RemindInfo(id)
 	if imbue then
 		local e = Enchants()
@@ -1398,8 +1485,8 @@ local function RemindPaint(o)
 			pcall(o.btn.EnableMouse, o.btn, want)
 		end
 	end
-	-- o quadro do jogo só acompanha você (com alvo, ele não serve)
-	RemindNative(o, unit == "player" and aura or nil)
+	-- o quadro do jogo só acompanha você (com alvo, ou totem checado por GetTotemInfo, ele não serve)
+	RemindNative(o, (unit == "player" and not IsTotemSpell(o.spell)) and aura or nil)
 	o.remHas, o.remUnit = has, unit
 end
 
@@ -1558,6 +1645,7 @@ for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "ACTIONBAR
 end
 if not pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player", "target") then pcall(ev.RegisterEvent, ev, "UNIT_AURA") end
 pcall(ev.RegisterEvent, ev, "PLAYER_TARGET_CHANGED")
+pcall(ev.RegisterEvent, ev, "PLAYER_TOTEM_UPDATE")
 pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
 pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
 pcall(ev.RegisterEvent, ev, "ADDON_RESTRICTION_STATE_CHANGED")
@@ -1588,6 +1676,12 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		if event == "PLAYER_TARGET_CHANGED" then Native.Retarget() end
 		for _, o in pairs(overlays) do
 			if o:IsShown() and ((o.rule and o.rule.kind) or o.btn.tioRemind) then AuraPaint(o) end
+		end
+		return
+	end
+	if event == "PLAYER_TOTEM_UPDATE" then
+		for _, o in pairs(overlays) do
+			if o:IsShown() and o.btn and o.btn.tioRemind then AuraPaint(o) end
 		end
 		return
 	end
@@ -2320,61 +2414,175 @@ NS.Slash["sugestões"] = SugReport
 local hbar, mover
 local unlocked = false
 local pendingBar = false
-local BAR_MAX, BAR_GAP = 12, 4
+local BAR_MAX, REM_MAX, BAR_GAP = 12, 10, 4
 
 local function B() return D().bar end
 local function Locked() return InCombatLockdown and InCombatLockdown() end
 
--- habilidades da barra, na ordem das suas barras de ação
+-- ordena uma lista de feitiços respeitando a ordem personalizada (padrão = ordem das barras do jogo)
+local function SortByCustom(list, ord)
+	if not (ord and next(ord)) then return end
+	local def = {}
+	for i, id in ipairs(list) do def[id] = i end
+	table.sort(list, function(a, b)
+		local oa, ob = tonumber(ord[a]), tonumber(ord[b])
+		if oa and ob and oa ~= ob then return oa < ob end
+		if oa and not ob then return true end
+		if ob and not oa then return false end
+		return (def[a] or 0) < (def[b] or 0)
+	end)
+end
+
+-- habilidades da barra, na ordem escolhida (ou das suas barras de ação)
+-- devolve: lista completa, nMain (principais), remRows (quantos em cada fileira de lembrete)
 function CD.BarList()
 	local d = D()
 	local chosen = Chosen()
-	local out = {}
+	local ord = BarOrder()
+	local main = {}
 	for _, id in ipairs(CD.BarSpells()) do
 		if (d.enabled and IsChosen(chosen, id)) or (d.buffGlow and RuleFor(id)) then
-			out[#out + 1] = id
-			if #out >= BAR_MAX then break end
+			main[#main + 1] = id
+			if #main >= BAR_MAX then break end
 		end
 	end
-	-- buffs para lembrar: depois dos outros (o lado é escolhido na aba)
-	local nMain = #out
-	local rem = Reminders()
+	SortByCustom(main, ord)
+	local out = {}
 	local have = {}
-	for _, id in ipairs(out) do have[id] = true end
+	for _, id in ipairs(main) do
+		have[id] = true
+		out[#out + 1] = id
+	end
+	local nMain = #out
+	-- buffs para lembrar: limite próprio (até REM_MAX), sem disputar espaço com a fileira principal
+	local rem = Reminders()
+	local remList = {}
 	for _, id in ipairs(CD.BarSpells()) do
-		if #out >= BAR_MAX then break end
+		if #remList >= REM_MAX then break end
 		if rem[id] and not have[id] then
 			have[id] = true
-			out[#out + 1] = id
+			remList[#remList + 1] = id
 		end
 	end
-	return out, nMain
+	local remRows = {}
+	if #remList > 0 then
+		if B().remindSplit then
+			local buckets = { buff = {}, combat = {}, totem = {} }
+			for _, id in ipairs(remList) do
+				local g = CD.RemindGroupOf(id)
+				local bk = buckets[g] or buckets.buff
+				bk[#bk + 1] = id
+			end
+			for _, gk in ipairs({ "buff", "combat", "totem" }) do
+				local bk = buckets[gk]
+				if #bk > 0 then
+					SortByCustom(bk, ord)
+					remRows[#remRows + 1] = #bk
+					for _, id in ipairs(bk) do out[#out + 1] = id end
+				end
+			end
+		else
+			SortByCustom(remList, ord)
+			remRows[1] = #remList
+			for _, id in ipairs(remList) do out[#out + 1] = id end
+		end
+	end
+	return out, nMain, remRows
 end
 
--- onde fica cada botão: os principais numa fileira e os lembretes ao lado
--- (direita/esquerda, com um espacinho a mais) ou numa fileira embaixo/em
--- cima, centralizada. Devolve { {x, y}, ... } (do canto de cima à
--- esquerda, y para baixo), largura e altura.
-function CD.BarGeometry(nM, nR, S, G, at)
-	local function RowW(n) return n > 0 and (n * S + (n - 1) * G) or 0 end
-	local wM, wR = RowW(nM), RowW(nR)
-	local both = nM > 0 and nR > 0
+-- move uma habilidade dentro da sua seção (principais ou fileira de lembretes)
+function CD.MoveBarItem(fromIdx, toIdx)
+	local list, nMain, remRows = CD.BarList()
+	if not (list[fromIdx] and list[toIdx]) or fromIdx == toIdx then return false end
+	-- descobre o intervalo [lo, hi] da seção de cada índice
+	local function Span(idx)
+		if idx <= nMain then return 1, nMain end
+		local cur = nMain
+		for _, n in ipairs(remRows) do
+			if idx <= cur + n then return cur + 1, cur + n end
+			cur = cur + n
+		end
+		return nMain + 1, #list
+	end
+	local lo1, hi1 = Span(fromIdx)
+	local lo2, hi2 = Span(toIdx)
+	if lo1 ~= lo2 or hi1 ~= hi2 then return false end
+	local sec = {}
+	for i = lo1, hi1 do sec[#sec + 1] = list[i] end
+	local item = table.remove(sec, fromIdx - lo1 + 1)
+	table.insert(sec, toIdx - lo1 + 1, item)
+	local ord = BarOrder()
+	for i, id in ipairs(sec) do ord[id] = i end
+	if Locked() then NS.Print(L.HB_NOCOMBAT) end
+	CD.LayoutBar()
+	NS.Refresh()
+	return true
+end
+
+-- onde fica cada botão: principais numa fileira (tamanho S) e uma ou mais
+-- fileiras de lembretes (tamanho R), ao lado ou embaixo/em cima, centralizadas.
+-- Devolve { {x, y, sz}, ... } (do canto de cima à esquerda, y para baixo), largura e altura.
+function CD.BarGeometry(nM, remRows, S, G, at, R)
+	R = R or S
+	local rows = {}
+	if type(remRows) == "number" then
+		if remRows > 0 then rows[1] = remRows end
+	elseif type(remRows) == "table" then
+		for _, n in ipairs(remRows) do
+			if type(n) == "number" and n > 0 then rows[#rows + 1] = n end
+		end
+	end
+	local function RowW(n, sz) return n > 0 and (n * sz + (n - 1) * G) or 0 end
+	local wM = RowW(nM, S)
+	local maxWR = 0
+	for _, n in ipairs(rows) do
+		local w = RowW(n, R)
+		if w > maxWR then maxWR = w end
+	end
+	local hasR = #rows > 0
+	local both = nM > 0 and hasR
+	local vgap = math.max(G, 4)
 	local pos, W, H = {}, 0, S
 	if at == "below" or at == "above" then
-		local vgap = both and math.max(G, 4) or 0
-		W = math.max(wM, wR)
-		H = (nM > 0 and S or 0) + (nR > 0 and S or 0) + vgap
-		local yM = (at == "above" and both) and (S + vgap) or 0
-		local yR = (at == "below" and both) and (S + vgap) or 0
-		for i = 1, nM do pos[i] = { (W - wM) / 2 + (i - 1) * (S + G), yM } end
-		for j = 1, nR do pos[nM + j] = { (W - wR) / 2 + (j - 1) * (S + G), yR } end
+		local hR = hasR and (#rows * R + (#rows - 1) * vgap) or 0
+		W = math.max(wM, maxWR)
+		H = (nM > 0 and S or 0) + hR + (both and vgap or 0)
+		local yM = (at == "above" and both) and (hR + vgap) or 0
+		local yR0 = (at == "below" and both) and (S + vgap) or 0
+		for i = 1, nM do
+			pos[i] = { (W - wM) / 2 + (i - 1) * (S + G), yM, S }
+		end
+		local idx = nM
+		for r, n in ipairs(rows) do
+			local wr = RowW(n, R)
+			local yr = yR0 + (r - 1) * (R + vgap)
+			for j = 1, n do
+				idx = idx + 1
+				pos[idx] = { (W - wr) / 2 + (j - 1) * (R + G), yr, R }
+			end
+		end
 	else
 		local sep = both and (math.max(G, 4) + math.max(4, math.floor(S / 4))) or 0
-		W = wM + sep + wR
-		local xM = at == "left" and (wR + sep) or 0
+		local hR = hasR and (#rows * R + (#rows - 1) * vgap) or 0
+		W = wM + sep + maxWR
+		H = math.max(nM > 0 and S or 0, hR)
+		local xM = at == "left" and (maxWR + sep) or 0
 		local xR = at == "left" and 0 or (wM + sep)
-		for i = 1, nM do pos[i] = { xM + (i - 1) * (S + G), 0 } end
-		for j = 1, nR do pos[nM + j] = { xR + (j - 1) * (S + G), 0 } end
+		local yM = (H - S) / 2
+		for i = 1, nM do
+			pos[i] = { xM + (i - 1) * (S + G), yM, S }
+		end
+		local yR0 = (H - hR) / 2
+		local idx = nM
+		for r, n in ipairs(rows) do
+			local wr = RowW(n, R)
+			local xr = xR + (at == "left" and (maxWR - wr) or 0)
+			local yr = yR0 + (r - 1) * (R + vgap)
+			for j = 1, n do
+				idx = idx + 1
+				pos[idx] = { xr + (j - 1) * (R + G), yr, R }
+			end
+		end
 	end
 	return pos, math.max(W, S), math.max(H, S)
 end
@@ -2493,13 +2701,15 @@ function CD.LayoutBar()
 		return
 	end
 	BarFrame()
-	local list, nMain = CD.BarList()
+	local list, nMain, remRows = CD.BarList()
 	local S = math.max(24, math.min(96, tonumber(d.size) or 44))
+	local R = d.remindSmall and math.max(22, math.floor(S * 0.75 + 0.5)) or S
 	local GAP = math.max(0, math.min(20, tonumber(d.gap) or BAR_GAP))
-	local pos, W, H = CD.BarGeometry(nMain, #list - nMain, S, GAP, d.remindAt)
+	local pos, W, H = CD.BarGeometry(nMain, remRows, S, GAP, d.remindAt, R)
 	for i, id in ipairs(list) do
 		local b = BarButton(i)
-		b:SetSize(S, S)
+		local sz = pos[i][3] or S
+		b:SetSize(sz, sz)
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", hbar, "TOPLEFT", pos[i][1], -pos[i][2])
 		b:SetAttribute("spell", id)
@@ -2818,7 +3028,19 @@ NS.AddPage({
 		gap:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		local hint = UI.Label(what, L.HB_WHAT_HINT, "GameFontHighlightSmall", C.muted)
 		hint:SetPoint("TOPLEFT", 14, -90)
-		hint:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		hint:SetPoint("RIGHT", what, "RIGHT", -114, 0)
+		local resetOrd = CreateFrame("Button", nil, what)
+		resetOrd:SetSize(96, 16)
+		resetOrd:SetPoint("TOPRIGHT", what, "TOPRIGHT", -14, -88)
+		resetOrd.t = UI.Label(resetOrd, L.HB_ORDER_RESET, "GameFontHighlightSmall", C.gold)
+		resetOrd.t:SetPoint("RIGHT", 0, 0)
+		resetOrd:SetScript("OnClick", function()
+			wipe(BarOrder())
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			CD.LayoutBar()
+			NS.Refresh()
+		end)
+		resetOrd:Hide()
 		local empty = UI.Label(what, L.HB_EMPTY, "GameFontHighlightSmall", C.muted)
 		empty:SetPoint("TOPLEFT", 14, -116)
 		empty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
@@ -2834,8 +3056,25 @@ NS.AddPage({
 			CD.LayoutBar()
 			NS.Refresh()
 		end)
+		-- organização (Juntos / Por grupo) e tamanho (Mesmo tamanho / Menores) dos lembretes
+		UI.Chips(what, 14, -182, 86, {
+			{ false, L.HB_REM_TOGETHER }, { true, L.HB_REM_BYGROUP },
+		}, function() return B().remindSplit == true end, function(v)
+			B().remindSplit = v and true or false
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			CD.LayoutBar()
+			NS.Refresh()
+		end)
+		UI.Chips(what, 206, -182, 108, {
+			{ false, L.HB_REM_SZ_SAME }, { true, L.HB_REM_SZ_SMALL },
+		}, function() return B().remindSmall == true end, function(v)
+			B().remindSmall = v and true or false
+			if Locked() then NS.Print(L.HB_NOCOMBAT) end
+			CD.LayoutBar()
+			NS.Refresh()
+		end)
 		local remEmpty = UI.Label(what, L.HB_REMIND_EMPTY, "GameFontHighlightSmall", C.muted)
-		remEmpty:SetPoint("TOPLEFT", 14, -182)
+		remEmpty:SetPoint("TOPLEFT", 14, -214)
 		remEmpty:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		local remCells = {}
 		local function RemCell(i)
@@ -2864,24 +3103,65 @@ NS.AddPage({
 			remCells[i] = c
 			return c
 		end
+		local remHeads = {}
+		local REM_GROUPS = {
+			{ key = "buff", label = L.HB_REM_BUFFS },
+			{ key = "combat", label = L.HB_REM_COMBAT },
+			{ key = "totem", label = L.HB_REM_TOTEMS },
+		}
 		UI.track[#UI.track + 1] = {
 			Update = function()
 				local list = CD.RemindCandidates()
 				local rem = Reminders()
-				for i, e in ipairs(list) do
-					local c = RemCell(i)
-					c.id, c.aura = e.id, e.aura
-					c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
-					local on = rem[e.id] and true or false
-					c.icon:SetDesaturated(not on)
-					c.icon:SetAlpha(on and 1 or 0.55)
-					UI.Paint(c.edge, on and ORANGE or C.line)
-					c.check:SetShown(on)
-					c:ClearAllPoints()
-					c:SetPoint("TOPLEFT", 14 + (i - 1) * 34, -178)
-					c:Show()
+				local cols = 16
+				local buckets = { buff = {}, combat = {}, totem = {} }
+				for _, e in ipairs(list) do
+					local b = buckets[e.group or "buff"] or buckets.buff
+					b[#b + 1] = e
 				end
-				for i = #list + 1, #remCells do remCells[i]:Hide() end
+				local active = {}
+				for _, g in ipairs(REM_GROUPS) do
+					if #buckets[g.key] > 0 then active[#active + 1] = g end
+				end
+				local multi = #active > 1
+				local idx, y = 0, -212
+				for h = 1, #remHeads do remHeads[h]:Hide() end
+				for gi, g in ipairs(active) do
+					if multi then
+						local hd = remHeads[gi]
+						if not hd then
+							hd = UI.Label(what, "", "GameFontHighlightSmall", C.muted)
+							remHeads[gi] = hd
+						end
+						hd:SetText(g.label)
+						hd:ClearAllPoints()
+						hd:SetPoint("TOPLEFT", 14, y)
+						hd:Show()
+						y = y - 16
+					end
+					local items = buckets[g.key]
+					for i, e in ipairs(items) do
+						idx = idx + 1
+						local c = RemCell(idx)
+						c.id, c.aura = e.id, e.aura
+						c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
+						local on = rem[e.id] and true or false
+						c.icon:SetDesaturated(not on)
+						c.icon:SetAlpha(on and 1 or 0.55)
+						UI.Paint(c.edge, on and ORANGE or C.line)
+						c.check:SetShown(on)
+						local row = math.floor((i - 1) / cols)
+						local col = (i - 1) % cols
+						c:ClearAllPoints()
+						c:SetPoint("TOPLEFT", 14 + col * 34, y - row * 34)
+						c:Show()
+					end
+					local rows = math.ceil(#items / cols)
+					y = y - rows * 34 - 4
+				end
+				for i = idx + 1, #remCells do remCells[i]:Hide() end
+				local h = math.max(272, -y + 28)
+				what:SetHeight(h)
 				remEmpty:SetShown(#list == 0)
 			end,
 		}
@@ -2889,32 +3169,73 @@ NS.AddPage({
 		note:SetPoint("BOTTOMLEFT", 14, 12)
 		note:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		local cells = {}
+		local dragIdx
 		UI.track[#UI.track + 1] = {
 			Update = function()
-				local list = CD.BarList()
+				local list, nMain, remRows = CD.BarList()
 				local chosen = Chosen()
+				resetOrd:SetShown(next(BarOrder()) ~= nil)
+				-- separadores visuais entre principais e fileiras de lembretes
+				local breaks = {}
+				if nMain > 0 and #list > nMain then breaks[nMain + 1] = true end
+				local cur = nMain
+				for r = 1, #remRows - 1 do
+					cur = cur + remRows[r]
+					breaks[cur + 1] = true
+				end
+				local nBreaks = 0
+				for _ in pairs(breaks) do nBreaks = nBreaks + 1 end
+				local avail = 550 - nBreaks * 10
+				local step = #list > 13 and math.max(24, math.floor(avail / #list)) or 42
+				local x = 14
 				for i, id in ipairs(list) do
+					if breaks[i] then x = x + 10 end
 					local c = cells[i]
 					if not c then
 						c = SmallIcon(what, 36)
+						c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+						c:RegisterForDrag("LeftButton")
+						c:SetScript("OnClick", function(self, btn)
+							local delta = btn == "RightButton" and 1 or -1
+							CD.MoveBarItem(self.idx, self.idx + delta)
+						end)
+						c:SetScript("OnDragStart", function(self)
+							dragIdx = self.idx
+							self:SetAlpha(0.5)
+						end)
+						c:SetScript("OnDragStop", function(self)
+							self:SetAlpha(1)
+							local from = dragIdx
+							dragIdx = nil
+							if not from then return end
+							for _, other in ipairs(cells) do
+								if other:IsShown() and other:IsMouseOver() and other.idx ~= from then
+									CD.MoveBarItem(from, other.idx)
+									return
+								end
+							end
+						end)
 						c:SetScript("OnEnter", function(self)
 							GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 							if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
 								GameTooltip:AddLine(SpellName(self.id) or "?")
 							end
+							GameTooltip:AddLine(L.HB_ORDER_TIP, 0.75, 0.85, 1, true)
 							GameTooltip:Show()
 						end)
 						c:SetScript("OnLeave", function() GameTooltip:Hide() end)
 						cells[i] = c
 					end
-					c.id = id
+					c.id, c.idx = id, i
+					c:SetAlpha(1)
 					c.icon:SetTexture(SpellIcon(id) or EX_SKILL)
 					local r = RuleFor(id)
 					UI.Paint(c.edge, (D().enabled and IsChosen(chosen, id)) and C.gold
 						or ((r and r.kind == "missing") or (not r and Reminders()[id])) and ORANGE or BLUE)
 					c:ClearAllPoints()
-					c:SetPoint("TOPLEFT", 14 + (i - 1) * 42, -116)
+					c:SetPoint("TOPLEFT", x, -116)
 					c:Show()
+					x = x + step
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
 				empty:SetShown(#list == 0)
