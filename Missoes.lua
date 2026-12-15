@@ -858,7 +858,11 @@ local function ArrowFrame()
 		if acc < 0.066 then return end
 		acc = 0
 		local cur = Current()
-		local moving = GetUnitSpeed and (select(1, GetUnitSpeed("player")) or 0) > 0
+		local moving = false
+		if GetUnitSpeed then
+			local okS, spd = pcall(GetUnitSpeed, "player")
+			if okS and Plain(spd) and type(spd) == "number" and spd > 0 then moving = true end
+		end
 		local needBear = bCur ~= cur or bacc >= (moving and 0.25 or 0.6)
 		if needBear then
 			bacc, bCur = 0, cur

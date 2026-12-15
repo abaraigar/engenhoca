@@ -1720,6 +1720,37 @@ function CD.RemindUnit(id)
 	return "player"
 end
 
+-- rastreia validade dos buffs vistos fora de combate (ou lançados em luta)
+-- para que buffs secretos em combate (ex.: Escudo de Água) não acendam à toa
+local function RecordRemindAura(name, a)
+	if not (name and type(a) == "table") then return end
+	CD._remExp = CD._remExp or {}
+	CD._remDur = CD._remDur or {}
+	local okE, exp, dur = pcall(function() return a.expirationTime, a.duration end)
+	if okE and type(exp) == "number" and not IsSecret(exp) then
+		CD._remExp[name] = (exp == 0) and math.huge or exp
+	else
+		CD._remExp[name] = CD._remExp[name] or (GetTime() + 300)
+	end
+	if okE and type(dur) == "number" and not IsSecret(dur) and dur > 0 then
+		CD._remDur[name] = dur
+	end
+end
+
+do
+	local rcast = CreateFrame("Frame")
+	pcall(rcast.RegisterUnitEvent or rcast.RegisterEvent, rcast, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	rcast:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		if IsSecret(unit) or unit ~= "player" or not NS.db or IsSecret(spellID) or type(spellID) ~= "number" then return end
+		local name = SpellName(spellID)
+		if not name then return end
+		CD._remExp = CD._remExp or {}
+		local dur = (CD._remDur and CD._remDur[name]) or 300
+		CD._remExp[name] = GetTime() + dur
+		if CD.RepaintReminders then CD.RepaintReminders() end
+	end)
+end
+
 -- você (ou o alvo amigo) está com o buff desta habilidade?
 -- true / false / nil (o jogo escondeu). Também devolve de quem olhou.
 function CD.HasBuff(id)
@@ -1742,11 +1773,27 @@ function CD.HasBuff(id)
 	local name = SpellName(id)
 	if name and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
 		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, "HELPFUL")
-		if not ok then return nil, unit end
-		if a ~= nil then return true, unit end
+		if ok and a ~= nil then
+			if unit == "player" then RecordRemindAura(name, a) end
+			return true, unit
+		end
+		if not ok then
+			if unit == "player" and CD._remExp and CD._remExp[name] and CD._remExp[name] > GetTime() then
+				return true, unit
+			end
+			return nil, unit
+		end
 	end
-	-- não achou: pode ser que o jogo esteja escondendo este buff agora
-	if Native.Locked() and (SecretAura(aura) or SecretAura(id)) then return nil, unit end
+	-- não achou: pode ser que o jogo esteja escondendo este buff em combate
+	if Native.Locked() and (SecretAura(aura) or SecretAura(id)) then
+		if unit == "player" then
+			local exp = CD._remExp and CD._remExp[name]
+			if exp and exp > GetTime() then return true, unit end
+			return false, unit
+		end
+		return nil, unit
+	end
+	if unit == "player" and name and CD._remExp then CD._remExp[name] = nil end
 	return false, unit
 end
 
@@ -1814,9 +1861,16 @@ local function RemindPaint(o)
 			pcall(o.btn.EnableMouse, o.btn, want)
 		end
 	end
-	-- o quadro do jogo só acompanha você (com alvo, ou totem checado por GetTotemInfo, ele não serve)
-	RemindNative(o, (unit == "player" and not IsTotemSpell(o.spell)) and aura or nil)
+	-- o quadro do jogo só escurece botões fixos (recarga/proc); botão "só lembrete"
+	-- já some inteiro quando o buff está ativo (não fica um quadrado escuro na tela)
+	RemindNative(o, (not only and unit == "player" and not IsTotemSpell(o.spell)) and aura or nil)
 	o.remHas, o.remUnit = has, unit
+end
+
+function CD.RepaintReminders()
+	for _, o in pairs(overlays) do
+		if o:IsShown() and o.btn and o.btn.tioRemind then RemindPaint(o) end
+	end
 end
 
 local function AuraPaint0(o)

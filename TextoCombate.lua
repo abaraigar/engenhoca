@@ -487,7 +487,8 @@ function CT.OnLog(...)
 		-- de outro jogador no seu alvo: só se escolhido (menor e cinza)
 		if D().others and CT.Shows("dmg") then
 			local tg = UnitGUID and Plain(UnitGUID("target"))
-			if tg and select(8, ...) == tg then
+			local dg = Plain(select(8, ...))
+			if tg and dg and dg == tg then
 				local t = { ... }
 				if sub == "SWING_DAMAGE" then CT.Spawn(t[12], "dmg", Plain(t[18]) == true, t[14], nil, true)
 				elseif SPELLISH[sub] then CT.Spawn(t[15], "dmg", Plain(t[21]) == true, t[17], SpellIcon(t[12]), true) end
@@ -803,7 +804,7 @@ do
 			if CT.Anim() then pcall(DispatchLog) end
 		elseif event == "UNIT_COMBAT" then
 			local u = (...)
-			if u == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
+			if not IsSecret(u) and u == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
 			if CT.Anim() then pcall(CT.OnUnitCombat, ...) end
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 			if event == "PLAYER_REGEN_ENABLED" then
@@ -815,9 +816,11 @@ do
 		elseif event == "PLAYER_SWING" then
 			if CT.Anim() then CT.Mark("swing") end
 		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-			if CT.Anim() and (...) == "player" then CT.OnCast(select(3, ...)) end
+			local u = (...)
+			if CT.Anim() and not IsSecret(u) and u == "player" then CT.OnCast(select(3, ...)) end
 		elseif event == "UNIT_PET" then
-			if (...) == "player" then petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil end
+			local u = (...)
+			if not IsSecret(u) and u == "player" then petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil end
 		else
 			playerGUID = UnitGUID and Plain(UnitGUID("player")) or nil
 			petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil

@@ -671,11 +671,15 @@ local function Ignored(unit)
 end
 
 local byUnit = {}
+local function SafeUnit(u)
+	return type(u) == "string" and not IsSecret(u) and u or nil
+end
 
 local function Release(plate)
 	local root = rawget(plate, "EngenhocaPlate")
 	if root then
-		if root.unit and byUnit[root.unit] == root then byUnit[root.unit] = nil end
+		local su = SafeUnit(root.unit)
+		if su and byUnit[su] == root then byUnit[su] = nil end
 		root.unit = nil
 		root.auraConf = nil
 		root.cast.casting, root.cast.secretMode = false, false
@@ -718,12 +722,14 @@ local function UpdatePlate(plate, unit)
 	end
 	if root.layoutVersion ~= layoutVersion then Layout(root) end
 	if root.unit ~= unit then
-		if root.unit and byUnit[root.unit] == root then byUnit[root.unit] = nil end
+		local prevU = SafeUnit(root.unit)
+		if prevU and byUnit[prevU] == root then byUnit[prevU] = nil end
 		root.auraConf = nil
 	end
 	root.unit = unit
 	active[plate] = root
-	byUnit[unit] = root
+	local su = SafeUnit(unit)
+	if su then byUnit[su] = root end
 	root:Show()
 	pcall(UpdateName, root, unit)
 	pcall(UpdateHealth, root, unit)
@@ -768,7 +774,8 @@ function P.Count()
 end
 
 local function RootFor(unit)
-	local r = byUnit[unit]
+	local su = SafeUnit(unit)
+	local r = su and byUnit[su]
 	if r then return r end
 	if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
 	local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
@@ -804,12 +811,14 @@ P.SyncUnitEvents = SyncUnitEvents
 ev:SetScript("OnEvent", function(_, event, unit)
 	if not NS.db then return end
 	if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-		local root = byUnit[unit]
+		local su = SafeUnit(unit)
+		local root = su and byUnit[su]
 		if root then pcall(UpdateHealth, root, unit) end
 		return
 	end
 	if event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
-		local root = byUnit[unit]
+		local su = SafeUnit(unit)
+		local root = su and byUnit[su]
 		if root then
 			pcall(UpdateHealth, root, unit)
 			pcall(UpdateAuras, root, unit)
@@ -817,12 +826,14 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "UNIT_NAME_UPDATE" or event == "UNIT_LEVEL" then
-		local root = byUnit[unit]
+		local su = SafeUnit(unit)
+		local root = su and byUnit[su]
 		if root then pcall(UpdateName, root, unit) end
 		return
 	end
 	if CAST[event] then
-		local root = byUnit[unit]
+		local su = SafeUnit(unit)
+		local root = su and byUnit[su]
 		if root then pcall(UpdateCast, root, unit, event) end
 		return
 	end
@@ -841,9 +852,10 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "NAME_PLATE_UNIT_REMOVED" then
-		local root = byUnit[unit]
+		local su = SafeUnit(unit)
+		local root = su and byUnit[su]
 		if root then
-			byUnit[unit] = nil
+			byUnit[su] = nil
 			local plate = root:GetParent()
 			if type(plate) == "table" then Release(plate) end
 			return

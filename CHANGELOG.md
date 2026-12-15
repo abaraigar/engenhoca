@@ -1,5 +1,12 @@
 # Engenhoca
 
+## 1.0.8
+
+- **Critical hotfix (combat Lua errors in WoW Forever)**:
+  - Quests arrow: fixed `GetUnitSpeed("player")` returning a secret number value in combat and triggering repeated Lua errors (`attempt to compare a secret number value`).
+  - Added defensive `issecretvalue` guards across Nameplates, Party Frames, Personal Bar, Combat Text, Blizzard Party coloring, and Cooldowns event handlers.
+- Combat — Buff reminders: fixed secret buffs in combat (e.g., *Water Shield*) popping up darkened on the Highlight bar even while already active; buff expiration/refresh timers are now tracked cleanly across combat.
+
 ## 1.0.7
 
 - **Major Performance & Memory Optimization** (especially in crowded cities and high-refresh-rate monitors):

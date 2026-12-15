@@ -1111,7 +1111,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
 		return
 	end
-	local b = type(unit) == "string" and byUnit[unit] or nil
+	local b = (type(unit) == "string" and not (issecretvalue and issecretvalue(unit))) and byUnit[unit] or nil
 	if not b then return end
 	if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b) else UpdateButton(b) end
 end)

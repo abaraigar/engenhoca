@@ -377,7 +377,7 @@ do
 			return
 		end
 		if not (bar and D().enabled) then return end
-		if unit and unit ~= "player" then return end
+		if IsSecret(unit) or (unit and unit ~= "player") then return end
 		if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
 			UpdateHealth()
 		else

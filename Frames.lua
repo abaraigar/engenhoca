@@ -1423,7 +1423,7 @@ do
 		end
 		pf:SetScript("OnEvent", function(_, _, unit)
 			if not (NS.db and colorHooks) then return end
-			if type(unit) == "string" and unit:find("^party") then ApplyParty() end
+			if type(unit) == "string" and not (issecretvalue and issecretvalue(unit)) and unit:find("^party") then pcall(ApplyParty) end
 		end)
 	end
 	PartyUnitEv("party1", "party2")
