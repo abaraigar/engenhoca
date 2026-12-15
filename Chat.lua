@@ -81,20 +81,31 @@ end
 ------------------------------------------------------------------------
 -- Partes do chat do jogo
 ------------------------------------------------------------------------
+local chatFramesCache, chatFramesSig
 local function ChatFrames()
+	local list = rawget(_G, "CHAT_FRAMES")
+	if type(list) == "table" then
+		local n = #list
+		if chatFramesCache and chatFramesSig == n and chatFramesCache[n] == _G[list[n]] then
+			return chatFramesCache
+		end
+		local out = {}
+		for i = 1, n do
+			local f = _G[list[i]]
+			if f then out[#out + 1] = f end
+		end
+		if #out > 0 then
+			chatFramesCache, chatFramesSig = out, n
+			return out
+		end
+	end
+	if chatFramesCache then return chatFramesCache end
 	local out = {}
-	if type(rawget(_G, "CHAT_FRAMES")) == "table" then
-		for _, n in ipairs(CHAT_FRAMES) do
-			local f = _G[n]
-			if f then out[#out + 1] = f end
-		end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do
+		local f = _G["ChatFrame" .. i]
+		if f then out[#out + 1] = f end
 	end
-	if #out == 0 then
-		for i = 1, (NUM_CHAT_WINDOWS or 10) do
-			local f = _G["ChatFrame" .. i]
-			if f then out[#out + 1] = f end
-		end
-	end
+	chatFramesCache = out
 	return out
 end
 
@@ -492,8 +503,12 @@ local function CreatePeek()
 	peek:SetPoint("BOTTOMLEFT", cf, "BOTTOMLEFT", 0, 0)
 	peek:SetPoint("TOPRIGHT", cf, "TOPRIGHT", 0, 0)
 	peek.pool = {}
-	peek:SetScript("OnUpdate", function()
+	local pacc = 0
+	peek:SetScript("OnUpdate", function(_, e)
 		if #lines == 0 then return end
+		pacc = pacc + e
+		if pacc < 0.05 then return end
+		pacc = 0
 		local now, changed = GetTime(), false
 		for i = #lines, 1, -1 do
 			local ln = lines[i]
@@ -622,12 +637,17 @@ local function Typing()
 	return eb and eb.HasFocus and eb:HasFocus() or false
 end
 
+local function CheckAnyMenu()
+	local Menu = rawget(_G, "Menu")
+	local mgr = Menu and Menu.GetManager and Menu.GetManager()
+	return mgr and mgr:IsAnyMenuOpen() or false
+end
+
 local function MenuOpen()
 	local d = rawget(_G, "DropDownList1")
 	if d and d:IsShown() then return true end
-	local Menu = rawget(_G, "Menu")
-	if Menu and Menu.GetManager then
-		local ok, any = pcall(function() return Menu.GetManager():IsAnyMenuOpen() end)
+	if rawget(_G, "Menu") then
+		local ok, any = pcall(CheckAnyMenu)
 		if ok and any then return true end
 	end
 	return false
@@ -672,7 +692,7 @@ function CH.Tick()
 end
 driver:SetScript("OnUpdate", function(_, el)
 	acc = acc + el
-	if acc < 0.05 then return end
+	if acc < 0.1 then return end
 	acc = 0
 	CH.Tick()
 end)
@@ -779,11 +799,16 @@ local function Lower(s)
 	return (s:gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end))
 end
 
+local shortNameCache = {}
 function CH.ShortName(s)
+	local cached = shortNameCache[s]
+	if cached ~= nil then return cached or nil end
 	local base = s:match("^%d+%.%s*(.-)%s+%-%s+.+$") or s:match("^%d+%.%s*(.+)$")
-	if not base or base == "" then return nil end
+	if not base or base == "" then shortNameCache[s] = false; return nil end
 	local low = Lower(base)
-	return SHORT[low] or SHORT[(low:gsub("%s", ""))] or base
+	local res = SHORT[low] or SHORT[(low:gsub("%s", ""))] or base
+	shortNameCache[s] = res
+	return res
 end
 
 -- encurta o nome do canal só na hora de desenhar a linha (AddMessage), nunca no
@@ -791,6 +816,7 @@ end
 -- e descartava a mensagem inteira se arg4 viesse encurtado para "G"/"C".
 function CH.ShortenLine(text)
 	if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) then return text end
+	if not text:find("|Hchannel:", 1, true) then return text end
 	local out = text:gsub("(|Hchannel:[^|]+|h)%[(.-)%](|h)", function(open, name, close)
 		local short = CH.ShortName(name)
 		return short and (open .. "[" .. short .. "]" .. close) or (open .. "[" .. name .. "]" .. close)
@@ -1238,30 +1264,43 @@ function CH.MarkTerms(msg)
 	return changed and table.concat(out) or nil
 end
 
+local filterCache, filterCacheN = {}, 0
 local function TermsFilter(self, event, msg, ...)
 	local d = NS.db and NS.db.chat
 	if not d or CH.TioUILoaded() then return false end
 	if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return false end
+	local lineID = select(10, ...)
+	local cid = (type(lineID) == "number" and not (issecretvalue and issecretvalue(lineID))) and lineID or nil
+	if cid and filterCache[cid] ~= nil then
+		local cached = filterCache[cid]
+		if cached == false then return false end
+		return false, cached, ...
+	end
 	-- caderno do chat (sem o nome de quem escreveu)
 	if d.notebook and NS.Lang then
 		local me = event == "CHAT_MSG_WHISPER_INFORM" or IsMe((select(1, ...)))
-		pcall(NS.Lang.Record, event, msg, (select(10, ...)), me, (select(3, ...)))
+		pcall(NS.Lang.Record, event, msg, lineID, me, (select(3, ...)))
 	end
 	-- outra língua: a frase toda vira um link invisível (mesma cor; passar o
 	-- mouse em qualquer palavra mostra a tradução) e a etiqueta [EN]/[ES] no
 	-- fim. Não nas suas mensagens.
+	local out = msg
 	if d.gloss and NS.Lang and event ~= "CHAT_MSG_WHISPER_INFORM" and not IsMe((select(1, ...))) then
-		local ok, tag = pcall(NS.Lang.Tag, msg, (select(10, ...)))
+		local ok, tag = pcall(NS.Lang.Tag, msg, lineID)
 		local id = ok and type(tag) == "string" and tag:match("addon:engenhoca:tr:([^|]+)|h")
 		if id then
 			local okW, wrapped = pcall(CH.WrapTranslate, msg, id)
-			return false, (okW and wrapped or msg) .. tag, ...
+			out = (okW and wrapped or msg) .. tag
 		end
 	end
-	local out = msg
-	if d.terms then
+	if out == msg and d.terms then
 		local ok, marked = pcall(CH.MarkTerms, msg)
 		if ok and marked then out = marked end
+	end
+	if cid then
+		filterCacheN = filterCacheN + 1
+		if filterCacheN > 128 then filterCache, filterCacheN = {}, 1 end
+		filterCache[cid] = (out ~= msg) and out or false
 	end
 	if out ~= msg then return false, out, ... end
 	return false

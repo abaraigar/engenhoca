@@ -133,7 +133,15 @@ local function D() return NS.db.cooldowns end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
 
 local function CharKey()
-	return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+	if not CD._charKey then
+		local n, r = UnitName("player"), GetRealmName and GetRealmName()
+		if n and n ~= "" and n ~= "Unknown" and r and r ~= "" then
+			CD._charKey = n .. "-" .. r
+		else
+			return (n or "?") .. "-" .. (r or "?")
+		end
+	end
+	return CD._charKey
 end
 
 -- Por especialização (árvore de talentos): as habilidades escolhidas, as
@@ -206,8 +214,10 @@ function CD.SpecTable(root, keys)
 	if CD.CurrentSpec then spec, _, pkey = CD.CurrentSpec() end
 	local tag = pkey or (spec and tostring(spec)) or nil
 	if not tag then return root end
-	if type(root.specs) ~= "table" then root.specs = {} end
+	local cache = CD._specTabCache
 	local skey = CharKey() .. "#" .. tag
+	if cache and cache.skey == skey and cache[root] then return cache[root] end
+	if type(root.specs) ~= "table" then root.specs = {} end
 	local t = root.specs[skey]
 	if type(t) ~= "table" then
 		t = {}
@@ -220,6 +230,8 @@ function CD.SpecTable(root, keys)
 			if t[k] == nil and root[k] ~= nil then t[k] = Copy(root[k]) end
 		end
 	end
+	if not cache or cache.skey ~= skey then cache = { skey = skey }; CD._specTabCache = cache end
+	cache[root] = t
 	return t
 end
 
@@ -534,8 +546,10 @@ local function RunSegs(g, t, lv)
 end
 
 function CD.SizeGlow(g, w)
-	g.w = w
 	local lv, look = Level(), Look()
+	if g._sw == w and g._slook == look and g._slv == lv then return end
+	g._sw, g._slook, g._slv = w, look, lv
+	g.w = w
 	local game, run = look == "game", look == "run"
 	g.ring:SetSize(w * lv.ring, w * lv.ring)
 	g.ring:SetShown(look == "pulse" or (run and lv.halo == true))
@@ -627,8 +641,10 @@ local function Overlay(btn)
 	o.ready:SetAllPoints()
 	o.g = CD.MakeGlow(o.ready, GOLD)
 	o.ring = o.g.ring
-	-- brilho do proc/DoT (só aparece quando a habilidade está pronta, fora de recarga)
-	o.auraGate = CreateFrame("Frame", nil, o)
+	-- brilho do proc/DoT (só aparece se tiver recurso para usar e estiver fora de recarga)
+	o.auraUse = CreateFrame("Frame", nil, o)
+	o.auraUse:SetAllPoints()
+	o.auraGate = CreateFrame("Frame", nil, o.auraUse)
 	o.auraGate:SetAllPoints()
 	o.aura = CreateFrame("Frame", nil, o.auraGate)
 	o.aura:SetAllPoints()
@@ -663,16 +679,32 @@ local function SpellUsable(id)
 end
 CD.SpellUsable = SpellUsable
 
--- o brilho de "pronta" só acende se der para usar (o jogo resolve se vier secreto)
+local function ApplyBoolAlpha(frame, val)
+	if not frame then return end
+	if val == nil then
+		frame:SetAlpha(1)
+	elseif IsSecret(val) then
+		if not pcall(frame.SetAlphaFromBoolean, frame, val, 1, 0) then frame:SetAlpha(1) end
+	else
+		frame:SetAlpha(val and 1 or 0)
+	end
+end
+
+-- o brilho de "pronta", procs/DoTs e lembretes só acendem se houver recurso para usar
+-- (mana, fúria, energia, postura... o jogo resolve sozinho se vier secreto)
 local function UsablePaint(o)
 	if not o.usable then return end
 	local u = SpellUsable(o.spell)
-	if u == nil then
-		o.usable:SetAlpha(1)
-	elseif IsSecret(u) then
-		if not pcall(o.usable.SetAlphaFromBoolean, o.usable, u, 1, 0) then o.usable:SetAlpha(1) end
-	else
-		o.usable:SetAlpha(u and 1 or 0)
+	local testing = GetTime() < auraTestUntil
+	ApplyBoolAlpha(o.usable, u)
+	ApplyBoolAlpha(o.auraUse, testing and true or u)
+	ApplyBoolAlpha(o.remUse, testing and true or u)
+	if o.bar and o.btn and o.btn.artUse then
+		if o.onlyLit and not o.native then
+			ApplyBoolAlpha(o.btn.artUse, testing and true or u)
+		else
+			o.btn.artUse:SetAlpha(1)
+		end
 	end
 end
 CD.UsablePaint = UsablePaint
@@ -1573,11 +1605,13 @@ local SHAMAN_TOTEMS = {
 local function TotemNames()
 	local _, class = UnitClass("player")
 	if class ~= "SHAMAN" then return nil end
-	local by = {}
+	if CD._totemNames then return CD._totemNames end
+	local by, nCount = {}, 0
 	for _, sid in ipairs(SHAMAN_TOTEMS) do
 		local n = SpellName(sid)
-		if n then by[n] = sid end
+		if n then by[n] = sid; nCount = nCount + 1 end
 	end
+	if nCount == #SHAMAN_TOTEMS then CD._totemNames = by end
 	return by
 end
 local function IsTotemSpell(id)
@@ -1758,9 +1792,12 @@ local function RemindPaint(o)
 	local has, unit
 	if GetTime() < auraTestUntil then has, unit = false, "player" else has, unit = CD.HasBuff(o.spell) end
 	if not o.rem then
-		o.rem = CreateFrame("Frame", nil, o)
+		o.remUse = CreateFrame("Frame", nil, o)
+		o.remUse:SetAllPoints()
+		o.rem = CreateFrame("Frame", nil, o.remUse)
 		o.rem:SetAllPoints()
 		o.rg = CD.MakeGlow(o.rem, ORANGE)
+		UsablePaint(o)
 	end
 	CD.SizeGlow(o.rg, o.btn:GetWidth() or 36)
 	o.rem:SetShown(has == false)
@@ -1856,26 +1893,29 @@ local function MapOne(b, d, chosen, now)
 		local o = overlays[b]
 		if want then
 			o = o or Overlay(b)
-			o:SetFrameStrata(b:GetFrameStrata())
-			o:SetFrameLevel(b:GetFrameLevel() + 10)
 			local w = b:GetWidth() or 36
-			CD.SizeGlow(o.g, w)
-			CD.SizeGlow(o.ag, w)
 			local changed = o.spell ~= id or o.picked ~= picked or o.rule ~= rule
-			o.picked, o.rule = picked, rule
-			if rule then CD.ColorGlow(o.ag, rule.kind == "missing" and ORANGE or BLUE) end
-			o.spell = id
-			o.onlyLit = o.bar and rule ~= nil and not picked and BarCfg().procs == "lit"
-			UseNative(o, rule, w, o.onlyLit)
-			if changed then
+			local onlyLit = o.bar and rule ~= nil and not picked and BarCfg().procs == "lit"
+			if changed or o._lastW ~= w or o._lastOnlyLit ~= onlyLit then
+				o:SetFrameStrata(b:GetFrameStrata())
+				o:SetFrameLevel(b:GetFrameLevel() + 10)
+				CD.SizeGlow(o.g, w)
+				CD.SizeGlow(o.ag, w)
+				o.picked, o.rule, o.spell, o.onlyLit = picked, rule, id, onlyLit
+				o._lastW, o._lastOnlyLit = w, onlyLit
+				if rule then CD.ColorGlow(o.ag, rule.kind == "missing" and ORANGE or BLUE) end
+				UseNative(o, rule, w, o.onlyLit)
 				Paint(o)
 				AuraPaint(o)
+			else
+				CD.SizeGlow(o.g, w)
+				CD.SizeGlow(o.ag, w)
 			end
 			o.glow:SetShown(picked and (GlowOn() or now < testUntil))
 			o.aura:SetShown(rule ~= nil)
 			o:Show()
 		elseif o then
-			o.spell, o.picked, o.rule = nil, nil, nil
+			o.spell, o.picked, o.rule, o._lastW = nil, nil, nil, nil
 			o:Hide()
 		end
 end
@@ -1891,26 +1931,31 @@ end
 CD.Map = Map
 
 function CD.Refresh()
-	for _, o in pairs(overlays) do o.spell = nil end
+	for _, o in pairs(overlays) do o.spell = nil; o._lastW = nil end
 	if CD.LayoutBar then CD.LayoutBar() else Map() end
 	if CD.ArtLayout then CD.ArtLayout() end
 	if NS.Cut and NS.Cut.Update then pcall(NS.Cut.Update, false) end
 end
 
--- pulso do brilho e conferência das barras (4 vezes por segundo)
+-- pulso do brilho (~30 fps) e conferência periódica das barras
 local driver = CreateFrame("Frame")
-local acc, t = 0, 0
+local acc, pacc, macc, t = 0, 0, 0, 0
 driver:SetScript("OnUpdate", function(_, e)
 	t = t + e
-	for _, o in pairs(overlays) do
-		if o:IsShown() then
-			CD.PulseGlow(o.g, t)
-			CD.PulseGlow(o.ag, t)
-			if o.rg and o.rem:IsShown() then CD.PulseGlow(o.rg, t) end
+	pacc = pacc + e
+	if pacc >= 0.033 then
+		pacc = 0
+		for _, o in pairs(overlays) do
+			if o:IsShown() then
+				if o.glow:IsShown() then CD.PulseGlow(o.g, t) end
+				if o.aura:IsShown() and not o.native then CD.PulseGlow(o.ag, t) end
+				if o.rg and o.rem and o.rem:IsShown() then CD.PulseGlow(o.rg, t) end
+			end
 		end
 	end
 	acc = acc + e
-	if acc < 0.25 or not NS.db then return end
+	if acc < 0.5 or not NS.db then return end
+	macc = macc + acc
 	acc = 0
 	-- a árvore de talentos apareceu (o jogo só diz uns instantes depois de
 	-- entrar) ou mudou: refaz a barra e os desenhos com as escolhas dela
@@ -1924,7 +1969,10 @@ driver:SetScript("OnUpdate", function(_, e)
 			if NS.Refresh then NS.Refresh() end
 		end
 	end
-	Map()
+	if macc >= 2.0 then
+		macc = 0
+		Map()
+	end
 	-- a recarga acaba sem aviso do jogo: confere de novo (acende o brilho)
 	local now = GetTime()
 	for _, o in pairs(overlays) do
@@ -1937,8 +1985,9 @@ driver:SetScript("OnUpdate", function(_, e)
 end)
 
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "ACTIONBAR_UPDATE_COOLDOWN",
-	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ACTIONBAR_SLOT_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "SPELL_UPDATE_USABLE", "ACTIONBAR_UPDATE_COOLDOWN",
+	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ACTIONBAR_SLOT_CHANGED", "PLAYER_ENTERING_WORLD",
+	"ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_SHAPESHIFT_FORM", "SPELLS_CHANGED" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 if not pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player", "target") then pcall(ev.RegisterEvent, ev, "UNIT_AURA") end
@@ -1991,20 +2040,32 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		if not inCombat and CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
 		return
 	end
-	if event == "PLAYER_REGEN_DISABLED" then
-		inCombat = true
-	elseif event == "PLAYER_REGEN_ENABLED" then
-		inCombat = false
-		if CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
-	elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+	if event == "SPELL_UPDATE_USABLE" then
+		for _, o in pairs(overlays) do
+			if o:IsShown() then UsablePaint(o) end
+		end
+		return
+	end
+	if event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "UPDATE_SHAPESHIFT_FORM" then
+		Map()
+		return
+	end
+	if event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then
 		inCombat = InCombatLockdown and InCombatLockdown() or false
 		CD.Refresh()
 		return
 	end
+	local combatFlip = false
+	if event == "PLAYER_REGEN_DISABLED" then
+		inCombat, combatFlip = true, true
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		inCombat, combatFlip = false, true
+		if CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
+	end
 	for _, o in pairs(overlays) do
 		if o:IsShown() then Paint(o) end
 	end
-	Map()
+	if combatFlip then Map() end
 end)
 
 -- botão de teste: 5 s de recarga de mentira e o brilho aceso nos escolhidos
@@ -2037,7 +2098,9 @@ function CD.AuraTest()
 	for _, o in pairs(overlays) do
 		if o:IsShown() and o.rule then
 			n = n + 1
+			if o.auraUse then o.auraUse:SetAlpha(1) end
 			if o.auraGate then o.auraGate:SetAlpha(1) end
+			if o.bar and o.onlyLit and not o.native and o.btn.artUse then o.btn.artUse:SetAlpha(1) end
 			if o.bar and o.onlyLit and not o.native and o.btn.art then o.btn.art:SetAlpha(1) end
 			o.aura:SetAlpha(1)
 			NS.Ping(o)
@@ -2504,6 +2567,7 @@ do
 	end
 	function CD.ResetSpec()
 		CD._specCache = nil
+		CD._specTabCache = nil
 		if NS.Upgrades and NS.Upgrades.ResetTree then pcall(NS.Upgrades.ResetTree) end
 	end
 	function CD.CurrentSpec()
@@ -3121,7 +3185,9 @@ local function BarButton(i)
 	-- camada do alcance: tudo que se vê do botão fica dentro dela
 	b.vis = CreateFrame("Frame", nil, b)
 	b.vis:SetAllPoints()
-	b.art = CreateFrame("Frame", nil, b.vis)
+	b.artUse = CreateFrame("Frame", nil, b.vis)
+	b.artUse:SetAllPoints()
+	b.art = CreateFrame("Frame", nil, b.artUse)
 	b.art:SetAllPoints()
 	UI.Box(b.art, { 0, 0, 0, 1 }, { 0, 0, 0, 1 })
 	b.icon = b.art:CreateTexture(nil, "ARTWORK")

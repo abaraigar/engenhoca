@@ -1844,7 +1844,11 @@ function T.QuestGuide(pc, px, py, gc, gx, gy, label)
 		local tx, ty = leg.to.x, leg.to.y
 		if leg.how and leg.how.path then
 			local x, y, off = PathTarget(leg, px, py)
-			if off and off > OFF_PATH then qg.at = -math.huge else tx, ty = x, y end
+			if off and off > OFF_PATH then
+				if now - (qg.at or 0) >= 4 then qg.at = 0 end
+			else
+				tx, ty = x, y
+			end
 		end
 		return { x = tx, y = ty, dist = Dist(px, py, leg.to.x, leg.to.y), text = StepText(leg),
 			eta = TimeLeft(legs, qg.i, pc, px, py) }
@@ -2394,7 +2398,8 @@ end
 
 frame:SetScript("OnUpdate", function(_, elapsed)
 	tick = tick + elapsed
-	if tick < 0.25 then return end
+	local step = (route or flight or ride) and 0.25 or 1.0
+	if tick < step then return end
 	tick = 0
 	local now = GetTime and GetTime() or 0
 	local pc, px, py = PlayerWorld()

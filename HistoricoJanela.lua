@@ -858,7 +858,7 @@ function HW.BuildRecords(parent)
 	head.sub:SetPoint("LEFT", head.title, "RIGHT", 8, 0)
 	head.sub:Hide() -- (o que conta virou a escolha ao lado e a dica dela)
 	-- a média da masmorra vem primeiro (a principal); a melhor luta é o pico
-	head.modes = UI.Chips(head, 110, 2, 150, { { "run", L.HW_R_M_RUN }, { "fight", L.HW_R_M_FIGHT } },
+	head.modes = UI.Chips(head, 96, 2, 126, { { "run", L.HW_R_M_RUN }, { "fight", L.HW_R_M_FIGHT } },
 		function() return state.rmode or "run" end, function(v) state.rmode = v; state.record = nil; HW.Paint() end)
 	for i, ch in ipairs(head.modes) do
 		ch:SetHeight(22)
@@ -868,6 +868,22 @@ function HW.BuildRecords(parent)
 			GameTooltip:AddLine(i == 2 and L.HW_R_M_FIGHT_TT or string.format(L.HW_R_M_RUN_TT, RUN_MIN_DUR / 60), 0.9, 0.9, 0.9, true)
 			GameTooltip:AddLine(" ")
 			GameTooltip:AddLine(string.format(L.HW_R_FROM, NS.Historico and NS.Historico.REC_MIN_DUR or 20), 0.6, 0.6, 0.6, true)
+			GameTooltip:Show()
+		end)
+		ch:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	end
+	-- critério da aba Tanque: Aggro % (padrão) | DPS | Dano/s
+	local tkTips = { L.HW_R_TK_AGGRO_TT, L.HW_R_TK_DPS_TT, L.HW_R_TK_TAKEN_TT }
+	local tkTitles = { L.HW_R_TK_AGGRO, L.HW_R_TK_DPS, L.HW_R_TK_TAKEN }
+	head.tankBy = UI.Chips(head, 368, 2, 64, {
+		{ "aggro", L.HW_R_TK_AGGRO }, { "dps", L.HW_R_TK_DPS }, { "taken", L.HW_R_TK_TAKEN },
+	}, function() return state.tankBy or "aggro" end, function(v) state.tankBy = v; state.record = nil; HW.Paint() end)
+	for i, ch in ipairs(head.tankBy) do
+		ch:SetHeight(22)
+		ch:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(tkTitles[i], 1, 0.82, 0.2)
+			GameTooltip:AddLine(tkTips[i], 0.9, 0.9, 0.9, true)
 			GameTooltip:Show()
 		end)
 		ch:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2187,7 +2203,8 @@ local function RecTip(self)
 	local e = self.e
 	if not e then return end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-	GameTooltip:SetText(Dec(e.v) .. " " .. (self.unitText or ""), 1, 0.82, 0.2)
+	local valStr = (self.metric == "tank" and (self.tankBy or "aggro") == "aggro") and (Dec(e.v) .. "%") or Dec(e.v)
+	GameTooltip:SetText(valStr .. " " .. (self.unitText or ""), 1, 0.82, 0.2)
 	GameTooltip:AddLine(Named(e.who, e.class), 1, 1, 1)
 	local spec = HW.SpecOf(e)
 	if spec then GameTooltip:AddDoubleLine(L.HW_R_TIP_SPEC, spec, 0.7, 0.7, 0.7, 1, 1, 1) end
@@ -2195,7 +2212,23 @@ local function RecTip(self)
 	if e.dungeon then GameTooltip:AddDoubleLine(L.HW_R_TIP_WHERE, e.dungeon .. ((e.diff and e.diff ~= "") and (" (" .. e.diff .. ")") or ""), 0.7, 0.7, 0.7, 1, 1, 1) end
 	GameTooltip:AddDoubleLine(L.HW_R_TIP_WHEN, When(e.at), 0.7, 0.7, 0.7, 1, 1, 1)
 	GameTooltip:AddDoubleLine(L.HW_R_TIP_DUR, Dur(e.dur), 0.7, 0.7, 0.7, 1, 1, 1)
-	if e.total then
+	if self.metric == "tank" then
+		if e.aggro then
+			GameTooltip:AddDoubleLine(L.HW_R_TK_TIP_AGGRO, string.format(L.HW_R_TIP_SHARE, math.floor(e.aggro + 0.5))
+				.. "  |cff9a8f7a(" .. Compact(e.total or 0) .. " / " .. Compact(e.allTaken or 0) .. ")|r", 0.7, 0.7, 0.7, 0.45, 0.85, 1)
+		end
+		if e.takenPs then
+			GameTooltip:AddDoubleLine(L.HW_R_TK_TIP_DTPS, Dec(e.takenPs) .. " " .. L.HW_R_TANK_UNIT, 0.7, 0.7, 0.7, 1, 1, 1)
+		end
+		if e.tankDps and e.tankDps > 0 then
+			GameTooltip:AddDoubleLine(L.HW_R_TK_TIP_DPS, Dec(e.tankDps) .. " DPS  |cff9a8f7a(" .. Compact(e.tankDmg or 0) .. ")|r", 0.7, 0.7, 0.7, 1, 0.85, 0.4)
+		end
+		local d = e.deaths or 0
+		GameTooltip:AddDoubleLine(L.HW_N_DEATHS, tostring(d), 0.7, 0.7, 0.7, d > 0 and 1 or 0.45, d > 0 and 0.4 or 0.9, d > 0 and 0.4 or 0.45)
+		if (e.int or 0) > 0 then
+			GameTooltip:AddDoubleLine(L.HW_N_INT, tostring(e.int), 0.7, 0.7, 0.7, 1, 1, 1)
+		end
+	elseif e.total then
 		local share = e.share and ("  |cff9a8f7a(" .. string.format(L.HW_R_TIP_SHARE, math.floor(e.share * 100 + 0.5)) .. ")|r") or ""
 		GameTooltip:AddDoubleLine(e.isRun and L.HW_R_TIP_TOTAL_RUN or L.HW_R_TIP_TOTAL, Compact(e.total) .. share, 0.7, 0.7, 0.7, 1, 1, 1)
 	end
@@ -2207,7 +2240,7 @@ end
 
 local function OpenRecord(self)
 	if not self.e then return end
-	state.record = { e = self.e, metric = self.metric, rank = self.rank }
+	state.record = { e = self.e, metric = self.metric, rank = self.rank, tankBy = self.tankBy }
 	HW.Paint()
 end
 
@@ -2220,14 +2253,15 @@ local rankCache = {}
 -- tempo de luta somado, como na aba Masmorras; só com 1 min ou mais de luta)
 local RUN_MIN_DUR = 60
 HW.RUN_MIN_DUR = RUN_MIN_DUR
-function HW.Ranking(metric, who, kind, mode)
+function HW.Ranking(metric, who, kind, mode, tankBy)
 	local h = HI()
 	if not (h and h.FightValue) then return {} end
 	mode = mode == "run" and "run" or "fight"
+	tankBy = (metric == "tank") and (tankBy or "aggro") or ""
 	local runs = h.Runs()
 	local nf = 0
 	for _, r in ipairs(runs) do nf = nf + #(r.fights or {}) end
-	local key = table.concat({ metric, who, kind, mode, #runs, nf, tostring(runs[1] and runs[1].start or 0) }, "|")
+	local key = table.concat({ metric, who, kind, mode, tankBy, #runs, nf, tostring(runs[1] and runs[1].start or 0) }, "|")
 	if rankCache.key == key then return rankCache.list end
 	local all = {}
 	if mode == "run" then
@@ -2254,9 +2288,27 @@ function HW.Ranking(metric, who, kind, mode)
 					if who ~= "me" or rp.me then
 						local total = metric == "dps" and t.dmg or (metric == "hps" and t.heal or ((t.who == tank) and t.taken or 0))
 						if total and total > 0 then
-							all[#all + 1] = { v = total / dur, total = total, dur = dur, at = r.start, run = r.start, dungeon = r.name,
-								diff = r.diff, who = t.who, class = t.class or rp.class, spec = t.spec or rp.spec,
-								level = rp.level, me = rp.me, isRun = true, share = sum > 0 and total / sum or nil }
+							local v = total / dur
+							local aggro = (metric == "tank" and allTaken > 0) and (total / allTaken * 100) or nil
+							local tankDps = (metric == "tank") and ((t.dmg or 0) / dur) or nil
+							local okTank = true
+							if metric == "tank" then
+								if tankBy == "aggro" then
+									okTank = (#list >= 2 and aggro ~= nil)
+									v = aggro or 0
+								elseif tankBy == "dps" then
+									okTank = (tankDps or 0) > 0
+									v = tankDps or 0
+								end
+							end
+							if okTank then
+								all[#all + 1] = { v = v, total = total, dur = dur, at = r.start, run = r.start, dungeon = r.name,
+									diff = r.diff, who = t.who, class = t.class or rp.class, spec = t.spec or rp.spec,
+									level = rp.level, me = rp.me, isRun = true, share = sum > 0 and total / sum or nil,
+									aggro = aggro, takenPs = metric == "tank" and (total / dur) or nil,
+									tankDps = tankDps, tankDmg = metric == "tank" and (t.dmg or 0) or nil,
+									deaths = t.deaths or 0, int = t.int or 0, allTaken = allTaken }
+							end
 						end
 					end
 				end
@@ -2268,8 +2320,10 @@ function HW.Ranking(metric, who, kind, mode)
 			local isBoss = f.boss and true or false
 			if kind == "all" or (kind == "boss") == isBoss then
 				-- o total do grupo na luta (para a parte de cada um)
-				local sum = 0
+				local sum, allTaken, nPlayers = 0, 0, 0
 				for _, p in pairs(f.players or {}) do
+					nPlayers = nPlayers + 1
+					allTaken = allTaken + (p.taken or 0)
 					sum = sum + ((metric == "dps" and (p.dmg or 0)) or (metric == "hps" and ((p.heal or 0) + (p.absorb or 0))) or (p.taken or 0))
 				end
 				for k, p in pairs(f.players or {}) do
@@ -2277,16 +2331,39 @@ function HW.Ranking(metric, who, kind, mode)
 					if who ~= "me" or rp.me then
 						local v, total = h.FightValue(f, p, metric, k, rp)
 						if v then
-							all[#all + 1] = { v = v, total = total, dur = f.dur, at = f.at, run = r.start, dungeon = r.name,
-								diff = r.diff, boss = f.boss, who = k, class = p.class or rp.class, spec = p.spec or rp.spec,
-								level = rp.level, me = rp.me, share = sum > 0 and total / sum or nil }
+							local aggro = (metric == "tank" and allTaken > 0) and (total / allTaken * 100) or nil
+							local tankDps = (metric == "tank" and f.dur and f.dur > 0) and ((p.dmg or 0) / f.dur) or nil
+							local okTank = true
+							if metric == "tank" then
+								if tankBy == "aggro" then
+									okTank = (nPlayers >= 2 and aggro ~= nil)
+									v = aggro or 0
+								elseif tankBy == "dps" then
+									okTank = (tankDps or 0) > 0
+									v = tankDps or 0
+								end
+							end
+							if okTank then
+								all[#all + 1] = { v = v, total = total, dur = f.dur, at = f.at, run = r.start, dungeon = r.name,
+									diff = r.diff, boss = f.boss, who = k, class = p.class or rp.class, spec = p.spec or rp.spec,
+									level = rp.level, me = rp.me, share = sum > 0 and total / sum or nil,
+									aggro = aggro, takenPs = metric == "tank" and (total / math.max(1, f.dur or 1)) or nil,
+									tankDps = tankDps, tankDmg = metric == "tank" and (p.dmg or 0) or nil,
+									deaths = p.deaths or 0, int = p.int or 0, allTaken = allTaken }
+							end
 						end
 					end
 				end
 			end
 		end
 	end
-	table.sort(all, function(x, y) return x.v > y.v end)
+	table.sort(all, function(x, y)
+		if metric == "tank" and tankBy == "aggro" and math.abs((x.v or 0) - (y.v or 0)) < 0.05 then
+			if (x.deaths or 0) ~= (y.deaths or 0) then return (x.deaths or 0) < (y.deaths or 0) end
+			return (x.tankDps or 0) > (y.tankDps or 0)
+		end
+		return x.v > y.v
+	end)
 	local out, seen = {}, {}
 	for _, e in ipairs(all) do
 		if who ~= "group" or not seen[e.who] then
@@ -2331,7 +2408,7 @@ local function RankRow(parent)
 	c.crest:SetTexture("Interface\\TargetingFrame\\UI-Classes-Circles")
 	c.unit = UI.Label(c, "", "GameFontHighlightSmall", C.muted)
 	c.unit:SetPoint("RIGHT", -10, 1)
-	c.unit:SetWidth(34)
+	c.unit:SetWidth(46)
 	c.unit:SetJustifyH("LEFT")
 	c.value = c:CreateFontString(nil, "OVERLAY")
 	c.value:SetFont(FONT, 15, "")
@@ -2363,7 +2440,10 @@ local function PaintRecordDetail(rec, sel)
 	end
 	rec.detail:Show()
 	local metric = sel.metric or "dps"
-	local unit = metric == "dps" and "DPS" or (metric == "hps" and "HPS" or L.HW_R_TANK_UNIT)
+	local tankBy = sel.tankBy or state.tankBy or "aggro"
+	local unit = metric == "dps" and "DPS" or (metric == "hps" and "HPS"
+		or (tankBy == "aggro" and L.HW_R_TK_AGGRO_U or (tankBy == "dps" and "DPS" or L.HW_R_TANK_UNIT)))
+	local valFmt = (metric == "tank" and tankBy == "aggro") and (Dec(e.v) .. "%") or Dec(e.v)
 	local parts = { Named(e.who, e.class) }
 	if e.boss then parts[#parts + 1] = e.boss end
 	if e.dungeon then parts[#parts + 1] = e.dungeon .. ((e.diff and e.diff ~= "") and (" (" .. e.diff .. ")") or "") end
@@ -2395,7 +2475,7 @@ local function PaintRecordDetail(rec, sel)
 	local stats, pct, stTitle = snap and snap.stats, true, L.HW_STATS_THEN
 	if not stats then stats, pct, stTitle = GearStats(gear, cls), false, L.HW_ATTR end
 	rec.view.Set({
-		title = string.format(L.HW_R_TITLE, sel.rank or 1, Dec(e.v), unit),
+		title = string.format(L.HW_R_TITLE, sel.rank or 1, valFmt, unit),
 		info = table.concat(parts, "  ·  "),
 		gear = gear, ilvl = ilvl, who = e.who, isMe = isMe, trees = trees,
 		class = cls, race = found and found.race,
@@ -2434,12 +2514,19 @@ function HW.PaintRecords()
 	-- deixa claro que é a melhor LUTA (a aba Masmorras mostra a média da masmorra)
 	rec.head.sub:SetText(((state.who == "group") and L.HW_R_BEST_EACH or L.HW_R_BEST_MINE) .. "  ·  " .. L["HW_R_S_" .. metric:upper()])
 	for _, b in ipairs(rec.head.modes or {}) do b.Update() end
+	for _, b in ipairs(rec.head.tankBy or {}) do
+		b:SetShown(metric == "tank")
+		b.Update()
+	end
 	UI.Gradient(rec.head.accent, "HORIZONTAL", { mc[1], mc[2], mc[3], 0.9 }, { mc[1], mc[2], mc[3], 0.05 })
 	local mode = state.rmode or "run"
+	local tankBy = state.tankBy or "aggro"
 	rec.note:SetText(mode == "run" and string.format(L.HW_R_NOTE_RUN, RUN_MIN_DUR / 60)
 		or string.format(L.HW_R_NOTE_FIGHT, NS.Historico and NS.Historico.REC_MIN_DUR or 20))
-	local list = HW.Ranking(metric, state.who or "group", state.rkind or "all", mode)
-	local unitText = METRIC[metric].unit or L.HW_R_TANK_UNIT
+	local list = HW.Ranking(metric, state.who or "group", state.rkind or "all", mode, tankBy)
+	local unitText = metric == "tank"
+		and (tankBy == "aggro" and L.HW_R_TK_AGGRO_U or (tankBy == "dps" and "DPS" or L.HW_R_TANK_UNIT))
+		or (METRIC[metric].unit or L.HW_R_TANK_UNIT)
 	local top = list[1] and list[1].v or 0
 	local _, myClass = UnitClass("player")
 	local w = rec:GetWidth()
@@ -2455,7 +2542,7 @@ function HW.PaintRecords()
 		local e = list[i]
 		r:SetShown(e ~= nil)
 		if e then
-			r.e, r.metric, r.rank, r.unitText = e, metric, i, unitText
+			r.e, r.metric, r.rank, r.unitText, r.tankBy = e, metric, i, unitText, tankBy
 			r.medal.Set(i)
 			local cls = e.class or (e.me and myClass)
 			local tc = cls and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[cls]
@@ -2463,20 +2550,34 @@ function HW.PaintRecords()
 			if tc then r.crest:SetTexCoord(tc[1], tc[2], tc[3], tc[4]) end
 			local place = e.dungeon or "?"
 			local spec = HW.SpecOf(e)
+			local tail
+			if metric == "tank" then
+				local d = e.deaths or 0
+				local dStr = d == 0 and ("|cff73d973" .. L.HW_R_TK_DEATHS0 .. "|r") or ("|cffff6666" .. string.format(L.HW_R_TK_DEATHS, d) .. "|r")
+				local mid = tankBy == "aggro"
+					and (Dec(e.takenPs or 0) .. " " .. L.HW_R_TANK_UNIT .. "  ·  " .. Dec(e.tankDps or 0) .. " DPS")
+					or (tankBy == "dps"
+						and (math.floor((e.aggro or 0) + 0.5) .. "% " .. L.HW_R_TK_AGGRO_U .. "  ·  " .. Dec(e.takenPs or 0) .. " " .. L.HW_R_TANK_UNIT)
+						or (math.floor((e.aggro or 0) + 0.5) .. "% " .. L.HW_R_TK_AGGRO_U .. "  ·  " .. Dec(e.tankDps or 0) .. " DPS"))
+				tail = mid .. "  ·  " .. dStr
+			else
+				tail = string.format(L.HW_R_IN, Compact(e.total or 0), Dur(e.dur))
+			end
 			if state.who == "group" then
 				-- nome e, em cinza, a especialização ("Buggsy Bugshot · Sobrevivência")
 				local nm = e.me and Named(L.HW_YOU_CAP, cls) or Named(e.who, e.class)
 				r.who:SetText(nm .. (spec and ("  |cff8f8678·  " .. spec .. "|r") or ""))
-				r.where:SetText((e.boss and (e.boss .. "  ·  ") or "") .. place .. "  ·  " .. When(e.at) .. "  ·  " .. string.format(L.HW_R_IN, Compact(e.total or 0), Dur(e.dur)))
+				r.where:SetText((e.boss and (e.boss .. "  ·  ") or "") .. place .. "  ·  " .. When(e.at) .. "  ·  " .. tail)
 			else
 				-- as suas: o que você enfrentou em destaque; a especialização abre a 2ª linha
 				r.who:SetText(e.boss or place)
-				r.where:SetText((spec and (spec .. "  ·  ") or "") .. (e.boss and (place .. "  ·  ") or "") .. When(e.at) .. "  ·  " .. string.format(L.HW_R_IN, Compact(e.total or 0), Dur(e.dur)))
+				r.where:SetText((spec and (spec .. "  ·  ") or "") .. (e.boss and (place .. "  ·  ") or "") .. When(e.at) .. "  ·  " .. tail)
 			end
-			r.value:SetText(Dec(e.v))
+			r.value:SetText((metric == "tank" and tankBy == "aggro") and (Dec(e.v) .. "%") or Dec(e.v))
 			r.unit:SetText(unitText)
+			local barRatio = (metric == "tank" and tankBy == "aggro") and math.min(1, (e.v or 0) / 100) or (top > 0 and math.min(1, e.v / top) or 0)
 			r.bar:SetColorTexture(mc[1], mc[2], mc[3], 0.75)
-			r.bar:SetWidth(math.max(2, (w - 2) * (top > 0 and math.min(1, e.v / top) or 0)))
+			r.bar:SetWidth(math.max(2, (w - 2) * barRatio))
 			-- o 1º lugar brilha na cor da categoria
 			if i == 1 then
 				UI.Gradient(r.glow, "HORIZONTAL", { mc[1], mc[2], mc[3], 0.22 }, { mc[1], mc[2], mc[3], 0.0 })

@@ -47,10 +47,10 @@ LG.DICT, LG.MARK = DICT, MARK
 local UPPER = { ["Á"] = "á", ["É"] = "é", ["Í"] = "í", ["Ó"] = "ó", ["Ú"] = "ú", ["Ñ"] = "ñ", ["Ã"] = "ã", ["Õ"] = "õ",
 	["Â"] = "â", ["Ê"] = "ê", ["Ô"] = "ô", ["Ç"] = "ç", ["À"] = "à", ["Ü"] = "ü" }
 local function Lower(s)
-	-- só A-Z (string.lower pode estragar os bytes das letras com acento)
-	s = s:gsub("[A-Z]", function(c) return string.char(c:byte() + 32) end)
-	for u, l in pairs(UPPER) do s = s:gsub(u, l) end
-	return s
+	-- só A-Z quando não há acentos (caminho rápido em C)
+	if not s:find("[\128-\255]") then return s:lower() end
+	s = s:gsub("[A-Z]", string.lower)
+	return (s:gsub("\195[\128-\191]", UPPER))
 end
 
 -- texto limpo: sem cores, links (fica o nome do item), ícones
@@ -108,9 +108,12 @@ function LG.Detect(msg)
 	local sc = { en = 0, es = 0, pt = 0 }
 	for _, w in ipairs(words) do
 		-- palavra de mais de uma língua ("no", "a"): não conta para nenhuma
-		local n = (MARK.en[w] and 1 or 0) + (MARK.es[w] and 1 or 0) + (MARK.pt[w] and 1 or 0)
-		for _, k in ipairs({ "en", "es", "pt" }) do
-			if MARK[k][w] and n == 1 and not NEUTRAL[w] then sc[k] = sc[k] + 1 end
+		local me, ms, mp = MARK.en[w], MARK.es[w], MARK.pt[w]
+		local n = (me and 1 or 0) + (ms and 1 or 0) + (mp and 1 or 0)
+		if n == 1 and not NEUTRAL[w] then
+			if me then sc.en = sc.en + 1
+			elseif ms then sc.es = sc.es + 1
+			elseif mp then sc.pt = sc.pt + 1 end
 		end
 		if not MARK.pt[w] and LG.IsLaugh and LG.IsLaugh(w) then sc.pt = sc.pt + 1 end
 		-- palavra comprida que só existe em português ("conversando", "colocou", "entregando")
@@ -153,12 +156,19 @@ local function First(g) return (g:match("^([^/]+)") or g) end
 -- primeira vez que a tradução precisa dele; o feito à mão vem sempre antes.
 -- Direções: pt_en, pt_es (o que você escreve), en_pt, es_pt (o que chega).
 local BIG = {}
+local function ParseBig(s)
+	local t = {}
+	for k, v in s:gmatch("([^;=\n]+)=([^;\n]+)") do
+		t[k] = v
+	end
+	return t
+end
 local function Big(dir, key)
 	if not key or key == "" then return nil end
 	local t = BIG[dir]
 	if not t then
 		local src = NS.LangBig and NS.LangBig[dir]
-		t = type(src) == "string" and Parse(src) or {}
+		t = type(src) == "string" and ParseBig(src) or {}
 		BIG[dir] = t
 		if NS.LangBig then NS.LangBig[dir] = nil end -- (o texto já virou tabela)
 	end
@@ -876,18 +886,23 @@ end
 -- Palavras que o dicionário ainda não tem (só a palavra e a contagem)
 ------------------------------------------------------------------------
 local MAX_UNKNOWN = 1500
+local unknownCount = {}
 function LG.NoteUnknown(lang, words)
 	if not (NS.db and NS.db.chat and NS.db.chat.learn) then return end
 	local d = NS.db.chat
 	d.unknown = type(d.unknown) == "table" and d.unknown or {}
 	local t = d.unknown[lang] or {}
 	d.unknown[lang] = t
-	local n = 0
-	for _ in pairs(t) do n = n + 1 end
+	local n = unknownCount[lang]
+	if n == nil then
+		n = 0
+		for _ in pairs(t) do n = n + 1 end
+	end
 	for _, w in ipairs(words) do
 		if t[w] then t[w] = t[w] + 1
 		elseif n < MAX_UNKNOWN and #w <= 20 then t[w] = 1; n = n + 1 end
 	end
+	unknownCount[lang] = n
 end
 function LG.UnknownCount()
 	local u = NS.db and NS.db.chat and NS.db.chat.unknown
@@ -920,7 +935,29 @@ local function Push(e)
 	local log = Log()
 	if not log then return end
 	log[#log + 1] = e
-	while #log > LOG_MAX do table.remove(log, 1) end
+	-- corta em lote (evita deslocar 5000 itens a cada linha de chat na cidade)
+	if #log > LOG_MAX + 250 then
+		local cut = #log - LOG_MAX
+		local fresh = {}
+		for i = cut + 1, #log do fresh[i - cut] = log[i] end
+		NS.db.chat.log = fresh
+	end
+end
+local detectByID, detectByIDN = {}, 0
+local function DetectCached(msg, lineID, reader)
+	local id = (Plain(lineID) and type(lineID) == "number") and lineID or nil
+	local ckey = id and ((reader or "pt") .. ":" .. id) or nil
+	if ckey and detectByID[ckey] ~= nil then
+		return detectByID[ckey] or nil
+	end
+	local lang
+	if reader == "pt" or not reader then lang = LG.Detect(msg) else lang = LG.DetectPT(msg) end
+	if ckey then
+		detectByIDN = detectByIDN + 1
+		if detectByIDN > 256 then detectByID, detectByIDN = {}, 1 end
+		detectByID[ckey] = lang or false
+	end
+	return lang
 end
 -- uma mensagem que chegou (o filtro roda uma vez por janela de chat: guarda uma vez)
 function LG.Record(event, msg, lineID, isMe, channel)
@@ -934,15 +971,16 @@ function LG.Record(event, msg, lineID, isMe, channel)
 		if loggedN > 800 then logged, loggedN = { [id] = true }, 1 end
 	end
 	local text = Clean(msg)
-	if text:gsub("[ \t\r\n]", "") == "" then return end
+	if not text:find("%S") then return end
 	local kind = KIND[event] or event
 	if event == "CHAT_MSG_CHANNEL" and type(channel) == "string" and Plain(channel) then
 		kind = (channel:match("^%d+%.[ \t\r\n]*(.-)[ \t\r\n]+%-") or channel:match("^%d+%.[ \t\r\n]*(.+)$") or channel)
 	end
 	if isMe then kind = "eu (" .. kind .. ")" end
-	local lang = LG.Detect(text)
+	local lang = DetectCached(text, id, "pt")
 	local e = { d = time and time() or 0, c = kind, l = lang or "?", m = text }
-	if lang then
+	-- não traduz em massa mensagens de canal (Comércio/Geral): só quando é conversa direta ou passar o mouse
+	if lang and event ~= "CHAT_MSG_CHANNEL" then
 		local ok, sentence = pcall(LG.Gloss, text, lang)
 		if ok and sentence then e.g = (sentence:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
 	end
@@ -1015,19 +1053,14 @@ end
 function LG.Tag(msg, lineID)
 	if not (NS.db and NS.db.chat and NS.db.chat.gloss) then return nil end
 	local reader = LG.Reader()
-	local lang
-	if reader == "pt" then lang = LG.Detect(msg) else lang = LG.DetectPT(msg) end
-	if not lang then return nil end
 	local id = (Plain(lineID) and type(lineID) == "number") and lineID or nil
+	local lang = DetectCached(msg, id, reader)
+	if not lang then return nil end
 	if not id then seq = seq + 1; id = "s" .. seq end
 	if not store[id] then
 		store[id] = { m = msg, l = lang }
 		order[#order + 1] = id
 		if #order > 200 then store[table.remove(order, 1)] = nil end
-		if reader == "pt" then
-			local _, _, unknown = LG.Gloss(msg, lang)
-			pcall(LG.NoteUnknown, lang, unknown)
-		end
 	end
 	return " |cff7fb2ff|Haddon:engenhoca:tr:" .. id .. "|h[" .. lang:upper() .. "]|h|r"
 end
@@ -1054,7 +1087,16 @@ function LG.Tip(owner, link)
 	if not e then return false end
 	-- simples: a frase traduzida e, embaixo, de que língua (palavra que o
 	-- dicionário não conhece fica cinza na frase)
-	local sentence = LG.Meaning(e.m, e.l)
+	local sentence, unknown
+	if e.l == "pt" then
+		sentence = LG.Meaning(e.m, e.l)
+	else
+		sentence, _, unknown = LG.Gloss(e.m, e.l)
+		if unknown and not e.noted then
+			e.noted = true
+			pcall(LG.NoteUnknown, e.l, unknown)
+		end
+	end
 	sentence = sentence:gsub("^%l", string.upper)
 	LG.TipAtCursor(owner)
 	GameTooltip:SetText(sentence, 1, 1, 1, 1, true)
@@ -1141,9 +1183,9 @@ local PTACC = { en = Parse(LD.PT_EN_ACC), es = Parse(LD.PT_ES_ACC) }
 local DEACC = { ["á"] = "a", ["à"] = "a", ["â"] = "a", ["ã"] = "a", ["é"] = "e", ["ê"] = "e", ["í"] = "i", ["ó"] = "o",
 	["ô"] = "o", ["õ"] = "o", ["ú"] = "u", ["ü"] = "u", ["ç"] = "c", ["ñ"] = "n" }
 local function Norm(s)
+	if not s:find("[\128-\255]") then return s:lower() end
 	s = Lower(s)
-	for k, v in pairs(DEACC) do s = s:gsub(k, v) end
-	return s
+	return (s:gsub("\195[\128-\191]", DEACC))
 end
 -- pontuação só do teclado comum (o "%p" pode pegar bytes das letras com acento)
 local PUNCT = "[%!%\"#%$%%&'%(%)%*%+,%-%./:;<=>%?@%[\\%]%^_`{|}~]"

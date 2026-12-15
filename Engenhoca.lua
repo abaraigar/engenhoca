@@ -1486,7 +1486,7 @@ local function BuildSwing()
 		if event == "PLAYER_SWING" then
 			OnSwing(a, b)
 		elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-			pcall(OnCombatLog)
+			if meleeOn and swing and db.swing then pcall(OnCombatLog) end
 		elseif event == "PLAYER_ENTER_COMBAT" then
 			meleeOn = true
 			if not (swing:IsShown() and not swing.ranged) then StartSwing(nil, false) end
@@ -1839,10 +1839,24 @@ local function FakeCast()
 	CastUpdate(bar, 0)
 end
 
+local function FakeHoldTick(self)
+	local u = self.fakeUntil
+	if not u then self:SetScript("OnUpdate", nil); return end
+	local now = GetTime()
+	if now >= u then
+		self.fakeUntil = nil
+		self:SetFrameStrata("MEDIUM")
+		self:SetScript("OnUpdate", nil)
+		return
+	end
+	if not myBar.casting and not myBar.holdUntil then FakeCast() end
+end
+
 function NS.TestMyCast()
 	if not myHold then return end
 	myHold.fakeUntil = GetTime() + 6
 	myHold:SetFrameStrata("FULLSCREEN_DIALOG")
+	myHold:SetScript("OnUpdate", FakeHoldTick)
 	FakeCast()
 end
 
@@ -1885,18 +1899,6 @@ local function BuildCast()
 	myHold.phText:SetText(L.CAST_DRAG)
 	ph:Hide()
 	myHold.ph = ph
-	-- teste: repete o lançamento de mentira até acabar o tempo
-	myHold:SetScript("OnUpdate", function(self)
-		local u = self.fakeUntil
-		if not u then return end
-		local now = GetTime()
-		if now >= u then
-			self.fakeUntil = nil
-			self:SetFrameStrata("MEDIUM")
-			return
-		end
-		if not myBar.casting and not myBar.holdUntil then FakeCast() end
-	end)
 
 	myBar = CreateFrame("StatusBar", nil, myHold)
 	myBar:SetAllPoints()
@@ -4727,7 +4729,11 @@ local function MapHandle(f)
 		GameTooltip:Show()
 	end)
 	h:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	h:SetScript("OnUpdate", function(self)
+	local hacc = 0
+	h:SetScript("OnUpdate", function(self, e)
+		hacc = hacc + e
+		if hacc < 0.2 then return end
+		hacc = 0
 		local max = f.IsMaximized and select(2, pcall(f.IsMaximized, f))
 		local want = Conf().on and not Other() and max ~= true
 		if self:IsMouseEnabled() ~= want then self:EnableMouse(want) end

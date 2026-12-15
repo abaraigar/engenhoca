@@ -1,5 +1,18 @@
 # Engenhoca
 
+## 1.0.7
+
+- **Major Performance & Memory Optimization** (especially in crowded cities and high-refresh-rate monitors):
+  - Travel & Quest Arrow: fixed off-path city quest routing recalculating full continent paths 20x/sec, split lightweight arrow rotation from position/path updates, and skipped player units before querying Questie.
+  - Cooldowns & Highlight bar: capped glow pulse animations to ~30 FPS (skipping hidden/native glows), switched full action-bar scans to event-driven updates instead of 4x/sec polling, and cached per-spec config/totem tables.
+  - Chat & Translations: deduplicated `TermsFilter` and language detection per `lineID` across chat tabs, deferred full word-by-word translation to hover instead of translating every incoming Trade/General line, optimized UTF-8 lowercase/normalization and dictionary parsing, and switched chat notebook trimming to batched slices.
+  - Nameplates, Frames & Combat Log: added O(1) unit lookup and dynamic event registration for nameplates, skipped hidden Blizzard nameplate aura hooks when Engenhoca nameplates are active, restricted Personal Bar and Blizzard Party frame events to unit-filtered events, eliminated per-event closure allocations in `COMBAT_LOG_EVENT_UNFILTERED`, and throttled idle meter/window tickers.
+- Frames: added **Game party frames** class-color option (colors health bars and portrait borders on Blizzard's default party frames, with live preview).
+- Combat — Procs, DoTs & Buff reminders: proc/DoT highlights, *Only when lit* buttons, and buff reminders now only light up when you have enough mana, rage, or energy to cast them.
+- History & Records — **Tank**: added **Aggro %** (default), **DPS**, and **DTPS** ranking criteria, deaths/DPS/DTPS/aggro details in subtitles and tooltips, and widened the value column so unit labels never truncate.
+- Bags & Bank: added **Bank total value** (`Auction` and `Vendor`) in the footer of both Engenhoca's Bank window and Baganator's bank view, with a hover breakdown including the Top 5 most valuable items in your bank.
+- Items & Auction: permanent dungeon keys/attunements (e.g., *Scepter of Celebras*) are never marked as *Discard*, and class-restricted consumables for other classes (e.g., Mage Comprehension Scrolls) are now classified as *Auction* / *Sell* instead of *Keep*.
+
 ## 1.0.6
 
 - Items — **Disenchant on tooltip**: new option under *Items → Auction* (**Don't show** by default, **Enchanters only**, or **Always**) showing Classic / WoW Forever disenchant drops, `%` chances, unit AH prices, expected total value, and whether disenchanting beats auctioning or vendoring — with a live interactive tooltip preview right in the settings card.

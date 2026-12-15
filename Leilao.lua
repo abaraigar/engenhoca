@@ -1393,6 +1393,76 @@ local PROF_TOOLS = {
 	[6218] = true, [6339] = true, [11130] = true, [11145] = true, [16207] = true, -- bastões de encantamento
 	[9149] = true,                                 -- pedra filosofal
 }
+-- chaves de masmorra, sintonias e itens permanentes de missão (nunca descartar)
+local KEEP_QUEST_ITEMS = {
+	[17191] = true, -- Cetro de Celebras (portal de Maraudon)
+	[9240] = true,  -- Malho de Zul'Farrak
+	[16309] = true, -- Amuleto Chama-dragão (Onyxia)
+	[12344] = true, -- Selo da Ascensão (UBRS)
+	[17333] = true, [22754] = true, -- Quintessência de Água / Eterna (Núcleo Derretido)
+	[12382] = true, [13704] = true, [11000] = true, [18249] = true, [7146] = true, -- Chaves (Strath, Scholo, BRD, DM, SM)
+	[6893] = true, [5396] = true, [18266] = true, [18268] = true,                  -- Outras chaves de masmorra
+	[13544] = true, [22057] = true, [21986] = true, [12846] = true,                -- Essência Espectral, Braseiro, Estandarte, Aurora Argêntea
+}
+local function ItemHasUse(itemID)
+	local fn = (C_Item and C_Item.GetItemSpell) or rawget(_G, "GetItemSpell")
+	if not fn then return false end
+	local ok, sp = pcall(fn, itemID)
+	return ok and sp ~= nil and not IsSecret(sp) and sp ~= ""
+end
+-- item restrito a outra(s) classe(s) pela linha "Classes: ..." da dica (ex.: pergaminho de Mago)
+do
+	local cache = {}
+	local pat, myNames
+	local function Init()
+		if pat == nil then
+			local fmt = rawget(_G, "ITEM_CLASSES_ALLOWED")
+			if type(fmt) == "string" and fmt:find("%%s") then
+				pat = "^" .. fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
+			else
+				pat = false
+			end
+		end
+		if not myNames then
+			myNames = {}
+			local loc, cls = UnitClass("player")
+			if type(loc) == "string" and loc ~= "" then myNames[loc:lower()] = true end
+			if cls then
+				local m = rawget(_G, "LOCALIZED_CLASS_NAMES_MALE")
+				local f = rawget(_G, "LOCALIZED_CLASS_NAMES_FEMALE")
+				if type(m) == "table" and type(m[cls]) == "string" then myNames[m[cls]:lower()] = true end
+				if type(f) == "table" and type(f[cls]) == "string" then myNames[f[cls]:lower()] = true end
+			end
+		end
+	end
+	function AH.OtherClassOnly(itemID)
+		if type(itemID) ~= "number" then return false end
+		if cache[itemID] ~= nil then return cache[itemID] end
+		Init()
+		local TI = C_TooltipInfo
+		if not (pat and TI and TI.GetItemByID) then return false end
+		local ok, data = pcall(TI.GetItemByID, itemID)
+		if not (ok and type(data) == "table" and type(data.lines) == "table") then return false end
+		local res = false
+		for _, line in ipairs(data.lines) do
+			local t = type(line) == "table" and line.leftText
+			if type(t) == "string" and not IsSecret(t) then
+				local list = t:match(pat)
+				if list then
+					local mine = false
+					for part in list:gmatch("[^,]+") do
+						local clean = part:gsub("^%s+", ""):gsub("%s+$", ""):lower()
+						if myNames[clean] then mine = true break end
+					end
+					res = not mine
+					break
+				end
+			end
+		end
+		cache[itemID] = res
+		return res
+	end
+end
 AH.PROF_TOOLS = PROF_TOOLS
 
 -- Guardar / Leiloar / Vender, com o motivo. bound = se está ligado a você
@@ -1426,9 +1496,12 @@ function AH.Classify(itemID, bound)
 	-- pedido por uma missão que você tem agora (até tecido para entregar)
 	if active then return "keep", L.AH_WHY_QUEST, price end
 	if it.quality == 0 then return "sell", L.AH_WHY_GRAY, price end
-	-- item de missão que não é de nenhuma missão sua: vende se o comerciante
-	-- compra; se não compra (quase todos), descartar
+	-- item de missão que não é de nenhuma missão sua: nunca descarta itens especiais
+	-- (verde/azul/épico, chaves/amuletos permanentes ou itens vinculados com "Usar:")
 	if it.class == 12 or it.bind == 4 then
+		if (it.quality and it.quality >= 2) or KEEP_QUEST_ITEMS[itemID] or (it.bind == 1 and ItemHasUse(itemID)) then
+			return "keep", L.AH_WHY_USEFUL, price
+		end
 		if it.sell > 0 then return "sell", L.AH_WHY_QUEST_OLD, price end
 		return "discard", L.AH_WHY_QUEST_OLD, price
 	end
@@ -1455,18 +1528,20 @@ function AH.Classify(itemID, bound)
 		onlyGray = pm.all[itemID] == true
 		unusedMat = onlyGray or (USES[it.sub] ~= nil and next(mine) ~= nil)
 	end
-	if it.class == 0 then return "keep", L.AH_WHY_CONSUMABLE, price end
+	local otherClass = (it.class == 0) and AH.OtherClassOnly(itemID) or false
+	if it.class == 0 and not otherClass then return "keep", L.AH_WHY_CONSUMABLE, price end
 	-- reagente de classe: guarda só o da SUA classe
 	local cr = AH.ClassReagent(itemID)
 	if cr == true then return "keep", L.AH_WHY_CLASS, price end
-	local otherReagent = (cr == false) or it.class == 5 or unusedMat
+	local otherReagent = otherClass or (cr == false) or it.class == 5 or unusedMat
 	local whyOut = (onlyGray and L.AH_WHY_PROF_GRAY) or (unusedMat and L.AH_WHY_PROF_NONE) or L.AH_WHY_REAGENT_OTHER
 	if it.class == 1 or it.class == 13 or it.class == 11 or it.class == 6 then
 		return "keep", L.AH_WHY_USEFUL, price
 	end
-	-- reagente que não é da sua classe: leiloa se valer; senão vende; senão descarta
+	-- reagente ou consumível de outra classe: leiloa se valer; senão vende; senão descarta
 	if otherReagent then
-		if price then
+		local isBound = bound == true or (bound == nil and it.bind == 1)
+		if price and not isBound then
 			local net = price * AH_CUT
 			if net >= (tonumber(d.minCopper) or 100) and net >= it.sell * (tonumber(d.ratio) or 1.5) then
 				return "ah", string.format(L.AH_WHY_WORTH, net / math.max(1, it.sell)), price
@@ -2250,20 +2325,114 @@ function BG.Totals()
 	return ah, vend
 end
 
-local region
-local function UpdateRegion()
-	if not region then return end
-	if not BG.On() then
-		region.text:SetText("")
-		region:SetWidth(1)
-		return
+-- quanto vale o banco inteiro (todos os itens negociáveis no leilão -5% e no comerciante)
+-- + o recorte dos itens marcados pela Engenhoca para Leiloar / Vender + top 5 mais valiosos
+function AH.BankTotals(bagList)
+	local ahAll, vendAll, ahMark, vendMark = 0, 0, 0, 0
+	local byId = {}
+	local CC = C_Container
+	if not (CC and CC.GetContainerNumSlots and CC.GetContainerItemInfo) then return 0, 0, 0, 0, {} end
+	local bags = bagList
+	if type(bags) ~= "table" or #bags == 0 then
+		if NS.Bolsas and NS.Bolsas.BankTabs then
+			local ok, list = pcall(NS.Bolsas.BankTabs)
+			if ok and type(list) == "table" and #list > 0 then bags = list end
+		end
 	end
-	local ah, vend = BG.Totals()
-	region.text:SetText(string.format(L.AH_BAG_TOTAL, Money(ah), Money(vend)))
-	local w = math.ceil((region.text:GetStringWidth() or 100) + 8)
-	if region:GetWidth() ~= w then
-		region:SetWidth(w)
-		pcall(Baganator.API.RequestLayoutUpdate)
+	if type(bags) ~= "table" or #bags == 0 then
+		if NS.Lucro and NS.Lucro.BankBags then
+			local ok, list = pcall(NS.Lucro.BankBags)
+			if ok and type(list) == "table" then bags = list end
+		end
+	end
+	if type(bags) ~= "table" then return 0, 0, 0, 0, {} end
+	for _, bag in ipairs(bags) do
+		local okN, n = pcall(CC.GetContainerNumSlots, bag)
+		for slot = 1, (okN and n or 0) do
+			local ok, info = pcall(CC.GetContainerItemInfo, bag, slot)
+			if ok and type(info) == "table" and info.itemID then
+				local cnt = tonumber(info.stackCount) or 1
+				local it = ItemInfo(info.itemID)
+				local isBound = info.isBound == true or (it and it.bind == 1)
+				local price = not isBound and AH.Market(info.itemID) or nil
+				if price and price > 0 then
+					local v = price * AH_CUT * cnt
+					ahAll = ahAll + v
+					local e = byId[info.itemID]
+					if e then
+						e.count, e.val = e.count + cnt, e.val + v
+					else
+						byId[info.itemID] = { id = info.itemID, count = cnt, val = v, unit = price }
+					end
+				end
+				if it and it.sell > 0 then vendAll = vendAll + it.sell * cnt end
+				local cat, _, cprice = AH.Classify(info.itemID, info.isBound)
+				if cat == "ah" and cprice and not isBound then
+					ahMark = ahMark + cprice * AH_CUT * cnt
+				elseif cat == "sell" and it and it.sell > 0 then
+					vendMark = vendMark + it.sell * cnt
+				end
+			end
+		end
+	end
+	local top = {}
+	for _, e in pairs(byId) do top[#top + 1] = e end
+	table.sort(top, function(a, b) return a.val > b.val end)
+	while #top > 5 do table.remove(top) end
+	return ahAll, vendAll, ahMark, vendMark, top
+end
+
+function AH.BankTooltip(owner, ahAll, vendAll, ahMark, vendMark, top)
+	GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+	GameTooltip:SetText(L.BANK_WORTH_TT, 1, 0.82, 0.2)
+	GameTooltip:AddDoubleLine(L.BANK_WORTH_AH, Money(math.floor(ahAll or 0)), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine(L.BANK_WORTH_VEND, Money(math.floor(vendAll or 0)), 0.8, 0.8, 0.8, 1, 1, 1)
+	if (ahMark or 0) > 0 or (vendMark or 0) > 0 then
+		GameTooltip:AddLine(" ")
+		if (ahMark or 0) > 0 then GameTooltip:AddDoubleLine(L.BANK_WORTH_MARK_AH, Money(math.floor(ahMark)), 1, 0.82, 0.3, 1, 1, 1) end
+		if (vendMark or 0) > 0 then GameTooltip:AddDoubleLine(L.BANK_WORTH_MARK_VEND, Money(math.floor(vendMark)), 1, 0.45, 0.35, 1, 1, 1) end
+	end
+	if type(top) == "table" and #top > 0 then
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(L.BANK_WORTH_TOP, 0.75, 0.75, 0.75)
+		for _, e in ipairs(top) do
+			local nm = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(e.id)) or ("#" .. tostring(e.id))
+			local lbl = (e.count > 1 and (e.count .. "x ") or "") .. nm
+			GameTooltip:AddDoubleLine("  " .. lbl, Money(math.floor(e.val)), 0.9, 0.9, 0.9, 1, 0.9, 0.6)
+		end
+	end
+	GameTooltip:Show()
+end
+
+local region, bankRegion
+local function UpdateRegion()
+	if region then
+		if not BG.On() then
+			region.text:SetText("")
+			region:SetWidth(1)
+		else
+			local ah, vend = BG.Totals()
+			region.text:SetText(string.format(L.AH_BAG_TOTAL, Money(ah), Money(vend)))
+			local w = math.ceil((region.text:GetStringWidth() or 100) + 8)
+			if region:GetWidth() ~= w then
+				region:SetWidth(w)
+				pcall(Baganator.API.RequestLayoutUpdate)
+			end
+		end
+	end
+	if bankRegion then
+		if not BG.On() then
+			bankRegion.text:SetText("")
+			bankRegion:SetWidth(1)
+		else
+			local ah, vend = AH.BankTotals()
+			bankRegion.text:SetText(string.format(L.BANK_WORTH, Money(ah), Money(vend)))
+			local w = math.ceil((bankRegion.text:GetStringWidth() or 100) + 8)
+			if bankRegion:GetWidth() ~= w then
+				bankRegion:SetWidth(w)
+				pcall(Baganator.API.RequestLayoutUpdate)
+			end
+		end
 	end
 end
 BG.UpdateRegion = UpdateRegion
@@ -2309,13 +2478,23 @@ function BG.Register()
 		end)
 		region:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		pcall(B.API.RegisterRegion, "Engenhoca", "engenhoca_total", "backpack", "bottom_left", region)
+		bankRegion = CreateFrame("Frame")
+		bankRegion:SetSize(140, 20)
+		bankRegion.text = bankRegion:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		bankRegion.text:SetPoint("LEFT", 4, 0)
+		bankRegion:SetScript("OnEnter", function(self)
+			local ahAll, vendAll, ahMark, vendMark, top = AH.BankTotals()
+			AH.BankTooltip(self, ahAll, vendAll, ahMark, vendMark, top)
+		end)
+		bankRegion:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		pcall(B.API.RegisterRegion, "Engenhoca", "engenhoca_bank_total", "character_bank", "bottom_left", bankRegion)
 		UpdateRegion()
 	end
 end
 
 do
 	local ev = CreateFrame("Frame")
-	for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE", "PLAYER_MONEY" }) do
+	for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE", "PLAYER_MONEY", "BANKFRAME_OPENED" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	ev:SetScript("OnEvent", function(_, event, name)

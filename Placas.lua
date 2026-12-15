@@ -670,9 +670,12 @@ local function Ignored(unit)
 	return false
 end
 
+local byUnit = {}
+
 local function Release(plate)
 	local root = rawget(plate, "EngenhocaPlate")
 	if root then
+		if root.unit and byUnit[root.unit] == root then byUnit[root.unit] = nil end
 		root.unit = nil
 		root.auraConf = nil
 		root.cast.casting, root.cast.secretMode = false, false
@@ -714,9 +717,13 @@ local function UpdatePlate(plate, unit)
 		if c then c:SetParent(root); root.debuffC = c end
 	end
 	if root.layoutVersion ~= layoutVersion then Layout(root) end
-	if root.unit ~= unit then root.auraConf = nil end
+	if root.unit ~= unit then
+		if root.unit and byUnit[root.unit] == root then byUnit[root.unit] = nil end
+		root.auraConf = nil
+	end
 	root.unit = unit
 	active[plate] = root
+	byUnit[unit] = root
 	root:Show()
 	pcall(UpdateName, root, unit)
 	pcall(UpdateHealth, root, unit)
@@ -737,7 +744,9 @@ end
 function P.Apply()
 	if not NS.db then return end
 	layoutVersion = layoutVersion + 1
-	if On() then P.FillPool() end
+	local on = On()
+	if P.SyncUnitEvents then P.SyncUnitEvents(on) end
+	if on then P.FillPool() end
 	for _, plate in ipairs(Plates()) do
 		if type(plate) == "table" then UpdatePlate(plate, PlateUnit(plate)) end
 	end
@@ -759,6 +768,8 @@ function P.Count()
 end
 
 local function RootFor(unit)
+	local r = byUnit[unit]
+	if r then return r end
 	if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
 	local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
 	return ok and type(plate) == "table" and active[plate] or nil
@@ -774,23 +785,55 @@ local CAST = {
 	UNIT_SPELLCAST_CHANNEL_UPDATE = true, UNIT_SPELLCAST_INTERRUPTIBLE = true,
 	UNIT_SPELLCAST_NOT_INTERRUPTIBLE = true,
 }
+local UNIT_EVS = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_NAME_UPDATE", "UNIT_LEVEL" }
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED",
-	"RAID_TARGET_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "UNIT_HEALTH", "UNIT_MAXHEALTH",
-	"UNIT_FACTION", "UNIT_FLAGS", "UNIT_NAME_UPDATE", "UNIT_LEVEL", "CVAR_UPDATE" }) do
+	"RAID_TARGET_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD", "CVAR_UPDATE" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
-for e in pairs(CAST) do pcall(ev.RegisterEvent, ev, e) end
+local unitEvOn = false
+local function SyncUnitEvents(want)
+	if want == unitEvOn then return end
+	unitEvOn = want
+	local fn = want and ev.RegisterEvent or ev.UnregisterEvent
+	for _, e in ipairs(UNIT_EVS) do pcall(fn, ev, e) end
+	for e in pairs(CAST) do pcall(fn, ev, e) end
+end
+P.SyncUnitEvents = SyncUnitEvents
 
 ev:SetScript("OnEvent", function(_, event, unit)
 	if not NS.db then return end
+	if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+		local root = byUnit[unit]
+		if root then pcall(UpdateHealth, root, unit) end
+		return
+	end
+	if event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
+		local root = byUnit[unit]
+		if root then
+			pcall(UpdateHealth, root, unit)
+			pcall(UpdateAuras, root, unit)
+		end
+		return
+	end
+	if event == "UNIT_NAME_UPDATE" or event == "UNIT_LEVEL" then
+		local root = byUnit[unit]
+		if root then pcall(UpdateName, root, unit) end
+		return
+	end
+	if CAST[event] then
+		local root = byUnit[unit]
+		if root then pcall(UpdateCast, root, unit, event) end
+		return
+	end
 	if event == "NAME_PLATE_UNIT_ADDED" then
+		if not On() then return end
 		if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return end
 		local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
 		if not (ok and type(plate) == "table") then return end
 		UpdatePlate(plate, unit)
 		-- o jogo pode montar a placa dele logo depois deste aviso: confere de novo
-		if On() and C_Timer and C_Timer.After then
+		if active[plate] and C_Timer and C_Timer.After then
 			C_Timer.After(0, function()
 				if active[plate] and On() then SetGameHidden(plate, true) end
 			end)
@@ -798,6 +841,13 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "NAME_PLATE_UNIT_REMOVED" then
+		local root = byUnit[unit]
+		if root then
+			byUnit[unit] = nil
+			local plate = root:GetParent()
+			if type(plate) == "table" then Release(plate) end
+			return
+		end
 		local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
 		if ok and type(plate) == "table" then Release(plate) end
 		return
@@ -827,19 +877,6 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	elseif event == "RAID_TARGET_UPDATE" then
 		for _, root in pairs(active) do
 			if root.unit then pcall(UpdateRaidIcon, root, root.unit) end
-		end
-	elseif type(unit) == "string" and unit:find("^nameplate") then
-		local root = RootFor(unit)
-		if not root then return end
-		if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-			pcall(UpdateHealth, root, unit)
-		elseif event == "UNIT_FACTION" or event == "UNIT_FLAGS" then
-			pcall(UpdateHealth, root, unit)
-			pcall(UpdateAuras, root, unit)
-		elseif event == "UNIT_NAME_UPDATE" or event == "UNIT_LEVEL" then
-			pcall(UpdateName, root, unit)
-		elseif CAST[event] then
-			pcall(UpdateCast, root, unit, event)
 		end
 	end
 end)

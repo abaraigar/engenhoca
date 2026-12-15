@@ -827,9 +827,13 @@ local function Build()
 	win.ticker:SetScript("OnUpdate", function(_, e)
 		acc = acc + e
 		wacc = wacc + e
-		if wacc >= 0.05 and NS.db then
-			wacc = 0
-			pcall(MT.Watch)
+		if NS.db then
+			local d = D()
+			local wStep = (d.collapse == "auto" and not d.mini) and 0.15 or 0.5
+			if wacc >= wStep then
+				wacc = 0
+				pcall(MT.Watch)
+			end
 		end
 		local fight = InCombat()
 		if fight then lastCombat = GetTime() end
@@ -996,7 +1000,10 @@ function MT.Watch()
 	end
 	if icon then
 		local m = BY_KEY[d.mode] or MODES[1]
-		icon.tex:SetTexture("Interface\\Icons\\" .. m.icon)
+		if icon._lastIcon ~= m.icon then
+			icon._lastIcon = m.icon
+			icon.tex:SetTexture("Interface\\Icons\\" .. m.icon)
+		end
 	end
 	ShowState()
 end

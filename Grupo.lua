@@ -1004,6 +1004,7 @@ local function GameFrames(hide)
 	Stash(_G.CompactRaidFrameManager, combat)
 end
 
+local byUnit = {}
 function G.Layout()
 	if not NS.db then return end
 	if Locked() then
@@ -1046,7 +1047,9 @@ function G.Layout()
 		Fonts(b, h)
 	end
 	if RegisterStateDriver then RegisterStateDriver(anchor, "visibility", G.Condition()) end
+	wipe(byUnit)
 	for _, b in ipairs(buttons) do
+		if b.unit then byUnit[b.unit] = b end
 		pcall(DebuffIcon, b)
 		if b.debuffBox then b.debuffBox:SetShown(D().debuffIcon ~= false) end
 		pcall(BuffIcons, b)
@@ -1064,7 +1067,6 @@ G.IsPending = function() return pending end
 ------------------------------------------------------------------------
 -- Eventos
 ------------------------------------------------------------------------
-local byUnit = {}
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
 	"UNIT_NAME_UPDATE", "UNIT_CONNECTION", "UNIT_FLAGS", "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE",
@@ -1099,6 +1101,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		G.Layout() -- (reordena: tank, cura, dano; em combate espera)
 		return
 	end
+	if not anchor:IsShown() then return end
 	if event == "PLAYER_TARGET_CHANGED" then
 		for _, b in ipairs(buttons) do UpdateButton(b) end
 		return
@@ -1108,12 +1111,9 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
 		return
 	end
-	if type(unit) ~= "string" then return end
-	for _, b in ipairs(buttons) do
-		if b.unit == unit then
-			if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b) else UpdateButton(b) end
-		end
-	end
+	local b = type(unit) == "string" and byUnit[unit] or nil
+	if not b then return end
+	if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b) else UpdateButton(b) end
 end)
 
 -- alcance: o jogo não avisa sempre; confere duas vezes por segundo

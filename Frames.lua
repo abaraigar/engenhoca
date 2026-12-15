@@ -13,7 +13,7 @@ local Frames = {}
 NS.Frames = Frames
 
 NS.DEFAULTS.frames = {
-	playerName = true, playerBorder = true, targetName = true, targetBorder = true,
+	playerName = true, playerBorder = true, targetName = true, targetBorder = true, partyColor = true,
 	widget = true, widgetPos = { point = "TOP", rel = "TOP", x = 0, y = -15 },
 	-- posição dos quadros (você e o alvo), juntos e simétricos ao centro.
 	-- on = false: quem manda é o Modo de Edição do jogo.
@@ -150,9 +150,98 @@ local function ApplyTarget(frame)
 	if container then Tint(container.FrameTexture, f.targetBorder and col or nil) end
 end
 
+-- quadros de grupo do próprio jogo (PartyFrame moderno do Forever e clássico)
+local partyHooked, partyBarHooked, partyBarTinted = {}, {}, {}
+local paintingPartyBar = false
+
+local function PartyBarOf(pf)
+	if not pf then return nil end
+	local hbc = T(pf.HealthBarContainer)
+	if hbc and hbc.HealthBar then return hbc.HealthBar end
+	if pf.HealthBar then return pf.HealthBar end
+	if pf.healthbar then return pf.healthbar end
+	local n = pf.GetName and pf:GetName()
+	if type(n) == "string" and n ~= "" then return _G[n .. "HealthBar"] end
+end
+
+local function PartyUnitOf(pf)
+	if not pf then return nil end
+	if type(pf.unit) == "string" and pf.unit ~= "" then return pf.unit end
+	if pf.GetUnit then
+		local ok, u = pcall(pf.GetUnit, pf)
+		if ok and type(u) == "string" and u ~= "" then return u end
+	end
+	if type(pf.layoutIndex) == "number" then return "party" .. pf.layoutIndex end
+	local id = pf.GetID and pf:GetID()
+	if type(id) == "number" and id > 0 then return "party" .. id end
+end
+
+local function ApplyPartyOne(pf)
+	if not (pf and NS.db) then return end
+	local unit = PartyUnitOf(pf)
+	local on = F().partyColor ~= false and not LeaColors()
+	local col = (on and unit) and ClassColor(unit) or nil
+	-- borda e anel do retrato
+	Tint(pf.Texture, col)
+	-- barra de vida (desatura o atlas verde do jogo para a cor da classe ficar fiel)
+	local hb = PartyBarOf(pf)
+	if hb then
+		local tex = hb.GetStatusBarTexture and hb:GetStatusBarTexture()
+		if col then
+			paintingPartyBar = true
+			if tex and tex.SetDesaturated then pcall(tex.SetDesaturated, tex, true) end
+			pcall(hb.SetStatusBarColor, hb, col.r, col.g, col.b)
+			paintingPartyBar = false
+			partyBarTinted[hb] = true
+		elseif partyBarTinted[hb] then
+			paintingPartyBar = true
+			local isAtlas = tex and tex.GetAtlas and tex:GetAtlas() ~= nil
+			if tex and tex.SetDesaturated then pcall(tex.SetDesaturated, tex, false) end
+			if isAtlas then
+				pcall(hb.SetStatusBarColor, hb, 1, 1, 1)
+			else
+				pcall(hb.SetStatusBarColor, hb, 0, 1, 0)
+			end
+			paintingPartyBar = false
+			partyBarTinted[hb] = nil
+		end
+		if not partyBarHooked[hb] and hooksecurefunc then
+			partyBarHooked[hb] = true
+			pcall(hooksecurefunc, hb, "SetStatusBarColor", function()
+				if not paintingPartyBar then ApplyPartyOne(pf) end
+			end)
+		end
+	end
+	if not partyHooked[pf] and hooksecurefunc then
+		partyHooked[pf] = true
+		for _, fn in ipairs({ "UpdateMember", "UpdateArt", "UpdateHealthBarVisuals", "UpdateNameText" }) do
+			if pf[fn] then pcall(hooksecurefunc, pf, fn, function(self) ApplyPartyOne(self) end) end
+		end
+	end
+end
+
+local function ApplyParty()
+	if not NS.db then return end
+	local seen = {}
+	local function Visit(pf)
+		if pf and not seen[pf] then
+			seen[pf] = true
+			ApplyPartyOne(pf)
+		end
+	end
+	if PartyFrame and PartyFrame.PartyMemberFramePool and PartyFrame.PartyMemberFramePool.EnumerateActive then
+		for pf in PartyFrame.PartyMemberFramePool:EnumerateActive() do Visit(pf) end
+	end
+	for i = 1, 4 do
+		if PartyFrame then Visit(PartyFrame["MemberFrame" .. i]) end
+		Visit(_G["PartyMemberFrame" .. i])
+	end
+end
+
 function Frames.ApplyColors()
 	ApplyPlayer()
 	for frame in pairs(UNITS) do ApplyTarget(frame) end
+	ApplyParty()
 end
 
 local colorHooks
@@ -175,6 +264,9 @@ local function HookColors()
 	if PlayerFrame_ToPlayerArt then hooksecurefunc("PlayerFrame_ToPlayerArt", ApplyPlayer) end
 	if PlayerFrame_ToVehicleArt then hooksecurefunc("PlayerFrame_ToVehicleArt", ApplyPlayer) end
 	if PlayerFrame_UpdateStatus then hooksecurefunc("PlayerFrame_UpdateStatus", RestGlow) end
+	if PartyFrame and PartyFrame.UpdatePartyFrames and hooksecurefunc then
+		pcall(hooksecurefunc, PartyFrame, "UpdatePartyFrames", ApplyParty)
+	end
 end
 
 ------------------------------------------------------------------------
@@ -405,8 +497,12 @@ local raidMoved = setmetatable({}, { __mode = "k" }) -- marcas de raide que muda
 
 -- Números do tempo: o jogo põe a aura no ícone e decide (só até 1 min);
 -- logo depois a Engenhoca aplica a escolha (mostrar sempre / esconder).
+local function UsingTioPlates()
+	return NS.Placas and NS.Placas.On and NS.Placas.On() or false
+end
+
 local function TimeAfter(item)
-	if not (NS.db and F().npSplit) then return end
+	if not (NS.db and F().npSplit) or UsingTioPlates() then return end
 	local cd = T(item.Cooldown)
 	if cd and cd.SetHideCountdownNumbers then pcall(cd.SetHideCountdownNumbers, cd, F().npTime == false) end
 end
@@ -440,7 +536,7 @@ TimeOn = function(uf)
 	end
 end
 local function Arrange(uf)
-	if not (NS.db and F().npSplit) then return end
+	if not (NS.db and F().npSplit) or UsingTioPlates() then return end
 	local a = T(uf.AurasFrame)
 	local buffs, debuffs = a and T(a.BuffListFrame), a and T(a.DebuffListFrame)
 	local name, cast = T(uf.name), T(uf.CastBarsContainer)
@@ -535,7 +631,7 @@ end
 
 -- uma placa apareceu: escuta o "arrumar" do jogo e arruma agora
 function Frames.PlateAdded(unit)
-	if not (NS.db and F().npSplit) then return end
+	if not (NS.db and F().npSplit) or UsingTioPlates() then return end
 	local uf = PlateOf(unit)
 	if not uf then return end
 	if not npHooked[uf] and uf.UpdateAnchors then
@@ -547,6 +643,7 @@ end
 
 function Frames.ApplyPlates()
 	if not NS.db then return end
+	if UsingTioPlates() then return end
 	local on = F().npSplit == true
 	if on then NativeAuraBits() end
 	local plates = C_NamePlate and C_NamePlate.GetNamePlates and select(2, pcall(C_NamePlate.GetNamePlates)) or {}
@@ -1313,13 +1410,33 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_UPDATE_RESTING", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
-	"PLAYER_REGEN_ENABLED", "NAME_PLATE_UNIT_ADDED" }) do
+	"PLAYER_REGEN_ENABLED", "NAME_PLATE_UNIT_ADDED", "GROUP_ROSTER_UPDATE", "PARTY_MEMBER_ENABLE", "PARTY_MEMBER_DISABLE" }) do
 	pcall(ev.RegisterEvent, ev, e)
+end
+do
+	local function PartyUnitEv(u1, u2)
+		local pf = CreateFrame("Frame")
+		for _, e in ipairs({ "UNIT_CONNECTION", "UNIT_NAME_UPDATE" }) do
+			if not (pf.RegisterUnitEvent and pcall(pf.RegisterUnitEvent, pf, e, u1, u2)) then
+				pcall(pf.RegisterEvent, pf, e)
+			end
+		end
+		pf:SetScript("OnEvent", function(_, _, unit)
+			if not (NS.db and colorHooks) then return end
+			if type(unit) == "string" and unit:find("^party") then ApplyParty() end
+		end)
+	end
+	PartyUnitEv("party1", "party2")
+	PartyUnitEv("party3", "party4")
 end
 ev:SetScript("OnEvent", function(_, event, unit)
 	if not (NS.db and colorHooks) then return end
 	if event == "NAME_PLATE_UNIT_ADDED" then
 		Frames.PlateAdded(unit)
+		return
+	end
+	if event == "GROUP_ROSTER_UPDATE" or event == "PARTY_MEMBER_ENABLE" or event == "PARTY_MEMBER_DISABLE" then
+		ApplyParty()
 		return
 	end
 	if event == "PLAYER_REGEN_ENABLED" then
@@ -1376,15 +1493,18 @@ local function MiniFrame(p, y, class, name)
 	hp:SetPoint("TOPLEFT", f.nameBg, "BOTTOMLEFT", 0, -2)
 	hp:SetPoint("RIGHT", f, "RIGHT", 0, 0)
 	hp:SetHeight(10)
+	f.hp = hp
 	local mp = UI.Tex(f, "ARTWORK", { 0.15, 0.35, 0.95 })
 	mp:SetPoint("TOPLEFT", hp, "BOTTOMLEFT", 0, -2)
 	mp:SetPoint("RIGHT", f, "RIGHT", 0, 0)
 	mp:SetHeight(6)
-	f.Paint = function(col, nameOn, ringOn)
+	f.Paint = function(col, nameOn, ringOn, hpOn)
 		local n = nameOn and col or DEFAULT_NAME
 		f.nameBg:SetVertexColor(n[1] * (nameOn and 0.8 or 1), n[2] * (nameOn and 0.8 or 1), n[3] * (nameOn and 0.8 or 1), 1)
 		local r = ringOn and col or DEFAULT_RING
 		f.ring:SetVertexColor(r[1], r[2], r[3], 1)
+		local h = hpOn and col or { 0.10, 0.75, 0.15 }
+		f.hp:SetVertexColor(h[1], h[2], h[3], 1)
 	end
 	return f
 end
@@ -1400,17 +1520,23 @@ local function ColorsPreview(card)
 	local _, mine = UnitClass("player")
 	mine = mine or "WARRIOR"
 	local other = mine == "MAGE" and "WARRIOR" or "MAGE"
+	local ally = mine == "PALADIN" and "PRIEST" or "PALADIN"
 	local you = UI.Label(p, L.PV_YOU, "GameFontHighlightSmall", C.muted)
 	you:SetPoint("TOPRIGHT", -8, -5)
-	local me = MiniFrame(p, -26, mine, UnitName("player") or "")
+	local me = MiniFrame(p, -22, mine, UnitName("player") or "")
 	local tgtLabel = UI.Label(p, L.PV_TARGET, "GameFontHighlightSmall", C.muted)
-	tgtLabel:SetPoint("TOPLEFT", 10, -92)
-	local tgt = MiniFrame(p, -108, other, L.PV_TARGET_NAME)
+	tgtLabel:SetPoint("TOPLEFT", 10, -72)
+	local tgt = MiniFrame(p, -86, other, L.PV_TARGET_NAME)
+	local grpLabel = UI.Label(p, L.PV_PARTY, "GameFontHighlightSmall", C.muted)
+	grpLabel:SetPoint("TOPLEFT", 10, -136)
+	local grp = MiniFrame(p, -150, ally, L.PV_PARTY)
 	UI.track[#UI.track + 1] = {
 		Update = function()
 			local f = F()
 			me.Paint(ColorOf(mine), f.playerName, f.playerBorder)
 			tgt.Paint(ColorOf(other), f.targetName, f.targetBorder)
+			local pon = f.partyColor ~= false
+			grp.Paint(ColorOf(ally), false, pon, pon)
 		end,
 	}
 end
@@ -1957,13 +2083,14 @@ NS.AddPage({
 	key = "frames", order = 20, title = L.FRAMES_TAB, sub = L.FRAMES_SUB, group = "frames", short = L.FRAMES_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", desc = L.FRAMES_DESC,
 	build = function(body)
-		local cc = NS.CardAt(body, L.SEC_CLASSCOLOR, 0, 196)
+		local cc = NS.CardAt(body, L.SEC_CLASSCOLOR, 0, 236)
 		local y = -40
 		for _, o in ipairs({
 			{ "playerName", L.CC_PLAYER, L.CC_PLAYER_DESC },
 			{ "playerBorder", L.CC_PLAYER_BORDER, L.CC_PLAYER_BORDER_DESC },
 			{ "targetName", L.CC_TARGET, L.CC_TARGET_DESC },
 			{ "targetBorder", L.CC_TARGET_BORDER, L.CC_TARGET_BORDER_DESC },
+			{ "partyColor", L.CC_PARTY, L.CC_PARTY_DESC },
 		}) do
 			local get, set = Opt(o[1])
 			UI.Check(cc, o[2], get, set, o[3]):SetPoint("TOPLEFT", 14, y)
@@ -1971,7 +2098,7 @@ NS.AddPage({
 		end
 		ColorsPreview(cc)
 
-		local wc = NS.CardAt(body, L.SEC_WIDGET, -206, 122)
+		local wc = NS.CardAt(body, L.SEC_WIDGET, -246, 122)
 		local get, set = Opt("widget")
 		UI.Check(wc, L.W_ON, get, set, L.W_ON_DESC):SetPoint("TOPLEFT", 14, -40)
 		local move = UI.Button(wc, 120, 26, L.W_MOVE)
@@ -1992,7 +2119,7 @@ NS.AddPage({
 		note:SetSpacing(2)
 
 		-- posição dos quadros (você e o alvo)
-		local pc = NS.CardAt(body, L.SEC_UNITPOS, -338, 126)
+		local pc = NS.CardAt(body, L.SEC_UNITPOS, -378, 126)
 		local function PosSlider(label, key, min, max, x)
 			local s = UI.Slider(pc, label, min, max, 5,
 				function()

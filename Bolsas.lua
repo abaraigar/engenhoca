@@ -413,6 +413,8 @@ local function Layout(p)
 	if p.kind == "bags" then
 		BG.PaintFoot(#free)
 		PaintSlots()
+	else
+		BG.PaintBankFoot()
 	end
 end
 function BG.Layout() Layout(PB) end
@@ -431,6 +433,21 @@ function BG.PaintFoot(nfree)
 		if ok then ah, vend = a or 0, v or 0 end
 	end
 	win.worth:SetText(string.format(L.BAG_WORTH, fmt(math.floor(ah)), fmt(math.floor(vend))))
+end
+
+function BG.PaintBankFoot()
+	local win = PK.win
+	if not (win and win.worth) then return end
+	local AH = NS.Leilao
+	local fmt = AH and AH.Money or function(c) return tostring(c) end
+	local ahAll, vendAll, ahMark, vendMark, top = 0, 0, 0, 0, {}
+	if AH and AH.BankTotals then
+		local ok, a, v, am, vm, tp = pcall(AH.BankTotals, BankTabs())
+		if ok then ahAll, vendAll, ahMark, vendMark, top = a or 0, v or 0, am or 0, vm or 0, tp or {} end
+	end
+	win.bankVals = { ahAll, vendAll, ahMark, vendMark, top }
+	win.worth:SetText(string.format(L.BANK_WORTH, fmt(math.floor(ahAll)), fmt(math.floor(vendAll))))
+	if win.worthHit then win.worthHit:SetWidth(math.max(60, math.ceil((win.worth:GetStringWidth() or 120) + 8))) end
 end
 
 ------------------------------------------------------------------------
@@ -697,7 +714,23 @@ local function Build(p)
 		Tip(dep, L.BANK_DEPOSIT, L.BANK_DEPOSIT_TT)
 		win.depBtn = dep
 		win.status = UI.Label(win, "", "GameFontHighlightSmall", C.muted)
-		win.status:SetPoint("BOTTOMRIGHT", -PAD, 10)
+		win.status:SetPoint("LEFT", dep, "RIGHT", 10, 0)
+		win.worth = UI.Label(win, "", "GameFontHighlightSmall", C.muted)
+		win.worth:SetPoint("BOTTOMRIGHT", -PAD, 10)
+		local wh = CreateFrame("Frame", nil, win)
+		wh:SetPoint("RIGHT", win.worth, "RIGHT", 4, 0)
+		wh:SetHeight(20)
+		wh:SetWidth(140)
+		wh:EnableMouse(true)
+		wh:SetScript("OnEnter", function(self)
+			local AH = NS.Leilao
+			local v = win.bankVals or { 0, 0, 0, 0, {} }
+			if AH and AH.BankTooltip then
+				AH.BankTooltip(self, v[1], v[2], v[3], v[4], v[5])
+			end
+		end)
+		wh:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		win.worthHit = wh
 	end
 	win:SetScript("OnShow", function()
 		local who = (NS.FullName and NS.FullName("player")) or UnitName("player") or ""

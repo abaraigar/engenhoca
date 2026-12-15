@@ -24,7 +24,7 @@ G.STEPS = {
 	} },
 	{ icon = "Interface\\Icons\\Spell_Holy_FlashHeal", title = "GD_S2_TITLE", say = "GD_S2_SAY", items = {
 		{ label = "GD_I_COLORS", pv = "colors", desc = "GD_I_COLORS_D", keys = { { "frames.playerName", false }, { "frames.playerBorder", false },
-			{ "frames.targetName", false }, { "frames.targetBorder", false } } },
+			{ "frames.targetName", false }, { "frames.targetBorder", false }, { "frames.partyColor", false } } },
 		{ label = "GD_I_CLICKS", desc = "GD_I_CLICKS_D", keys = { { "clicks.enabled", false } } },
 	} },
 	{ icon = "Interface\\Icons\\Spell_Nature_TimeStop", title = "GD_S3_TITLE", say = "GD_S3_SAY", items = {

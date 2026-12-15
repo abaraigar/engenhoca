@@ -149,6 +149,8 @@ function Q.ResetQuestieUnits() wipe(qtCache) end
 
 -- Devolve tipo ("kill" | "loot" | "other") e progresso ("3/8"), ou nil
 local function GetUnitQuest(unit)
+	local okP, isPlayer = pcall(UnitIsPlayer, unit)
+	if not okP or IsSecret(isPlayer) or isPlayer then return nil end
 	local q, prog = Q.GameUnitQuest(unit)
 	if q then
 		-- o jogo diz "mate"; se o Questie sabe que a missão pede item, mostra o item
@@ -847,36 +849,54 @@ local function ArrowFrame()
 	end)
 	arrowF:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	arrowF:Hide()
-	local acc = 0
+	local acc, bacc = 0, 99
+	local bCur, bAngle, bFlying, bDist, bStep, bEta
+	arrowF:SetScript("OnShow", function() acc, bacc = 99, 99 end)
 	arrowF:SetScript("OnUpdate", function(self, e)
 		acc = acc + e
-		if acc < 0.05 then return end
+		bacc = bacc + e
+		if acc < 0.066 then return end
 		acc = 0
-		local rot, dist, step, eta = Bearing()
-		if rot == false then
-			-- em voo: só o aviso
-			arrowWhy = "em voo"
-			self.tex:SetAlpha(0)
-			self.dist:SetText(dist or "")
-			self.step:SetText("")
-			return
+		local cur = Current()
+		local moving = GetUnitSpeed and (select(1, GetUnitSpeed("player")) or 0) > 0
+		local needBear = bCur ~= cur or bacc >= (moving and 0.25 or 0.6)
+		if needBear then
+			bacc, bCur = 0, cur
+			local rot, dist, step, eta = Bearing()
+			bDist, bStep, bEta = dist, step, eta
+			if rot == false then
+				bFlying, bAngle = true, nil
+				arrowWhy = "em voo"
+				self.tex:SetAlpha(0)
+				self.dist:SetText(dist or "")
+				self.step:SetText("")
+				return
+			end
+			bFlying = false
+			if not rot then
+				bAngle = nil
+				arrowWhy = dist
+				self.tex:SetAlpha(0)
+				self.dist:SetText("")
+				self.step:SetText("")
+				return
+			end
+			local okF, facing = pcall(GetPlayerFacing)
+			bAngle = (okF and Plain(facing) and type(facing) == "number") and (rot + facing) or nil
+			self.step:SetText(step or "")
+			arrowWhy = step and ("mostrando a seta da Engenhoca: " .. step) or "mostrando a seta da Engenhoca"
+			self.tex:SetAlpha(1)
+			local txt = L.TR_ARROW_DIST:format(tostring(math.floor(dist + 0.5)))
+			if eta and NS.Travel and NS.Travel.Clock then txt = txt .. "  |cffc8c0a8~" .. NS.Travel.Clock(eta) .. "|r" end
+			self.dist:SetText(txt)
 		end
-		if not rot then
-			arrowWhy = dist
-			self.tex:SetAlpha(0)
-			self.dist:SetText("")
-			self.step:SetText("")
-			return
-		end
-		self.step:SetText(step or "")
-		arrowWhy = step and ("mostrando a seta da Engenhoca: " .. step) or "mostrando a seta da Engenhoca"
-		self.tex:SetAlpha(1)
+		if bFlying or not bAngle then return end
+		local okF, facing = pcall(GetPlayerFacing)
+		if not (okF and Plain(facing) and type(facing) == "number") then return end
+		local rot = bAngle - facing
 		pcall(self.tex.SetRotation, self.tex, rot)
 		local a = math.abs(((rot + math.pi) % (2 * math.pi)) - math.pi)
 		if a < 0.25 then self.tex:SetVertexColor(0.55, 1, 0.45) else self.tex:SetVertexColor(1, 1, 1) end
-		local txt = L.TR_ARROW_DIST:format(tostring(math.floor(dist + 0.5)))
-		if eta and NS.Travel and NS.Travel.Clock then txt = txt .. "  |cffc8c0a8~" .. NS.Travel.Clock(eta) .. "|r" end
-		self.dist:SetText(txt)
 	end)
 	return arrowF
 end
@@ -918,7 +938,7 @@ local arrowTick = CreateFrame("Frame")
 local arrowAcc = 0
 arrowTick:SetScript("OnUpdate", function(_, e)
 	arrowAcc = arrowAcc + e
-	if arrowAcc < 0.5 then return end
+	if arrowAcc < 1.0 then return end
 	arrowAcc = 0
 	Q.UpdateOwnArrow()
 end)
@@ -1348,7 +1368,7 @@ local itemTick = CreateFrame("Frame")
 local itemAcc = 0
 itemTick:SetScript("OnUpdate", function(_, e)
 	itemAcc = itemAcc + e
-	if itemAcc < 0.3 then return end
+	if itemAcc < 0.75 then return end
 	itemAcc = 0
 	if rawget(_G, "Questie_ItemButton1") then
 		pcall(Q.UpdateItems)

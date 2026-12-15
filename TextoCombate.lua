@@ -481,15 +481,14 @@ function CT.OnLog(...)
 	if not CT.Anim() then return end
 	local _, sub, _, src = ...
 	if IsSecret(sub) or IsSecret(src) then A.logSecret = A.logSecret + 1 return end
-	playerGUID = UnitGUID and Plain(UnitGUID("player")) or playerGUID
-	petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil
+	if not playerGUID then playerGUID = UnitGUID and Plain(UnitGUID("player")) or nil end
 	local mine, pet = src == playerGUID, petGUID ~= nil and src == petGUID
 	if not (mine or pet) then
 		-- de outro jogador no seu alvo: só se escolhido (menor e cinza)
 		if D().others and CT.Shows("dmg") then
-			local t = { ... }
 			local tg = UnitGUID and Plain(UnitGUID("target"))
-			if tg and t[8] == tg then
+			if tg and select(8, ...) == tg then
+				local t = { ... }
 				if sub == "SWING_DAMAGE" then CT.Spawn(t[12], "dmg", Plain(t[18]) == true, t[14], nil, true)
 				elseif SPELLISH[sub] then CT.Spawn(t[15], "dmg", Plain(t[21]) == true, t[17], SpellIcon(t[12]), true) end
 			end
@@ -784,6 +783,7 @@ function CT.OnUnitCombat(unit, action, flag, amount, school)
 	if C_Timer and C_Timer.After then C_Timer.After(WAIT, CT.Flush) else CT.Flush() end
 end
 do
+	local function DispatchLog() CT.OnLog(CombatLogGetCurrentEventInfo()) end
 	local ev = CreateFrame("Frame")
 	A.logOk = CombatLogGetCurrentEventInfo ~= nil and (pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED"))
 	A.ucOk = (pcall(ev.RegisterEvent, ev, "UNIT_COMBAT"))
@@ -792,15 +792,19 @@ do
 	pcall(ev.RegisterEvent, ev, "PLAYER_SWING")
 	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_DISABLED")
 	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
+	if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, "UNIT_PET", "player")) then
+		pcall(ev.RegisterEvent, ev, "UNIT_PET")
+	end
 	if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")) then
 		pcall(ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED")
 	end
 	ev:SetScript("OnEvent", function(_, event, ...)
 		if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-			if CT.Anim() then pcall(function() CT.OnLog(CombatLogGetCurrentEventInfo()) end) end
+			if CT.Anim() then pcall(DispatchLog) end
 		elseif event == "UNIT_COMBAT" then
-			if (...) == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
-			pcall(CT.OnUnitCombat, ...)
+			local u = (...)
+			if u == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
+			if CT.Anim() then pcall(CT.OnUnitCombat, ...) end
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 			if event == "PLAYER_REGEN_ENABLED" then
 				A.dotAnyUntil, A.lastDotTick = 0, 0
@@ -812,8 +816,11 @@ do
 			if CT.Anim() then CT.Mark("swing") end
 		elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 			if CT.Anim() and (...) == "player" then CT.OnCast(select(3, ...)) end
+		elseif event == "UNIT_PET" then
+			if (...) == "player" then petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil end
 		else
-			playerGUID = UnitGUID and UnitGUID("player")
+			playerGUID = UnitGUID and Plain(UnitGUID("player")) or nil
+			petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil
 			A.src, A.lastLog = nil, nil
 		end
 	end)
