@@ -1221,9 +1221,7 @@ function M.Compute(filterOverride, useAdv)
 			local sortBy = adv and adv.sort or "gain"
 			local function Order(useValue)
 				return function(a, b)
-					-- primeiro o que dá para usar agora, depois o de nível acima
-					local an, bn = a.info.minLv <= level, b.info.minLv <= level
-					if an ~= bn then return an end
+					-- só o critério escolhido (o de nível acima tem a etiqueta NÍV.)
 					if sortBy == "price" then
 						local ap, bp = a.price or math.huge, b.price or math.huge
 						if ap ~= bp then return ap < bp end
@@ -1330,7 +1328,9 @@ function M.Compute(filterOverride, useAdv)
 		for k, v in pairs(st) do
 			local n = Plain(v, "number")
 			local code = type(k) == "string" and StatCode(k)
-			if n and code and (weights[code] or 0) > 0 then
+			-- todos os atributos que mudam (não só os que pesam no seu papel: um tank
+			-- que filtra por Intelecto quer ver o Intelecto subir)
+			if n and code and L["UP_ST_" .. code] ~= "UP_ST_" .. code then
 				local e = diff[code] or { n = 0, key = k }
 				e.n = e.n + sign * n
 				diff[code] = e
@@ -1358,13 +1358,21 @@ function M.Compute(filterOverride, useAdv)
 	end
 	res.sumGain = sum > 0 and sum or nil
 	local top = {}
+	local want = adv and adv.stats or {}
 	for code, e in pairs(diff) do
-		if e.n >= 1 then top[#top + 1] = { code = code, n = e.n, key = e.key, w = e.n * (weights[code] or 0) } end
+		if math.abs(e.n) >= 1 then top[#top + 1] = { code = code, n = e.n, key = e.key, w = e.n * (weights[code] or 0), f = want[code] ~= nil } end
 	end
-	table.sort(top, function(a, b) return a.w > b.w end)
+	-- os do Filtro avançado primeiro; depois o que mais pesa; depois o que mais sobe
+	table.sort(top, function(a, b)
+		if a.f ~= b.f then return a.f end
+		if a.w ~= b.w then return a.w > b.w end
+		if a.n ~= b.n then return a.n > b.n end
+		return a.code < b.code
+	end)
 	local parts = {}
-	for i = 1, math.min(4, #top) do
-		parts[#parts + 1] = string.format("+%d %s", math.floor(top[i].n + 0.5), L["UP_ST_" .. top[i].code])
+	for _, t in ipairs(top) do
+		if #parts >= 4 then break end
+		if t.w > 0 then parts[#parts + 1] = string.format("+%d %s", math.floor(t.n + 0.5), L["UP_ST_" .. t.code]) end
 	end
 	res.sumStats = #parts > 0 and table.concat(parts, ", ") or nil
 	-- todos, um por linha (a caixinha "atributos ›" do resumo)
@@ -3301,7 +3309,9 @@ function M.SumMore(list)
 		r.line:ClearAllPoints()
 		r.line:SetPoint("TOPLEFT", box, "TOPLEFT", 10, y - 14)
 		r.line:SetPoint("TOPRIGHT", box, "TOPRIGHT", -10, y - 14)
-		r.name:SetText(e[1]); r.val:SetText("+" .. tostring(e[2]))
+		local v = tonumber(e[2]) or 0
+		r.name:SetText(e[1])
+		r.val:SetText(v < 0 and ("|cffff6060" .. tostring(v) .. "|r") or ("+" .. tostring(v)))
 		r.name:Show(); r.val:Show(); r.line:Show()
 	end
 	for i = #list + 1, #box.rows do
@@ -3787,13 +3797,14 @@ end
 ------------------------------------------------------------------------
 do
 	local f
-	local FW, CW, CH, CG = 360, 81, 20, 4
+	local CH, CG, HEAD = 20, 4, 48
+	local Layout
 	local function Refresh()
 		dirty = true
 		wipe(pick)
 		offset = 0
 		if M.Paint then M.Paint() end
-		if f and f:IsShown() and f.Layout then f.Layout() end
+		if f and f:IsShown() then Layout() end
 	end
 	local function Chip(parent, w, text, isOn, onClick)
 		local b = UI.Button(parent, w, CH, text, "flat")
@@ -3861,7 +3872,7 @@ do
 	local function Row(i)
 		local r = f.rows[i]
 		if r then return r end
-		r = CreateFrame("Frame", nil, f)
+		r = CreateFrame("Frame", nil, f.c)
 		r:SetHeight(20)
 		r.name = UI.Label(r, "", "GameFontHighlightSmall", C.gold)
 		r.name:SetPoint("LEFT", 4, 0)
@@ -3877,47 +3888,87 @@ do
 				if type(e) == "table" then e[k] = n end
 			end
 		end
-		r.max = NumBox(r, 54, Get("max"), Put("max"))
+		r.max = NumBox(r, 46, Get("max"), Put("max"))
 		r.max:SetPoint("RIGHT", -2, 0)
 		r.maxL = UI.Label(r, L.UP_ADV_MAX, "GameFontDisableSmall", C.muted)
-		r.maxL:SetPoint("RIGHT", r.max, "LEFT", -5, 0)
-		r.min = NumBox(r, 54, Get("min"), Put("min"))
-		r.min:SetPoint("RIGHT", r.maxL, "LEFT", -12, 0)
+		r.maxL:SetPoint("RIGHT", r.max, "LEFT", -4, 0)
+		r.min = NumBox(r, 46, Get("min"), Put("min"))
+		r.min:SetPoint("RIGHT", r.maxL, "LEFT", -10, 0)
 		r.minL = UI.Label(r, L.UP_ADV_MIN, "GameFontDisableSmall", C.muted)
-		r.minL:SetPoint("RIGHT", r.min, "LEFT", -5, 0)
+		r.minL:SetPoint("RIGHT", r.min, "LEFT", -4, 0)
 		f.rows[i] = r
 		return r
 	end
-	local function Layout()
-		local a = AF.Adv()
-		local y = -48
-		local function Head(fs)
-			fs:ClearAllPoints()
-			fs:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
-			y = y - 16
+	-- rolagem do cartão (roda do mouse ou arrastar a barrinha)
+	local function Scroll(v)
+		local maxV = f.maxScroll or 0
+		v = math.max(0, math.min(maxV, math.floor((tonumber(v) or 0) + 0.5)))
+		f.scrollV = v
+		f.sf:SetVerticalScroll(v)
+		local sb = f.sb
+		sb:SetShown(maxV > 0)
+		if maxV > 0 then
+			local track = sb:GetHeight() or 100
+			if type(track) ~= "number" or track <= 0 then track = 100 end
+			local th = math.max(20, math.floor(track * f.viewH / math.max(1, f.viewH + maxV)))
+			sb.thumbH, sb.range = th, track - th
+			sb.thumb:SetHeight(th)
+			sb.thumb:ClearAllPoints()
+			sb.thumb:SetPoint("TOPLEFT", sb, "TOPLEFT", 0, -math.floor((track - th) * v / maxV + 0.5))
+			sb.thumb:SetPoint("RIGHT", sb, "RIGHT", 0, 0)
 		end
-		-- atributos: chips 4 por linha
-		Head(f.hStats)
+	end
+	-- duas colunas quando cabe (Atributos | Arma, Leilão, Outros, Ordenar);
+	-- nunca passa do fundo da janela: o que não couber rola
+	Layout = function()
+		if not (f and panel) then return end
+		local a = AF.Adv()
+		local pw = panel:GetWidth() or 500
+		if type(pw) ~= "number" or pw <= 0 then pw = 500 end
+		local W = math.floor(math.min(640, math.max(300, pw - 2 * PAD)))
+		f:SetWidth(W)
+		local cw = W - 14
+		local c = f.c
+		c:SetWidth(cw)
+		local two = cw >= 470
+		local X1 = 12
+		local LW = two and math.floor((cw - 24 - 22) * 0.56) or (cw - 24)
+		local X2 = two and (X1 + LW + 22) or X1
+		local RW = two and (cw - X2 - 12) or LW
+		local function Head(fs, x, y)
+			fs:ClearAllPoints()
+			fs:SetPoint("TOPLEFT", c, "TOPLEFT", x, y)
+			return y - 17
+		end
+		-- coluna 1: atributos (chips), Todos / Qualquer um, mín. e máx. de cada um
+		local y = Head(f.hStats, X1, -2)
+		local per = math.max(2, math.floor((LW + CG) / (72 + CG)))
+		local CW = math.floor((LW - (per - 1) * CG) / per)
 		for i, b in ipairs(f.chips) do
-			local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+			local col, row = (i - 1) % per, math.floor((i - 1) / per)
+			b:SetWidth(CW)
 			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", f, "TOPLEFT", 12 + col * (CW + CG), y - row * (CH + CG))
+			b:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + col * (CW + CG), y - row * (CH + CG))
 			b.Update()
 		end
-		y = y - math.ceil(#f.chips / 4) * (CH + CG) - 4
+		y = y - math.ceil(#f.chips / per) * (CH + CG) - 4
 		local sel = {}
 		for _, code in ipairs(AF.ADV_STATS) do
 			if a.stats[code] then sel[#sel + 1] = code end
 		end
-		local two = #sel >= 2
-		f.needL:SetShown(two)
-		f.needAll:SetShown(two)
-		f.needAny:SetShown(two)
-		if two then
+		local both = #sel >= 2
+		f.needL:SetShown(both)
+		f.needAll:SetShown(both)
+		f.needAny:SetShown(both)
+		if both then
 			f.needL:ClearAllPoints()
-			f.needL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 5)
+			f.needL:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + 2, y - 4)
+			local lw = f.needL:GetStringWidth() or 70
+			local bw = math.max(60, math.min(96, math.floor((LW - lw - 10 - CG) / 2)))
+			f.needAll:SetWidth(bw)
+			f.needAny:SetWidth(bw)
 			f.needAll:ClearAllPoints()
-			f.needAll:SetPoint("LEFT", f.needL, "RIGHT", 8, 0)
+			f.needAll:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + lw + 10, y)
 			f.needAny:ClearAllPoints()
 			f.needAny:SetPoint("LEFT", f.needAll, "RIGHT", CG, 0)
 			f.needAll.Update()
@@ -3929,80 +3980,100 @@ do
 			r.code = code
 			r.name:SetText(AF.AdvLabel(code))
 			r:ClearAllPoints()
-			r:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
-			r:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+			r:SetPoint("TOPLEFT", c, "TOPLEFT", X1, y)
+			r:SetWidth(LW)
 			r.min.Update()
 			r.max.Update()
 			r:Show()
 			y = y - 22
 		end
 		for i = #sel + 1, #f.rows do f.rows[i]:Hide() end
-		-- arma
-		y = y - 6
-		Head(f.hWpn)
-		f.dpsL:ClearAllPoints()
-		f.dpsL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 4)
-		f.dps:ClearAllPoints()
-		f.dps:SetPoint("LEFT", f.dpsL, "RIGHT", 6, 0)
-		f.avgL:ClearAllPoints()
-		f.avgL:SetPoint("LEFT", f.dps, "RIGHT", 18, 0)
-		f.avg:ClearAllPoints()
-		f.avg:SetPoint("LEFT", f.avgL, "RIGHT", 6, 0)
-		f.dps.Update()
-		f.avg.Update()
-		y = y - 26
-		-- leilão
-		Head(f.hAH)
-		f.pL:ClearAllPoints()
-		f.pL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 4)
+		local yL = y
+		-- coluna 2 (ou embaixo, se a janela for estreita)
+		local y2 = two and -2 or (yL - 8)
+		local BW = 52
+		local function Line(label, box, yy)
+			label:ClearAllPoints()
+			label:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + 4, yy - 3)
+			box:ClearAllPoints()
+			box:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + RW - BW - 2, yy)
+			box:SetWidth(BW)
+			box.Update()
+			return yy - 22
+		end
+		y2 = Head(f.hWpn, X2, y2)
+		y2 = Line(f.dpsL, f.dps, y2)
+		y2 = Line(f.avgL, f.avg, y2) - 6
+		-- leilão: mín. [   ](o)   máx. [   ](o)
+		y2 = Head(f.hAH, X2, y2)
+		local minW, maxW = f.pMinL:GetStringWidth() or 24, f.pMaxL:GetStringWidth() or 24
+		local pw2 = math.max(38, math.min(70, math.floor((RW - 4 - minW - 5 - 22 - maxW - 5 - 16) / 2)))
 		f.pMinL:ClearAllPoints()
-		f.pMinL:SetPoint("LEFT", f.pL, "RIGHT", 8, 0)
+		f.pMinL:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + 4, y2 - 3)
+		f.pMin:SetWidth(pw2)
 		f.pMin:ClearAllPoints()
 		f.pMin:SetPoint("LEFT", f.pMinL, "RIGHT", 5, 0)
 		f.pMaxL:ClearAllPoints()
-		f.pMaxL:SetPoint("LEFT", f.pMin, "RIGHT", 20, 0)
+		f.pMaxL:SetPoint("LEFT", f.pMin, "RIGHT", 22, 0)
+		f.pMax:SetWidth(pw2)
 		f.pMax:ClearAllPoints()
 		f.pMax:SetPoint("LEFT", f.pMaxL, "RIGHT", 5, 0)
 		f.pMin.Update()
 		f.pMax.Update()
-		y = y - 26
+		y2 = y2 - 28
 		-- outros
-		Head(f.hOther)
-		f.set:ClearAllPoints()
-		f.set:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
-		f.set.Update()
-		y = y - 24
-		f.notUp:ClearAllPoints()
-		f.notUp:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
-		f.notUp.Update()
-		y = y - 26
-		f.sortL:ClearAllPoints()
-		f.sortL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 5)
-		local prev = f.sortL
+		y2 = Head(f.hOther, X2, y2)
+		for _, ck in ipairs({ f.set, f.notUp }) do
+			ck:ClearAllPoints()
+			ck:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + 2, y2)
+			ck:SetWidth(RW - 2)
+			ck.label:SetWidth(RW - 32)
+			local th = ck.label:GetStringHeight() or 12
+			if type(th) ~= "number" or th < 10 then th = 12 end
+			ck:SetHeight(math.max(22, th + 8))
+			ck.Update()
+			y2 = y2 - math.max(22, th + 8)
+		end
+		y2 = y2 - 4
+		-- ordenar ("Atributos" só com algum atributo marcado)
+		y2 = Head(f.hSort, X2, y2)
+		local ns = #sel > 0 and 3 or 2
+		local sw = math.floor((RW - (ns - 1) * CG) / ns)
 		for i, b in ipairs(f.sorts) do
-			-- "Atributos" só faz sentido com algum atributo marcado
-			local show = i < 3 or #sel > 0
+			local show = i <= ns
 			b:SetShown(show)
 			if show then
+				b:SetWidth(sw)
 				b:ClearAllPoints()
-				b:SetPoint("LEFT", prev, "RIGHT", prev == f.sortL and 8 or CG, 0)
+				b:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + (i - 1) * (sw + CG), y2)
 				b.Update()
-				prev = b
 			end
 		end
-		y = y - (CH + 10)
+		y2 = y2 - CH - 8
+		-- nota: a largura toda, embaixo das duas colunas
+		local yb = math.min(yL, y2) - 4
 		f.note:ClearAllPoints()
-		f.note:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
+		f.note:SetPoint("TOPLEFT", c, "TOPLEFT", X1, yb)
+		f.note:SetWidth(cw - 24)
 		local nh = f.note:GetStringHeight() or 24
 		if type(nh) ~= "number" or nh < 10 then nh = 24 end
-		y = y - nh - 12
-		f:SetHeight(-y)
+		local contentH = -(yb - nh - 8)
+		c:SetHeight(contentH)
+		-- até o fundo da janela (no painel do personagem e na aba do leilão)
+		local top = f.anchor and f.anchor:GetBottom()
+		local bottom = panel:GetBottom()
+		local avail = (top and bottom) and (top - 4 - bottom - 8) or 520
+		local h = math.floor(math.max(160, math.min(HEAD + contentH + 4, avail)))
+		f:SetHeight(h)
+		f.viewH = h - HEAD - 4
+		f.maxScroll = math.max(0, math.ceil(contentH - f.viewH))
+		Scroll(f.scrollV or 0)
 	end
 	local function Build()
 		f = CreateFrame("Frame", nil, panel)
 		f:SetFrameStrata("DIALOG")
-		f:SetWidth(FW)
-		f:SetHeight(400)
+		f:SetWidth(360)
+		f:SetHeight(300)
 		f:EnableMouse(true)
 		f:SetClampedToScreen(true)
 		UI.Box(f, C.gold, { 0.06, 0.05, 0.04, 0.98 })
@@ -4019,15 +4090,68 @@ do
 		clear:SetPoint("RIGHT", close, "LEFT", -6, 0)
 		clear:SetScript("OnClick", function()
 			AF.AdvReset()
+			f.scrollV = 0
 			Refresh()
 		end)
 		local sub = UI.Label(f, L.UP_ADV_SUB, "GameFontDisableSmall", C.muted)
 		sub:SetPoint("TOPLEFT", 12, -29)
-		local function Head(text) return UI.Label(f, text, "GameFontNormalSmall", C.gold) end
+		local line = f:CreateTexture(nil, "ARTWORK")
+		line:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.25)
+		line:SetHeight(1)
+		line:SetPoint("TOPLEFT", 8, -HEAD + 4)
+		line:SetPoint("TOPRIGHT", -8, -HEAD + 4)
+		-- o conteúdo rola dentro do cartão
+		local sf = CreateFrame("ScrollFrame", nil, f)
+		sf:SetPoint("TOPLEFT", 0, -HEAD)
+		sf:SetPoint("BOTTOMRIGHT", -12, 4)
+		local c = CreateFrame("Frame", nil, sf)
+		c:SetSize(300, 100)
+		sf:SetScrollChild(c)
+		f.sf, f.c = sf, c
+		local sb = CreateFrame("Frame", nil, f)
+		sb:SetWidth(6)
+		sb:SetPoint("TOPRIGHT", -5, -HEAD - 2)
+		sb:SetPoint("BOTTOMRIGHT", -5, 8)
+		local tr = sb:CreateTexture(nil, "BACKGROUND")
+		tr:SetAllPoints()
+		tr:SetColorTexture(1, 1, 1, 0.05)
+		sb.thumb = CreateFrame("Button", nil, sb)
+		sb.thumb:SetHeight(30)
+		local tt = sb.thumb:CreateTexture(nil, "ARTWORK")
+		tt:SetAllPoints()
+		tt:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.6)
+		sb.thumb:SetScript("OnMouseDown", function(self, button)
+			if button ~= "LeftButton" then return end
+			local _, cy = GetCursorPosition()
+			local scale = sb:GetEffectiveScale() or 1
+			self.drag = { y = (cy or 0) / scale, v = f.scrollV or 0 }
+			self:SetScript("OnUpdate", function()
+				local d = self.drag
+				if not d then return end
+				if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+					self.drag = nil
+					self:SetScript("OnUpdate", nil)
+					return
+				end
+				local _, y = GetCursorPosition()
+				local range = sb.range or 1
+				if range <= 0 then return end
+				Scroll(d.v + (d.y - (y or 0) / scale) / range * (f.maxScroll or 0))
+			end)
+		end)
+		sb.thumb:SetScript("OnMouseUp", function(self)
+			self.drag = nil
+			self:SetScript("OnUpdate", nil)
+		end)
+		sb:Hide()
+		f.sb = sb
+		f:EnableMouseWheel(true)
+		f:SetScript("OnMouseWheel", function(_, delta) Scroll((f.scrollV or 0) - delta * 40) end)
+		local function Head(text) return UI.Label(c, text, "GameFontNormalSmall", C.gold) end
 		f.hStats = Head(L.UP_ADV_STATS)
 		f.chips = {}
 		for _, code in ipairs(AF.ADV_STATS) do
-			f.chips[#f.chips + 1] = Chip(f, CW, AF.AdvLabel(code),
+			f.chips[#f.chips + 1] = Chip(c, 72, AF.AdvLabel(code),
 				function() return AF.Adv().stats[code] ~= nil end,
 				function()
 					local a = AF.Adv()
@@ -4035,20 +4159,19 @@ do
 					if next(a.stats) == nil and a.sort == "stat" then a.sort = "gain" end
 				end)
 		end
-		f.needL = UI.Label(f, L.UP_ADV_NEED, "GameFontHighlightSmall", C.text)
-		f.needAll = Chip(f, 92, L.UP_ADV_ALL, function() return not AF.Adv().any end, function() AF.Adv().any = false end)
-		f.needAny = Chip(f, 92, L.UP_ADV_ANY, function() return AF.Adv().any == true end, function() AF.Adv().any = true end)
+		f.needL = UI.Label(c, L.UP_ADV_NEED, "GameFontHighlightSmall", C.text)
+		f.needAll = Chip(c, 92, L.UP_ADV_ALL, function() return not AF.Adv().any end, function() AF.Adv().any = false end)
+		f.needAny = Chip(c, 92, L.UP_ADV_ANY, function() return AF.Adv().any == true end, function() AF.Adv().any = true end)
 		f.hWpn = Head(L.UP_ADV_WEAPON)
-		f.dpsL = UI.Label(f, L.UP_ADV_DPS, "GameFontHighlightSmall", C.text)
-		f.dps = NumBox(f, 54, function() return AF.Adv().dps end, function(n) AF.Adv().dps = n end, true)
-		f.avgL = UI.Label(f, L.UP_ADV_AVG, "GameFontHighlightSmall", C.text)
-		f.avg = NumBox(f, 54, function() return AF.Adv().avg end, function(n) AF.Adv().avg = n end, true)
+		f.dpsL = UI.Label(c, L.UP_ADV_DPS, "GameFontHighlightSmall", C.text)
+		f.dps = NumBox(c, 52, function() return AF.Adv().dps end, function(n) AF.Adv().dps = n end, true)
+		f.avgL = UI.Label(c, L.UP_ADV_AVG, "GameFontHighlightSmall", C.text)
+		f.avg = NumBox(c, 52, function() return AF.Adv().avg end, function(n) AF.Adv().avg = n end, true)
 		f.hAH = Head(L.UP_ADV_PRICE)
-		f.pL = UI.Label(f, L.UP_ADV_PRICE_L, "GameFontHighlightSmall", C.text)
-		f.pMinL = UI.Label(f, L.UP_ADV_MIN, "GameFontDisableSmall", C.muted)
-		f.pMin = NumBox(f, 58, function() return AF.Adv().pmin end, function(n) AF.Adv().pmin = n end)
-		f.pMaxL = UI.Label(f, L.UP_ADV_MAX, "GameFontDisableSmall", C.muted)
-		f.pMax = NumBox(f, 58, function() return AF.Adv().pmax end, function(n) AF.Adv().pmax = n end)
+		f.pMinL = UI.Label(c, L.UP_ADV_MIN, "GameFontDisableSmall", C.muted)
+		f.pMin = NumBox(c, 58, function() return AF.Adv().pmin end, function(n) AF.Adv().pmin = n end)
+		f.pMaxL = UI.Label(c, L.UP_ADV_MAX, "GameFontDisableSmall", C.muted)
+		f.pMax = NumBox(c, 58, function() return AF.Adv().pmax end, function(n) AF.Adv().pmax = n end)
 		for _, b in ipairs({ f.pMin, f.pMax }) do
 			local coin = b:CreateTexture(nil, "OVERLAY")
 			coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
@@ -4056,24 +4179,26 @@ do
 			coin:SetPoint("LEFT", b, "RIGHT", 3, 0)
 		end
 		f.hOther = Head(L.UP_ADV_OTHER)
-		f.set = UI.Check(f, L.UP_ADV_SET, function() return AF.Adv().set end, function(v)
+		f.set = UI.Check(c, L.UP_ADV_SET, function() return AF.Adv().set end, function(v)
 			AF.Adv().set = v and true or false
 			Refresh()
 		end)
-		f.notUp = UI.Check(f, L.UP_ADV_NOTUP, function() return AF.Adv().notUp end, function(v)
+		f.notUp = UI.Check(c, L.UP_ADV_NOTUP, function() return AF.Adv().notUp end, function(v)
 			AF.Adv().notUp = v and true or false
 			Refresh()
 		end)
-		f.set:SetWidth(FW - 28)
-		f.notUp:SetWidth(FW - 28)
-		f.sortL = UI.Label(f, L.UP_ADV_SORT, "GameFontHighlightSmall", C.text)
+		-- texto menor, quebra a linha dentro da coluna
+		for _, ck in ipairs({ f.set, f.notUp }) do
+			ck.label:SetFontObject("GameFontHighlightSmall")
+			ck.label:SetJustifyH("LEFT")
+		end
+		f.hSort = Head(L.UP_ADV_SORT)
 		f.sorts = {}
 		for _, o in ipairs({ { "gain", L.UP_ADV_S_GAIN }, { "price", L.UP_ADV_S_PRICE }, { "stat", L.UP_ADV_S_STAT } }) do
 			local key = o[1]
-			f.sorts[#f.sorts + 1] = Chip(f, 80, o[2], function() return AF.Adv().sort == key end, function() AF.Adv().sort = key end)
+			f.sorts[#f.sorts + 1] = Chip(c, 74, o[2], function() return AF.Adv().sort == key end, function() AF.Adv().sort = key end)
 		end
-		f.note = UI.Label(f, L.UP_ADV_NOTE, "GameFontDisableSmall", C.muted)
-		f.note:SetWidth(FW - 24)
+		f.note = UI.Label(c, L.UP_ADV_NOTE, "GameFontDisableSmall", C.muted)
 		f.note:SetJustifyH("LEFT")
 		f.Layout = Layout
 	end
@@ -4084,6 +4209,8 @@ do
 			f:Hide()
 			return
 		end
+		f.anchor = btn
+		f.scrollV = 0
 		f:ClearAllPoints()
 		f:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -4)
 		f:SetFrameLevel((panel:GetFrameLevel() or 1) + 50)
@@ -4091,6 +4218,8 @@ do
 		Layout()
 	end
 	function M.AdvHide() if f then f:Hide() end end
+	-- a janela mudou de tamanho: o cartão acompanha
+	function M.AdvRelayout() if f and f:IsShown() then Layout() end end
 	function M.AdvSummaryText() return AF.AdvSummary(AF.Adv()) end
 end
 
@@ -4540,7 +4669,10 @@ local function CreatePanel()
 	end)
 	grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	panel:SetScript("OnSizeChanged", function()
-		if panel.sizing then M.Paint(true) end
+		if panel.sizing then
+			M.Paint(true)
+			if M.AdvRelayout then M.AdvRelayout() end
+		end
 	end)
 	panel.body:EnableMouseWheel(true)
 	panel.body:SetScript("OnMouseWheel", function(_, delta)
@@ -4599,6 +4731,11 @@ local function CreatePanel()
 	panel.sscroll = ssb
 	panel.statsArea:EnableMouseWheel(true)
 	panel.statsArea:SetScript("OnMouseWheel", function(_, delta)
+		-- fora do lado a lado esta área fica por cima da lista: a roda rola a lista
+		if not panel.splitOn then
+			M.SetOffset(offset - delta * 2)
+			return
+		end
 		panel.soff = math.max(0, math.min(ssb.maxOff or 0, (panel.soff or 0) - delta * 40))
 		M.Paint(true)
 	end)
