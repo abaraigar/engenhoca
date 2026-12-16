@@ -1,6 +1,6 @@
 # Engenhoca
 
-## Next
+## 1.0.20
 
 - Your frames (Orbs): the focus frame now has its small resource orb too, like the target.
 
