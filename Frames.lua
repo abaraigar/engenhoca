@@ -242,6 +242,8 @@ function Frames.ApplyColors()
 	ApplyPlayer()
 	for frame in pairs(UNITS) do ApplyTarget(frame) end
 	ApplyParty()
+	-- o contorno das esferas (Modelos e Seus quadros) segue as mesmas opções
+	if NS.Orbs and NS.Orbs.Retint then pcall(NS.Orbs.Retint) end
 end
 
 local colorHooks

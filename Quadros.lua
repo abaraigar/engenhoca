@@ -703,7 +703,7 @@ local function LayerTrail(o, trailCh, mainCh)
 end
 
 -- esfera cheia (Diablo), com câmara de rastro atrás do líquido
-local function FullOrb(parent, size, bezel, combo)
+local function FullOrb(parent, size, bezel, combo, unit)
 	local k = K()
 	local o = CreateFrame("Frame", nil, parent)
 	o:SetPoint("CENTER")
@@ -711,7 +711,7 @@ local function FullOrb(parent, size, bezel, combo)
 	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask")
 	LayerTrail(o, o.trailCh, o.ch)
 	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
-	o.size, o.bezelTex = size, bezel
+	o.size, o.bezelTex, o.ringUnit = size, bezel, unit
 	o.Restyle = function()
 		k.StyleFullOrb(o, o.size, o.bezelTex, 0.70, AnimOn(), TextMode())
 		k.SizeChamber(o.trailCh, math.floor(o.size * 0.70 + 0.5), false)
@@ -728,7 +728,7 @@ local function BuildOrbs()
 	ClickArea(hp, 0.62)
 	hp.halo = Halo(hp.art, 124, { 1, 0.1, 0.08 })
 	hp.haloAG = Pulse(hp.halo, 0.35, 1, 0.45)
-	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_diablo", false)
+	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_ring", false)
 	S.me[#S.me + 1] = {
 		hp = oh.bar, trail = oh.trailCh.bar, hpVal = oh.valText, hpPct = oh.pctText,
 		tintHp = function(r, g, b) k.TintChamber(oh.ch, r, g, b) end,
@@ -738,7 +738,7 @@ local function BuildOrbs()
 	-- seu recurso (com os pontos de combo em arco)
 	local mp = UnitButton("EngenhocaUFOrbPower", "player", 108, 108)
 	ClickArea(mp, 0.62)
-	local om = FullOrb(mp.art, 108, MEDIA .. "orb_diablo", true)
+	local om = FullOrb(mp.art, 108, MEDIA .. "orb_ring", true)
 	S.me[#S.me + 1] = {
 		pow = om.bar, powVal = om.valText, powPct = om.pctText,
 		tintPow = function(r, g, b) k.TintChamber(om.ch, r, g, b) end,
@@ -753,12 +753,12 @@ local function BuildOrbs()
 	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 124, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
-	local ot = FullOrb(tg.art, 124, MEDIA .. "orb_diablo", false)
+	local ot = FullOrb(tg.art, 124, MEDIA .. "orb_ring", false, "target")
 	local tp = CreateFrame("Frame", nil, tg.art)
 	tp:SetSize(62, 62)
 	tp:SetPoint("CENTER", tg, "BOTTOMLEFT", 4, 12)
 	tp:SetFrameLevel(ot:GetFrameLevel() + 10)
-	local op = FullOrb(tp, 62, MEDIA .. "orb_diablo", false)
+	local op = FullOrb(tp, 62, MEDIA .. "orb_ring", false, "target")
 	local name = tg.art:CreateFontString(nil, "OVERLAY")
 	name:SetFont(FONT, 12, "OUTLINE")
 	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
@@ -781,11 +781,12 @@ local function BuildOrbs()
 		op.valText:Hide(); op.pctText:Hide()
 	end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
+	S.tgColor = S.hpColor -- (esfera: vida sempre vermelha, a sua e a do alvo)
 	return S
 end
 
 -- esfera dividida (vida | recurso), com rastro na metade da vida
-local function SplitOrb(parent, size)
+local function SplitOrb(parent, size, unit)
 	local k = K()
 	local o = CreateFrame("Frame", nil, parent)
 	o:SetPoint("CENTER")
@@ -793,7 +794,7 @@ local function SplitOrb(parent, size)
 	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask_left")
 	LayerTrail(o, o.trailCh, o.hpCh)
 	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
-	o.size = size
+	o.size, o.ringUnit = size, unit
 	o.Restyle = function()
 		k.StyleSplitOrb(o, o.size, AnimOn(), TextMode())
 		k.SizeChamber(o.trailCh, math.floor(o.size * 0.70 + 0.5), false)
@@ -824,7 +825,7 @@ local function BuildSplit()
 	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 136, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
-	local ot = SplitOrb(tg.art, 136)
+	local ot = SplitOrb(tg.art, 136, "target")
 	local name = tg.art:CreateFontString(nil, "OVERLAY")
 	name:SetFont(FONT, 12, "OUTLINE")
 	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
@@ -844,6 +845,7 @@ local function BuildSplit()
 	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
+	S.tgColor = S.hpColor -- (esfera: vida sempre vermelha, a sua e a do alvo)
 	return S
 end
 
@@ -1155,7 +1157,7 @@ local function UpdateHealth(unit, instant)
 	local okH, cur = pcall(UnitHealth, unit)
 	local okM, max = pcall(UnitHealthMax, unit)
 	local r, g, b
-	if unit == "player" then r, g, b = S.hpColor() else r, g, b = k.TargetColor() end
+	if unit == "player" then r, g, b = S.hpColor() else r, g, b = (S.tgColor or k.TargetColor)() end
 	local tm = TextMode()
 	local pf = UnitHealthPercent and PCT[unit] or nil
 	for _, w in ipairs(list) do
@@ -1234,7 +1236,12 @@ local function UpdateInfo(unit)
 	local S = Cur()
 	local list = S and S[unit == "player" and "me" or "tg"]
 	if not list then return end
+	local tint = K() and K().TintRing
 	for _, w in ipairs(list) do
+		if tint and unit ~= "player" then
+			if w.orb then tint(w.orb) end
+			if w.orb2 then tint(w.orb2) end
+		end
 		if w.name then
 			if unit == "player" then SafeText(w.name, UnitName("player") or "") else PaintName(w.name, unit) end
 		end
@@ -1587,7 +1594,7 @@ do
 		xpG:ClearAllPoints()
 		xpG:SetPoint("CENTER", hole, "CENTER", 0, 0)
 		xpG:SetFrameLevel((hole:GetFrameLevel() or 0) + 5)
-		K().StyleFullOrb(xpG.orb, sz, MEDIA .. "orb_diablo", 0.70, AnimOn(), "both")
+		K().StyleFullOrb(xpG.orb, sz, MEDIA .. "orb_ring", 0.70, AnimOn(), "both")
 		for _, e in ipairs({ "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_LEVEL_UP", "PLAYER_UPDATE_RESTING" }) do
 			pcall(xpG.RegisterEvent, xpG, e)
 		end
@@ -1918,9 +1925,9 @@ local function DrawTile(p, st)
 			Disc(p, 16, s * 52, 6, GOLD)
 		end
 	elseif st == "orbs" then
-		Disc(p, 30, -38, 4, RED); Bezel(p, 42, -38, 4, MEDIA .. "orb_diablo")
-		Disc(p, 25, -14, -4, BLUE); Bezel(p, 36, -14, -4, MEDIA .. "orb_diablo")
-		Disc(p, 25, 36, 4, RED); Bezel(p, 36, 36, 4, MEDIA .. "orb_diablo")
+		Disc(p, 30, -38, 4, RED); Bezel(p, 42, -38, 4, MEDIA .. "orb_ring")
+		Disc(p, 25, -14, -4, BLUE); Bezel(p, 36, -14, -4, MEDIA .. "orb_ring")
+		Disc(p, 25, 36, 4, RED); Bezel(p, 36, 36, 4, MEDIA .. "orb_ring")
 	elseif st == "split" then
 		Disc(p, 34, -30, 4, RED, MEDIA .. "orb_mask_left"); Disc(p, 34, -30, 4, BLUE, MEDIA .. "orb_mask_right")
 		Bezel(p, 48, -30, 4, MEDIA .. "orb_split")

@@ -46,19 +46,19 @@ local RED = { 0.84, 0.08, 0.10 }
 local GREEN = { 0.14, 0.78, 0.24 }
 local FALLBACK_POW = {
 	[0] = { 0.12, 0.44, 0.96 }, -- Mana
-	[1] = { 0.92, 0.22, 0.14 }, -- Fúria
-	[2] = { 0.96, 0.48, 0.18 }, -- Foco
+	[1] = { 1.00, 0.47, 0.05 }, -- Fúria (laranja: o vermelho é só da vida)
+	[2] = { 0.80, 0.66, 0.38 }, -- Foco
 	[3] = { 0.96, 0.82, 0.14 }, -- Energia
 	[6] = { 0.16, 0.82, 0.94 }, -- Poder Rúnico
 }
 
 local THEMES = {
-	diablo      = { label = "ORB_TH_DIABLO",      desc = "ORB_TH_DIABLO_D",      inner = 0.70, bezel = MEDIA .. "orb_diablo" },
+	diablo      = { label = "ORB_TH_DIABLO",      desc = "ORB_TH_DIABLO_D",      inner = 0.70, bezel = MEDIA .. "orb_ring" },
 	split       = { label = "ORB_TH_SPLIT",       desc = "ORB_TH_SPLIT_D",       inner = 0.70, bezel = MEDIA .. "orb_split" },
 	souls       = { label = "ORB_TH_SOULS",       desc = "ORB_TH_SOULS_D" },
 	tactical    = { label = "ORB_TH_TACTICAL",    desc = "ORB_TH_TACTICAL_D" },
 	pad_ffxiv   = { label = "ORB_TH_PAD_FFXIV",   desc = "ORB_TH_PAD_FFXIV_D",   pad = true },
-	pad_arpg    = { label = "ORB_TH_PAD_ARPG",    desc = "ORB_TH_PAD_ARPG_D",    pad = true, inner = 0.70, bezel = MEDIA .. "orb_diablo" },
+	pad_arpg    = { label = "ORB_TH_PAD_ARPG",    desc = "ORB_TH_PAD_ARPG_D",    pad = true, inner = 0.70, bezel = MEDIA .. "orb_ring" },
 	pad_horizon = { label = "ORB_TH_PAD_HORIZON", desc = "ORB_TH_PAD_HORIZON_D", pad = true },
 }
 OB.THEMES = THEMES
@@ -211,12 +211,8 @@ local function PowerColor(unit)
 	return FALLBACK_POW[0][1], FALLBACK_POW[0][2], FALLBACK_POW[0][3]
 end
 
+-- vida do alvo pela reação (nunca pela classe: vida na cor da classe confunde)
 local function TargetColor()
-	local okP, isP = pcall(UnitIsPlayer, "target")
-	if okP and not IsSecret(isP) and isP then
-		local r, g, b = ClassColor("target")
-		if r then return r, g, b end
-	end
 	local okA, atk = pcall(UnitCanAttack, "player", "target")
 	if okA and not IsSecret(atk) and not atk then return 0.22, 0.78, 0.30 end
 	local okR, react = pcall(UnitReaction, "target", "player")
@@ -1190,6 +1186,32 @@ local function TintChamber(ch, r, g, b)
 	ch.sw2:SetVertexColor(r * 0.72, g * 0.72, b * 0.72)
 end
 
+-- contorno das esferas: o mesmo anel em todas; com "Sua borda e o anel do retrato"
+-- (Cor da classe) ligado, na cor da classe (o alvo: só quando é jogador, com a opção dele)
+local ringOrbs = setmetatable({}, { __mode = "k" })
+local function TintRing(orb)
+	local t = orb and orb.bezel
+	if not t then return end
+	local unit = orb.ringUnit or "player"
+	local fr = NS.db and NS.db.frames
+	local r, g, b
+	if fr and ((unit == "player" and fr.playerBorder ~= false) or (unit ~= "player" and fr.targetBorder ~= false)) then
+		local okP, isP = true, true
+		if unit ~= "player" then okP, isP = pcall(UnitIsPlayer, unit) end
+		if okP and not IsSecret(isP) and isP == true then r, g, b = ClassColor(unit) end
+	end
+	if r then
+		pcall(t.SetDesaturated, t, true)
+		t:SetVertexColor(0.35 + 0.65 * r, 0.35 + 0.65 * g, 0.35 + 0.65 * b)
+	else
+		pcall(t.SetDesaturated, t, false)
+		t:SetVertexColor(1, 1, 1)
+	end
+end
+function OB.Retint()
+	for orb in pairs(ringOrbs) do TintRing(orb) end
+end
+
 local function BuildFullOrb(orb, opts)
 	opts = opts or {}
 	local bowl = orb:CreateTexture(nil, "BACKGROUND")
@@ -1262,6 +1284,8 @@ local function StyleFullOrb(orb, size, bezelTex, innerFrac, swirlOn, textMode)
 	if orb.es then orb.es:SetSize(inner, inner) end
 	orb.gloss:SetSize(inner, inner)
 	orb.bezel:SetTexture(bezelTex)
+	ringOrbs[orb] = true
+	TintRing(orb)
 
 	local big = math.max(9, math.min(18, math.floor(size * 0.125 + 0.5)))
 	local small = math.max(8, math.min(14, math.floor(size * 0.10 + 0.5)))
@@ -1395,6 +1419,8 @@ local function StyleSplitOrb(orb, size, swirlOn, textMode)
 		dot:ClearAllPoints()
 		dot:SetPoint("CENTER", orb, "CENTER", math.cos(a) * rad, math.sin(a) * rad)
 	end
+	ringOrbs[orb] = true
+	TintRing(orb)
 end
 
 local function PaintCombos(comboF, combos, cur, max)
@@ -2243,7 +2269,7 @@ end
 OB.Kit = {
 	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb,
 	BuildLiquidChamber = BuildLiquidChamber, SizeChamber = SizeChamber, TintChamber = TintChamber, PaintCombos = PaintCombos,
-	FormatDualText = FormatDualText, FormatSingleText = FormatSingleText,
+	FormatDualText = FormatDualText, FormatSingleText = FormatSingleText, TintRing = TintRing,
 	PowerColor = PowerColor, TargetColor = TargetColor, ClassColor = ClassColor, RED = RED,
 }
 
