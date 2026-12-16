@@ -438,63 +438,43 @@ local function BuildCast(parent, unit, w, h, comic)
 	return cb
 end
 
--- lançamento em volta da esfera: um arco que enche com a magia (quem anima é o jogo,
--- até com o tempo escondido). Fala igual à barra com o resto do código: cb.bar é um
--- "faz de conta" de barra que passa tudo para o arco (Cooldown).
--- side: onde fica o nome embaixo ("left"/"right" = fugindo da esferinha do recurso)
+-- lançamento em meia volta da esfera: meio anel do lado de fora que enche de baixo
+-- para cima (canalizar: esvazia). É uma barra de verdade (vertical, com a textura do
+-- meio anel), então anda sozinha até com o tempo escondido, igual à barra de baixo.
+-- side: "left" (a sua, lado de fora à esquerda) | "right" (a do alvo)
 local function BuildCastRing(btn, unit, size, side)
+	local tex = MEDIA .. (side == "right" and "cast_half_r" or "cast_half_l")
 	local cb = CreateFrame("Frame", nil, btn)
-	cb:SetSize(size, size)
-	cb:SetPoint("CENTER", btn, "CENTER", 0, 0)
+	cb:SetSize(math.floor(size / 2), size)
+	cb:SetPoint(side == "right" and "LEFT" or "RIGHT", btn, "CENTER", 0, 0)
 	cb.unit = unit
 	local track = cb:CreateTexture(nil, "BACKGROUND")
-	track:SetTexture(MEDIA .. "cast_ring")
+	track:SetTexture(tex)
 	track:SetAllPoints()
 	track:SetVertexColor(0, 0, 0, 0.6)
-	local cd = CreateFrame("Cooldown", nil, cb)
-	cd:SetAllPoints()
-	pcall(cd.SetSwipeTexture, cd, MEDIA .. "cast_ring")
-	pcall(cd.SetDrawSwipe, cd, true)
-	pcall(cd.SetDrawEdge, cd, false)
-	pcall(cd.SetDrawBling, cd, false)
-	pcall(cd.SetHideCountdownNumbers, cd, true)
-	pcall(cd.EnableMouse, cd, false)
-	local bar = { max = 1 }
-	-- lançar: o arco cresce; canalizar: o arco diminui
-	function bar.SetMinMaxValues(_, _, mx)
-		bar.max = tonumber(mx) or 1
-		pcall(cd.SetReverse, cd, not cb.isChannel)
-		if cb.startTime and cb.endTime then
-			pcall(cd.SetCooldown, cd, cb.startTime, math.max(0.1, cb.endTime - cb.startTime))
-		end
-	end
-	function bar.GetMinMaxValues() return 0, bar.max end
-	function bar.SetValue() end
-	function bar.SetTimerDuration(_, dur)
-		pcall(cd.SetReverse, cd, not cb.isChannel)
-		if cd.SetCooldownFromDurationObject then pcall(cd.SetCooldownFromDurationObject, cd, dur) end
-	end
-	function bar.ClearTimerDuration() end
-	function bar.SetStatusBarColor(_, r, g, b) pcall(cd.SetSwipeColor, cd, r, g, b, 1) end
+	local bar = CreateFrame("StatusBar", nil, cb)
+	bar:SetAllPoints()
+	bar:SetOrientation("VERTICAL")
+	bar:SetStatusBarTexture(tex)
+	bar:SetMinMaxValues(0, 1)
+	bar:SetValue(0)
 	cb.bar = bar
-	-- nome embaixo da esfera (o tempo fica só na barra de baixo)
+	-- nome embaixo da esfera, fugindo da esferinha do recurso (o tempo fica só na barra de baixo)
 	local tf = CreateFrame("Frame", nil, cb)
 	tf:SetAllPoints()
+	tf:SetFrameLevel(bar:GetFrameLevel() + 3)
 	cb.text = tf:CreateFontString(nil, "OVERLAY")
 	cb.text:SetFont(FONT, 10, "OUTLINE")
 	cb.text:SetTextColor(1, 0.92, 0.75)
 	cb.text:SetWidth(150)
 	cb.text:SetWordWrap(false)
 	local pad = math.floor((size - btn:GetWidth()) / 2) + 3
-	if side == "left" then
-		cb.text:SetPoint("TOPRIGHT", btn, "BOTTOM", 24, -pad)
-		cb.text:SetJustifyH("RIGHT")
-	elseif side == "right" then
+	if side == "right" then
 		cb.text:SetPoint("TOPLEFT", btn, "BOTTOM", -24, -pad)
 		cb.text:SetJustifyH("LEFT")
 	else
-		cb.text:SetPoint("TOP", btn, "BOTTOM", 0, -pad)
-		cb.text:SetJustifyH("CENTER")
+		cb.text:SetPoint("TOPRIGHT", btn, "BOTTOM", 24, -pad)
+		cb.text:SetJustifyH("RIGHT")
 	end
 	cb.time = tf:CreateFontString(nil, "OVERLAY")
 	cb.time:Hide()
@@ -502,9 +482,9 @@ local function BuildCastRing(btn, unit, size, side)
 	cb.icon:Hide()
 	cb.spark = tf:CreateTexture(nil, "OVERLAY")
 	cb.spark:Hide()
-	-- piscada do fim (o anel inteiro) + sumir
+	-- piscada do fim (o meio anel inteiro) + sumir
 	cb.flash = tf:CreateTexture(nil, "OVERLAY", nil, 2)
-	cb.flash:SetTexture(MEDIA .. "cast_ring")
+	cb.flash:SetTexture(tex)
 	cb.flash:SetBlendMode("ADD")
 	cb.flash:SetAllPoints(cb)
 	cb.flash:SetAlpha(0)
@@ -922,7 +902,7 @@ local function BuildSplit()
 	S.pieces.me = me
 	S.barMe = BuildCast(me, "player", 170, 14)
 	S.barMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
-	S.ringMe = BuildCastRing(me, "player", 128) -- (a esfera dividida aparece um pouco menor que o quadro)
+	S.ringMe = BuildCastRing(me, "player", 128, "left") -- (a esfera dividida aparece um pouco menor que o quadro)
 	S.foot = 26
 	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
 	ClickArea(tg, 0.62)
@@ -945,7 +925,7 @@ local function BuildSplit()
 	S.pieces.tg = tg
 	S.barTg = BuildCast(tg, "target", 170, 14)
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
-	S.ringTg = BuildCastRing(tg, "target", 128)
+	S.ringTg = BuildCastRing(tg, "target", 128, "right")
 	S.castMe, S.castTg = S.barMe, S.barTg
 	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
