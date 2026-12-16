@@ -14,11 +14,12 @@
 - Professions: items the vendor sells cheaper show a vendor icon and clicking them points the arrow to the vendor; the footer no longer overlaps.
 - Meter: bars slide smoothly to the new value and numbers refresh 4 times per second in combat.
 - Your frames: your **Clicks & Macros** bindings (heal etc.) now work on the Orbs, Split orb and Comic frames: the inside of the orb / the bar takes your clicks, the orb's rim and the portrait keep left = target, right = the game's menu.
-- Your frames: with a layout on, its "you" piece can become an **XP globe** (purple; blue with the rested bonus, details on hover). It's the new default of "Layout bars".
+- Your frames: with a layout on, its "you" piece can become an **XP globe** (purple; blue with the rested bonus, details on hover), only when the layout's own XP bar is hidden with that piece.
 - Your frames: the **Game** style now has options too: bar numbers (the game's own status text), where your auras go ("On the frame": buffs above the game's frame, debuffs to its left) and a shortcut to Edit Mode.
 - Your frames: the red low-health glow no longer lights up at full health when the game hides the health value.
 - Orbs: every orb (Diablo layout, gamepad RPG layout, your Orbs frames and the XP globe) now uses the same gold ring as the Split orb. With "Your border and portrait ring" (Class color) on, the ring takes your class color; the target's, with its option, when it is a player.
 - Orbs: health is always red (yours and the target's); the target is never colored by class anymore. Rage is now orange so it doesn't look like health.
+- Layouts: the XP bar works like the game's: purple, blue while you have rested bonus, with the bonus stretch shown lighter after the filled part.
 - Fixes: target cast bar of the gamepad layouts and the cast time/latency on your cast bar no longer test values the game may hide.
 
 ## 1.0.15

@@ -1577,6 +1577,11 @@ do
 			if ok then hole = h end
 		end
 		if hole and Capped() then hole = nil end
+		-- o Modelo já mostra a barra de XP dele: sem globo repetido
+		if hole and NS.Orbs.XPBarShown then
+			local ok, shown = pcall(NS.Orbs.XPBarShown)
+			if ok and shown then hole = nil end
+		end
 		if not hole then
 			if xpG then
 				xpG:Hide()

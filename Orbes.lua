@@ -1495,6 +1495,11 @@ local function BuildXPBar(parent, segments, col)
 	bg:SetAllPoints()
 	bg:SetColorTexture(0.04, 0.03, 0.03, 0.92)
 	UI.Border(xp, { 0.34, 0.26, 0.14, 0.9 }, 0, "BORDER")
+	-- o bônus de descanso: trecho azul-claro logo depois da parte cheia (como no jogo)
+	xp.restTex = xp:CreateTexture(nil, "BORDER", nil, 2)
+	xp.restTex:SetTexture(BAR_TEX)
+	xp.restTex:SetVertexColor(0.30, 0.58, 1, 0.45)
+	xp.restTex:Hide()
 	xp.ticks = {}
 	if segments and segments > 1 then
 		for i = 1, segments - 1 do
@@ -2803,17 +2808,52 @@ local function EnsureCombatTicker()
 	end
 end
 
+-- barras de XP dos Modelos (o globo de XP do Quadros.lua só aparece sem nenhuma à vista)
+local function XPBars()
+	return {
+		ui.dual and ui.dual.tray.xp, ui.split and ui.split.rightW.xp, ui.souls and ui.souls.xpBar,
+		ui.tactical and ui.tactical.deck.xp, ui.padCross and ui.padCross.core.xp,
+	}
+end
+function OB.XPBarShown()
+	local bars = XPBars()
+	for i = 1, 5 do
+		local b = bars[i]
+		if b and b:IsVisible() and (b.GetEffectiveAlpha and b:GetEffectiveAlpha() or 1) > 0.05 then return true end
+	end
+	return false
+end
+-- XP como no jogo: roxa; azul com o descanso (e o trecho do bônus mais claro)
+local XP_NORMAL, XP_RESTED = { 0.58, 0.22, 0.82 }, { 0.12, 0.44, 0.96 }
+local function PaintXP(bar, frac, rest)
+	if not bar then return end
+	bar:SetValue(frac)
+	local c = rest > 0 and XP_RESTED or XP_NORMAL
+	bar:SetStatusBarColor(c[1], c[2], c[3])
+	local t = bar.restTex
+	if not t then return end
+	local w = bar:GetWidth() or 0
+	local rw = math.min(rest, 1 - frac) * w
+	if w <= 0 or rw < 1 then t:Hide() return end
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", bar, "TOPLEFT", math.floor(frac * w + 0.5), 0)
+	t:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", math.floor(frac * w + 0.5), 0)
+	t:SetWidth(rw)
+	t:Show()
+end
 local function UpdateXPAndInfo()
 	local th = ThemeKey()
 	if th == "off" or not holder then return end
 	local okX, xp = pcall(UnitXP, "player")
 	local okM, mx = pcall(UnitXPMax, "player")
-	local frac = (okX and okM and type(xp) == "number" and type(mx) == "number" and mx > 0) and (xp / mx) or 0
-	if ui.dual then ui.dual.tray.xp:SetValue(frac) end
-	if ui.split then ui.split.rightW.xp:SetValue(frac) end
-	if ui.souls then ui.souls.xpBar:SetValue(frac) end
-	if ui.tactical then ui.tactical.deck.xp:SetValue(frac) end
-	if ui.padCross then ui.padCross.core.xp:SetValue(frac) end
+	local ok = okX and okM and type(xp) == "number" and type(mx) == "number" and not IsSecret(xp) and not IsSecret(mx) and mx > 0
+	local frac = ok and (xp / mx) or 0
+	local rest = 0
+	if ok and GetXPExhaustion then
+		local okR, r = pcall(GetXPExhaustion)
+		if okR and type(r) == "number" and not IsSecret(r) and r > 0 then rest = r / mx end
+	end
+	for _, b in pairs(XPBars()) do PaintXP(b, frac, rest) end
 
 	-- Nome completo (compatível com sobrenome do Forever!) / Nível / Ouro / Bolsas / Durabilidade
 	local pname = UnitFullNameSafe("player")
@@ -3508,7 +3548,7 @@ do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 		"UPDATE_SHAPESHIFT_FORM", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_TARGET_CHANGED",
-		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
+		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "UPDATE_EXHAUSTION",
 		"UPDATE_INVENTORY_DURABILITY", "LFG_COMPLETION_REWARD", "SCENARIO_COMPLETED",
 		"SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "BOSS_KILL", "GAME_PAD_ACTIVE_CHANGED", "CVAR_UPDATE" }) do
 		pcall(ev.RegisterEvent, ev, e)
@@ -3600,7 +3640,7 @@ do
 			UpdateTargetCast()
 			return
 		end
-		if event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_MONEY"
+		if event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_MONEY" or event == "UPDATE_EXHAUSTION"
 			or event == "BAG_UPDATE_DELAYED" or event == "UPDATE_INVENTORY_DURABILITY" then
 			UpdateXPAndInfo()
 			return
