@@ -30,7 +30,7 @@ NS.DEFAULTS.uf = {
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
 	castStyle = "bar", -- nas esferas: "bar" (embaixo) | "ring" (arco em volta da esfera)
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
-	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
+	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar); na Esfera dividida, fora do "keep", entra o globo de XP
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
 }
@@ -606,7 +606,7 @@ local AU = { buff = { px = 22, n = 12, line = 10 }, debuff = { px = 28, n = 8, l
 local function MyAuras() return NS.db ~= nil and D().auras == "frame" end
 local function HoleMode()
 	local h = NS.db and D().holes
-	return (h == "keep" or h == "auras" or h == "xp") and h or "hide"
+	return (h == "keep" or h == "auras") and h or "hide"
 end
 local auraFmt
 local function AuraFmt()
@@ -1615,14 +1615,15 @@ local function MuteHud(st)
 end
 
 ------------------------------------------------------------------------
--- Globo de XP: no lugar da sua peça do Modelo ("Barras do Modelo" = Globo de XP).
--- Roxo; azul com o bônus de descanso. Some no nível máximo.
+-- Globo de XP: no lugar da sua esfera do Modelo Esfera Dividida (fora do "Manter").
+-- Roxo; azul com o bônus de descanso, e uma faixa azul-escura até onde o descanso
+-- vai. Some no nível máximo.
 -- E o estilo "Do jogo": os seus efeitos perto do quadro do jogo.
 ------------------------------------------------------------------------
 local XpGlobe, GameExtras
 do
 	local xpG
-	local XP_PURPLE, XP_BLUE = { 0.58, 0.22, 0.86 }, { 0.16, 0.45, 1 }
+	local XP_PURPLE, XP_BLUE, XP_REST = { 0.58, 0.22, 0.86 }, { 0.16, 0.45, 1 }, { 0.07, 0.17, 0.46 }
 	local function Num(n)
 		return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
 	end
@@ -1653,6 +1654,12 @@ do
 		if not (T_EASE and pcall(o.bar.SetValue, o.bar, xp, T_EASE)) then o.bar:SetValue(xp) end
 		local c = rest > 0 and XP_BLUE or XP_PURPLE
 		K().TintChamber(o.ch, c[1], c[2], c[3])
+		-- a faixa azul-escura: até onde o bônus de descanso vai
+		local rb = xpG.rest.bar
+		rb:SetMinMaxValues(0, mx)
+		local top = math.min(mx, xp + rest)
+		if not (T_EASE and pcall(rb.SetValue, rb, top, T_EASE)) then rb:SetValue(top) end
+		rb:SetShown(rest > 0)
 		local okL, lv = pcall(UnitLevel, "player")
 		o.valText:SetText(string.format(L.UF_XP_LV, (okL and Plain(lv)) and lv or 0))
 		o.pctText:SetText(math.floor(xp / mx * 100) .. "%")
@@ -1680,6 +1687,14 @@ do
 		o:SetPoint("CENTER")
 		K().BuildFullOrb(o, { combo = false })
 		xpG.orb = o
+		-- câmara de trás (azul-escura) com o XP + descanso; a de XP fica na frente
+		local rc = K().BuildLiquidChamber(o, MEDIA .. "orb_mask")
+		local lv = o.ch.bar:GetFrameLevel()
+		rc.bar:SetFrameLevel(lv)
+		o.ch.bar:SetFrameLevel(lv + 1)
+		K().TintChamber(rc, XP_REST[1], XP_REST[2], XP_REST[3])
+		rc.bar:Hide()
+		xpG.rest = rc
 		xpG:EnableMouse(true)
 		xpG:SetScript("OnEnter", Tip)
 		xpG:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1689,7 +1704,8 @@ do
 	end
 	XpGlobe = function()
 		local hole
-		if NS.db and Style() ~= "game" and HoleMode() == "xp" and NS.Orbs and NS.Orbs.MeHole and K() then
+		-- só a Esfera dividida dá o lugar (MeHole); com "Manter" a esfera dela não some
+		if NS.db and Style() ~= "game" and HoleMode() ~= "keep" and NS.Orbs and NS.Orbs.MeHole and K() then
 			local ok, h = pcall(NS.Orbs.MeHole)
 			if ok then hole = h end
 		end
@@ -1706,12 +1722,15 @@ do
 		local w, h = hole:GetWidth(), hole:GetHeight()
 		if type(w) ~= "number" or w <= 0 then w = 100 end
 		if type(h) ~= "number" or h <= 0 then h = 100 end
-		local sz = math.floor(math.max(48, math.min(118, math.min(w, h) * ratio)) + 0.5)
+		-- o anel do globo é recortado (ocupa o quadro todo); o da esfera dividida tem
+		-- margem: 0.852 deixa os dois do mesmo tamanho na tela
+		local sz = math.floor(math.max(44, math.min(w, h) * ratio * 0.852) + 0.5)
 		xpG:SetSize(sz, sz)
 		xpG:ClearAllPoints()
 		xpG:SetPoint("CENTER", hole, "CENTER", 0, 0)
 		xpG:SetFrameLevel((hole:GetFrameLevel() or 0) + 5)
 		K().StyleFullOrb(xpG.orb, sz, MEDIA .. "orb_ring", 0.70, AnimOn(), "both")
+		K().SizeChamber(xpG.rest, xpG.orb.inner or sz, false)
 		for _, e in ipairs({ "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_LEVEL_UP", "PLAYER_UPDATE_RESTING" }) do
 			pcall(xpG.RegisterEvent, xpG, e)
 		end
@@ -2259,7 +2278,7 @@ function UF.BuildCard(body)
 	end
 	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
-	local rHole = ChipRow(L.UF_HOLES, "holes", { { "xp", L.UF_HO_XP }, { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
+	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
 	mv:SetPoint("TOPLEFT", 14, -150)

@@ -2260,17 +2260,11 @@ function OB.UnitHoles()
 		return { me = ui.tactical.me, tg = ui.tactical.tgt }
 	end
 end
--- a peça "você" do Modelo que sumiu (o Quadros.lua põe o globo de XP no lugar)
+-- a esfera "você" do Modelo Esfera dividida, quando sumiu (o Quadros.lua põe o
+-- globo de XP no lugar); os outros Modelos já têm barra de XP
 function OB.MeHole()
-	local c = {}
-	if ui.padCross then c[#c + 1] = ui.padCross.core end
-	if ui.souls then c[#c + 1] = ui.souls.box end
-	if ui.split then c[#c + 1] = ui.split.center end
-	if ui.dual then c[#c + 1] = ui.dual.left end
-	if ui.tactical then c[#c + 1] = ui.tactical.me end
-	for _, f in ipairs(c) do
-		if f.ufMuted and f:IsVisible() then return f end
-	end
+	local f = ui.split and ui.split.center
+	if f and f.ufMuted and f:IsVisible() then return f end
 end
 function OB.ThemeName()
 	local t = THEMES[ThemeKey()]
