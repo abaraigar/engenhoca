@@ -1,6 +1,6 @@
 # Engenhoca
 
-## Next
+## 1.0.17
 
 - HUD layouts: the empty box of the game's main action bar no longer blocks clicks on the bottom action bar buttons.
 - HUD layouts: the chat goes back to the bottom-left corner. It only remembers a new spot when you drag it yourself (resizing or the game rearranging the chat no longer saves a position).
