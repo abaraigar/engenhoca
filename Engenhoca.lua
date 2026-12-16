@@ -3874,6 +3874,55 @@ end
 NS.Slash = NS.Slash or {}
 NS.Slash.voo = LeaveReport
 
+-- /engenhoca mouse: tudo o que pega clique debaixo do mouse (de cima para baixo);
+-- serve para achar quadro invisível que tampa botão
+NS.Slash.mouse = function()
+	local STRATA = { WORLD = 0, BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5,
+		FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+	local function Num(v)
+		local ok, r = pcall(function() return math.floor(v + 0.5) end)
+		return ok and r or "?"
+	end
+	local function Name(f)
+		local ok, n = pcall(function() return f.GetDebugName and f:GetDebugName() end)
+		if ok and type(n) == "string" and n ~= "" then return n end
+		n = f.GetName and f:GetName()
+		if type(n) == "string" then return n end
+		local p = f.GetParent and f:GetParent()
+		local pn = p and p.GetName and p:GetName()
+		return "(sem nome, pai " .. tostring(pn or "?") .. ")"
+	end
+	local function Catches(f)
+		local ok, r = pcall(function()
+			if not (f.IsVisible and f:IsVisible() and f.IsMouseOver and f:IsMouseOver()) then return false end
+			if f.IsMouseClickEnabled then return f:IsMouseClickEnabled() == true end
+			return f.IsMouseEnabled and f:IsMouseEnabled() == true
+		end)
+		return ok and r == true
+	end
+	local list = {}
+	local f = EnumerateFrames and EnumerateFrames()
+	while f do
+		if Catches(f) then list[#list + 1] = f end
+		f = EnumerateFrames(f)
+	end
+	table.sort(list, function(a, b)
+		local sa = STRATA[a:GetFrameStrata()] or 0
+		local sb = STRATA[b:GetFrameStrata()] or 0
+		if sa ~= sb then return sa > sb end
+		return (a:GetFrameLevel() or 0) > (b:GetFrameLevel() or 0)
+	end)
+	NS.Print("O que pega o clique debaixo do mouse (o de cima ganha):")
+	if #list == 0 then print("   nada") end
+	for i = 1, math.min(#list, 10) do
+		local q = list[i]
+		local okA, a = pcall(q.GetEffectiveAlpha, q)
+		print(string.format("   %d. %s  %s/%s  %sx%s  opacidade=%s", i, Name(q), tostring(q:GetFrameStrata()),
+			tostring(q:GetFrameLevel()), Num(q:GetWidth()), Num(q:GetHeight()),
+			okA and tostring(Num((a or 0) * 100)) .. "%" or "?"))
+	end
+end
+
 -- desenho pequeno ao lado da opção: 3 posturas e o botão de sair do voo
 -- (na mesma linha quando ligado; embaixo quando desligado)
 local function LeavePreview(card, y)
