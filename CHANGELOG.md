@@ -1,6 +1,6 @@
 # Engenhoca
 
-## Next
+## 1.0.22
 
 - Your frames: the focus frame now shows its buffs and debuffs, like the target (buffs above, debuffs on the outer side), smaller and fewer (up to 8 buffs and 6 debuffs). Its default spot moved a bit up so it does not sit on the target's debuffs.
 
