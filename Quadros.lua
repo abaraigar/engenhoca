@@ -34,6 +34,7 @@ NS.DEFAULTS.uf = {
 	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar); na Esfera dividida, fora do "keep", entra o globo de XP
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
+	lowAt = 0.35,    -- "Pouca vida": abaixo de quanto da sua vida a sua peça pulsa (0.20 | 0.35 | 0.50; "alert" = false: não avisa)
 	buffMax = 12,    -- quantos buffs aparecem no quadro (os seus e os do alvo): 8 | 12 | 20 | 40 (todos)
 }
 
@@ -161,7 +162,8 @@ local function StepCurve(limit)
 	if not (ok and cv) then return nil end
 	local step = Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step
 	if step and cv.SetType then pcall(cv.SetType, cv, step) end
-	for _, pt in ipairs({ { 0, 1 }, { limit, 1 }, { limit + 0.002, 0 }, { 1, 0 } }) do
+	-- (0% = morto: apagado)
+	for _, pt in ipairs({ { 0, 0 }, { 0.001, 1 }, { limit, 1 }, { limit + 0.002, 0 }, { 1, 0 } }) do
 		if not pcall(cv.AddPoint, cv, pt[1], pt[2]) then
 			if not (CreateVector2D and pcall(cv.AddPoint, cv, CreateVector2D(pt[1], pt[2]))) then return nil end
 		end
@@ -179,6 +181,9 @@ local function GateLow(tex, unit, limit, okH, cur, okM, max)
 	if not tex then return end
 	tex:SetAlpha(0) -- (apagado por padrão: se o jogo ignorar o valor abaixo, não acende à toa)
 	if not (NS.db and D().alert ~= false) then return end
+	-- morto ou fantasma: não pulsa
+	local okD, dead = pcall(UnitIsDeadOrGhost, unit)
+	if okD and not IsSecret(dead) and dead then return end
 	if okH and okM and Plain(cur) and Plain(max) then
 		tex:SetAlpha((max > 0 and cur > 0 and cur / max < limit) and 1 or 0)
 		return
@@ -1558,7 +1563,10 @@ local function UpdateHealth(unit, instant)
 			if w.tintHp then w.tintHp(r, g, b) end
 			if w.hpVal and w.hpPct then k.FormatDualText(w.hpVal, w.hpPct, tm, okH, cur, okM, max, pf)
 			elseif w.hpText then k.FormatSingleText(w.hpText, tm, okH, cur, okM, max, pf) end
-			if w.low then GateLow(w.low, unit, w.exec and EXECUTE or LOW_HP, okH, cur, okM, max) end
+			if w.low then
+				local at = tonumber(D().lowAt) or LOW_HP
+				GateLow(w.low, unit, w.exec and EXECUTE or math.max(0.05, math.min(0.9, at)), okH, cur, okM, max)
+			end
 		end
 	end
 end
@@ -2163,6 +2171,8 @@ local function OnEvent(_, ev, unit, arg2)
 			local ok2, n2 = pcall(UnitChannelInfo, unit)
 			if (ok1 and Has(n1)) or (ok2 and Has(n2)) then CastStart(cb) else CastEnd(cb, CAST_END[ev]) end
 		end
+	elseif ev == "PLAYER_DEAD" or ev == "PLAYER_ALIVE" or ev == "PLAYER_UNGHOST" then
+		UpdateHealth("player", true)
 	elseif ev == "PLAYER_TARGET_CHANGED" then
 		UpdateTarget()
 	elseif ev == "PLAYER_REGEN_DISABLED" or ev == "PLAYER_REGEN_ENABLED" then
@@ -2192,7 +2202,8 @@ local function Events(on)
 	for _, e in ipairs(UNIT_EVENTS) do
 		if not pcall(driver.RegisterUnitEvent, driver, e, "player", "target") then pcall(driver.RegisterEvent, driver, e) end
 	end
-	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD" }) do
+	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD",
+		"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
 		driver:RegisterEvent(e)
 	end
 end
@@ -2540,7 +2551,7 @@ function UF.BuildCard(body)
 	-- linha 2: as caixas lado a lado (a explicação fica na dica ao passar o mouse)
 	local checks = {}
 	local x = 14
-	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D } }) do
+	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D } }) do
 		local key = o[1]
 		local ck = UI.Check(ctl, o[2], function() return D()[key] ~= false end, function(v)
 			D()[key] = v and true or false
@@ -2578,7 +2589,13 @@ function UF.BuildCard(body)
 			b:SetWidth(math.max(60, math.floor((b.text:GetStringWidth() or 50) + 20)))
 			if prevB then b:SetPoint("LEFT", prevB, "RIGHT", 4, 0) else b:SetPoint("LEFT", r, "LEFT", 132, 0) end
 			b:SetScript("OnClick", function()
-				D()[key] = val
+				if key == "lowAt" then
+					-- "Não avisar" desliga o aviso (e guarda o último %)
+					D().alert = val ~= "off"
+					if val ~= "off" then D().lowAt = val end
+				else
+					D()[key] = val
+				end
 				if key == "castStyle" then
 					D().cast = nil -- (o antigo "Barra de lançamento nos quadros" vira esta escolha)
 					if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
@@ -2610,6 +2627,7 @@ function UF.BuildCard(body)
 		rows[#rows + 1] = r
 		return r
 	end
+	local rLow = ChipRow(L.UF_LOW, "lowAt", { { "off", L.UF_LOW_OFF }, { 0.2, "20%" }, { 0.35, "35%" }, { 0.5, "50%" } }, L.UF_LOW_TT)
 	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "center", L.UF_CS_MID }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
@@ -2669,6 +2687,12 @@ function UF.BuildCard(body)
 			-- "Lançamento" em todos os estilos nossos ("Meia volta" só nas esferas)
 			local orb = want == "orbs" or want == "split"
 			local y = game and -44 or -90
+			-- "Pouca vida" (o aviso pulsando): só nos estilos nossos
+			rLow:SetShown(not game)
+			rLow:ClearAllPoints()
+			rLow:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rLow.Paint(D().alert == false and "off" or (tonumber(D().lowAt) or 0.35))
+			if not game then y = y - 28 end
 			rCast:SetShown(not game)
 			rCast:ClearAllPoints()
 			rCast:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
