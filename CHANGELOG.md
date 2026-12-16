@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.23
+
+- Bank: the **Buy** button for a new bank tab no longer triggers the "action blocked" error. Only the Blizzard interface may buy tabs, so the button now presses the game's own purchase button (the price confirmation is the game's). If the game does not show its confirmation, the game's bank window comes back on screen so you can buy the tab there.
+- Auction list: tabards (including the guild tabard) are no longer listed to auction; they are kept.
+
 ## 1.0.22
 
 - Your frames: the focus frame now shows its buffs and debuffs, like the target (buffs above, debuffs on the outer side), smaller and fewer (up to 8 buffs and 6 debuffs). Its default spot moved a bit up so it does not sit on the target's debuffs.

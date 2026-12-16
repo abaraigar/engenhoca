@@ -5,7 +5,7 @@
 ## Notes-esES: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
 ## Notes-esMX: Clics de sanación, contorno, reutilizaciones, iconos en el mapa, flecha de viaje, profesiones, subasta, bolsas y automatización. Sencillo.
 ## Author: Tio Ed
-## Version: 1.0.22
+## Version: 1.0.23
 ## X-License: GPL-3.0
 ## X-Curse-Project-ID: 1872809
 ## IconTexture: Interface\Icons\Trade_Engineering
