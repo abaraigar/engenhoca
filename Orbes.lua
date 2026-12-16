@@ -2178,6 +2178,24 @@ local function HealthPctFn(c) return UnitHealthPercent("player", true, c) end
 local function PowerPctFn(c) return UnitPowerPercent("player", nil, true, c) end
 local function TargetPctFn(c) return UnitHealthPercent("target", true, c) end
 
+-- desliga o Modelo (o "Estilo dos quadros" pediu para usar os dele); volta pela aba Modelos
+function OB.TurnOff()
+	if not NS.db then return end
+	local d = D()
+	local cur = ThemeKey()
+	if THEMES[cur] then
+		if THEMES[cur].pad then d.lastPadTheme = cur else d.lastTheme = cur end
+	end
+	d.theme = "off"
+	if type(d.modeTheme) ~= "table" then d.modeTheme = {} end
+	d.modeTheme[InputMode()] = "off"
+	OB.Layout()
+end
+function OB.ThemeName()
+	local t = THEMES[ThemeKey()]
+	return t and L[t.label] or ""
+end
+
 -- peças dos modelos que o "Estilo dos quadros" (Quadros.lua) também usa
 OB.Kit = {
 	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb,

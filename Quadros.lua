@@ -1409,7 +1409,19 @@ function UF.BuildCard(body)
 		hl:SetAllPoints(b.fill)
 		b:SetScript("OnClick", function()
 			if HudOn() then
-				NS.Print(L.UF_HUD_NOTE)
+				-- um Modelo de interface manda nos quadros: pergunta e troca aqui mesmo
+				if st == "game" then return end
+				local O = NS.Orbs
+				NS.Confirm(string.format(L.UF_HUD_ASK, O.ThemeName and O.ThemeName() or ""), function()
+					if Locked() then
+						NS.Print(L.UF_LATER)
+						return
+					end
+					D().style = st
+					if O.TurnOff then O.TurnOff() end
+					UF.Apply()
+					NS.Refresh()
+				end)
 				return
 			end
 			D().style = st
@@ -1497,9 +1509,9 @@ function UF.BuildCard(body)
 				UI.Paint(b.edge, (sel and not hud) and C.gold or C.line)
 				local c = (sel and not hud) and C.gold or C.text
 				b.label:SetTextColor(c[1], c[2], c[3])
-				b:SetAlpha(hud and 0.45 or 1)
+				b:SetAlpha((hud and b.st == "game") and 0.45 or 1)
 			end
-			desc:SetText(L["UF_ST_" .. want:upper() .. "_D"])
+			desc:SetText(L["UF_ST_" .. (hud and "game" or want):upper() .. "_D"])
 			local on = Style() ~= "game"
 			SetEnabled(size, on)
 			for _, b in ipairs(chips) do
@@ -1515,7 +1527,7 @@ function UF.BuildCard(body)
 			SetEnabled(mv, on)
 			SetEnabled(back, on)
 			if hud then
-				note:SetText(L.UF_HUD_NOTE)
+				note:SetText(string.format(L.UF_HUD_NOTE, NS.Orbs.ThemeName and NS.Orbs.ThemeName() or ""))
 			elseif want ~= "game" and Locked() and Style() ~= applied then
 				note:SetText(L.UF_LATER)
 			else
