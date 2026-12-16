@@ -746,7 +746,7 @@ local function BuildOrbs()
 	}
 	S.pieces.mp = mp
 	-- sua barra de lançamento: embaixo da esfera de vida
-	S.castMe = BuildCast(hp, "player", 160, 14)
+	S.castMe = BuildCast(hp, "player", 160, 14) -- (o lugar sai no Place)
 	S.castMe:SetPoint("TOP", hp, "BOTTOM", 9, -8)
 	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
 	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 124, 124)
@@ -774,7 +774,7 @@ local function BuildOrbs()
 	op.pctText:Hide()
 	S.pieces.tg = tg
 	S.castTg = BuildCast(tg, "target", 160, 14)
-	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -8)
+	S.castTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 	S.auras = { me = { piece = hp, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function()
 		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
@@ -1408,6 +1408,25 @@ local function Place(S)
 		local x, y = Pos(S.key, key)
 		b:ClearAllPoints()
 		b:SetPoint("CENTER", UIParent, "CENTER", x / s, y / s)
+	end
+	-- Esferas: com a vida e o recurso lado a lado, a sua barra de lançamento fica
+	-- centrada embaixo das duas (sem passar por trás da do recurso)
+	if S.key == "orbs" and S.castMe and S.pieces.hp then
+		local hx, hy = Pos("orbs", "hp")
+		local mx, my = Pos("orbs", "mp")
+		local R1, R2 = 62, 54
+		local dx, dy = (mx - hx) / s, (my - hy) / s
+		local cb = S.castMe
+		cb:ClearAllPoints()
+		if math.abs(dx) < R1 + R2 + 60 and math.abs(dy) < R1 + R2 then
+			local l, r = math.min(-R1, dx - R2), math.max(R1, dx + R2)
+			local bottom = math.min(-R1, dy - R2)
+			cb:SetWidth(math.max(160, math.min(210, r - l - 40)))
+			cb:SetPoint("TOP", S.pieces.hp, "CENTER", (l + r) / 2, bottom - 10)
+		else
+			cb:SetWidth(160)
+			cb:SetPoint("TOP", S.pieces.hp, "BOTTOM", 9, -8)
+		end
 	end
 end
 
