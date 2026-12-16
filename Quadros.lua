@@ -28,6 +28,7 @@ NS.DEFAULTS.uf = {
 	anim = true,     -- líquido girando, brilho correndo, faísca, pulso em combate
 	alert = true,    -- pouca vida (você) e faixa de executar (alvo)
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
+	castStyle = "bar", -- nas esferas: "bar" (embaixo) | "ring" (arco em volta da esfera)
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
 	holes = "xp",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
@@ -436,6 +437,99 @@ local function BuildCast(parent, unit, w, h, comic)
 	return cb
 end
 
+-- lançamento em volta da esfera: um arco que enche com a magia (quem anima é o jogo,
+-- até com o tempo escondido). Fala igual à barra com o resto do código: cb.bar é um
+-- "faz de conta" de barra que passa tudo para o arco (Cooldown).
+-- side: onde fica o nome embaixo ("left"/"right" = fugindo da esferinha do recurso)
+local function BuildCastRing(btn, unit, size, side)
+	local cb = CreateFrame("Frame", nil, btn)
+	cb:SetSize(size, size)
+	cb:SetPoint("CENTER", btn, "CENTER", 0, 0)
+	cb.unit = unit
+	local track = cb:CreateTexture(nil, "BACKGROUND")
+	track:SetTexture(MEDIA .. "cast_ring")
+	track:SetAllPoints()
+	track:SetVertexColor(0, 0, 0, 0.6)
+	local cd = CreateFrame("Cooldown", nil, cb)
+	cd:SetAllPoints()
+	pcall(cd.SetSwipeTexture, cd, MEDIA .. "cast_ring")
+	pcall(cd.SetDrawSwipe, cd, true)
+	pcall(cd.SetDrawEdge, cd, false)
+	pcall(cd.SetDrawBling, cd, false)
+	pcall(cd.SetHideCountdownNumbers, cd, true)
+	pcall(cd.EnableMouse, cd, false)
+	local bar = { max = 1 }
+	-- lançar: o arco cresce; canalizar: o arco diminui
+	function bar.SetMinMaxValues(_, _, mx)
+		bar.max = tonumber(mx) or 1
+		pcall(cd.SetReverse, cd, not cb.isChannel)
+		if cb.startTime and cb.endTime then
+			pcall(cd.SetCooldown, cd, cb.startTime, math.max(0.1, cb.endTime - cb.startTime))
+		end
+	end
+	function bar.GetMinMaxValues() return 0, bar.max end
+	function bar.SetValue() end
+	function bar.SetTimerDuration(_, dur)
+		pcall(cd.SetReverse, cd, not cb.isChannel)
+		if cd.SetCooldownFromDurationObject then pcall(cd.SetCooldownFromDurationObject, cd, dur) end
+	end
+	function bar.ClearTimerDuration() end
+	function bar.SetStatusBarColor(_, r, g, b) pcall(cd.SetSwipeColor, cd, r, g, b, 1) end
+	cb.bar = bar
+	-- nome embaixo da esfera (o tempo fica só na barra de baixo)
+	local tf = CreateFrame("Frame", nil, cb)
+	tf:SetAllPoints()
+	cb.text = tf:CreateFontString(nil, "OVERLAY")
+	cb.text:SetFont(FONT, 10, "OUTLINE")
+	cb.text:SetTextColor(1, 0.92, 0.75)
+	cb.text:SetWidth(150)
+	cb.text:SetWordWrap(false)
+	local pad = math.floor((size - btn:GetWidth()) / 2) + 3
+	if side == "left" then
+		cb.text:SetPoint("TOPRIGHT", btn, "BOTTOM", 24, -pad)
+		cb.text:SetJustifyH("RIGHT")
+	elseif side == "right" then
+		cb.text:SetPoint("TOPLEFT", btn, "BOTTOM", -24, -pad)
+		cb.text:SetJustifyH("LEFT")
+	else
+		cb.text:SetPoint("TOP", btn, "BOTTOM", 0, -pad)
+		cb.text:SetJustifyH("CENTER")
+	end
+	cb.time = tf:CreateFontString(nil, "OVERLAY")
+	cb.time:Hide()
+	cb.icon = tf:CreateTexture(nil, "OVERLAY")
+	cb.icon:Hide()
+	cb.spark = tf:CreateTexture(nil, "OVERLAY")
+	cb.spark:Hide()
+	-- piscada do fim (o anel inteiro) + sumir
+	cb.flash = tf:CreateTexture(nil, "OVERLAY", nil, 2)
+	cb.flash:SetTexture(MEDIA .. "cast_ring")
+	cb.flash:SetBlendMode("ADD")
+	cb.flash:SetAllPoints(cb)
+	cb.flash:SetAlpha(0)
+	if cb.CreateAnimationGroup then
+		local ag = cb:CreateAnimationGroup()
+		local a1 = ag:CreateAnimation("Alpha")
+		a1:SetTarget(cb.flash)
+		a1:SetFromAlpha(0.9)
+		a1:SetToAlpha(0)
+		a1:SetDuration(0.3)
+		local a2 = ag:CreateAnimation("Alpha")
+		a2:SetFromAlpha(1)
+		a2:SetToAlpha(0)
+		a2:SetStartDelay(0.12)
+		a2:SetDuration(0.3)
+		ag:SetScript("OnFinished", function()
+			cb.flash:SetAlpha(0)
+			if not cb.casting then cb:Hide() end
+			cb:SetAlpha(1)
+		end)
+		cb.fadeAG = ag
+	end
+	cb:Hide()
+	return cb
+end
+
 ------------------------------------------------------------------------
 -- Botão de unidade (clique = alvo, direito = menu) com a arte dentro
 ------------------------------------------------------------------------
@@ -728,26 +822,27 @@ local function BuildOrbs()
 	ClickArea(hp, 0.62)
 	hp.halo = Halo(hp.art, 124, { 1, 0.1, 0.08 })
 	hp.haloAG = Pulse(hp.halo, 0.35, 1, 0.45)
-	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_ring", false)
+	-- (pontos de combo em arco em cima da esfera de vida)
+	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_ring", true)
+	-- seu recurso: esferinha grudada embaixo à direita (espelho da do alvo), com o número
+	local mpW = CreateFrame("Frame", nil, hp.art)
+	mpW:SetSize(62, 62)
+	mpW:SetPoint("CENTER", hp, "BOTTOMRIGHT", -4, 12)
+	mpW:SetFrameLevel(oh:GetFrameLevel() + 10)
+	local om = FullOrb(mpW, 62, MEDIA .. "orb_ring", false)
 	S.me[#S.me + 1] = {
 		hp = oh.bar, trail = oh.trailCh.bar, hpVal = oh.valText, hpPct = oh.pctText,
 		tintHp = function(r, g, b) k.TintChamber(oh.ch, r, g, b) end,
-		low = hp.halo.core, lowAG = hp.haloAG, orb = oh,
+		low = hp.halo.core, lowAG = hp.haloAG, orb = oh, orb2 = om,
+		comboF = oh.comboF, combos = oh.combos,
+		pow = om.bar, powVal = om.valText, powPct = om.pctText, powWrap = mpW,
+		tintPow = function(r, g, b) k.TintChamber(om.ch, r, g, b) end,
 	}
 	S.pieces.hp = hp
-	-- seu recurso (com os pontos de combo em arco)
-	local mp = UnitButton("EngenhocaUFOrbPower", "player", 108, 108)
-	ClickArea(mp, 0.62)
-	local om = FullOrb(mp.art, 108, MEDIA .. "orb_ring", true)
-	S.me[#S.me + 1] = {
-		pow = om.bar, powVal = om.valText, powPct = om.pctText,
-		tintPow = function(r, g, b) k.TintChamber(om.ch, r, g, b) end,
-		comboF = om.comboF, combos = om.combos, orb = om,
-	}
-	S.pieces.mp = mp
-	-- sua barra de lançamento: embaixo da esfera de vida
-	S.castMe = BuildCast(hp, "player", 160, 14) -- (o lugar sai no Place)
-	S.castMe:SetPoint("TOP", hp, "BOTTOM", 9, -8)
+	-- sua barra de lançamento: embaixo da esfera (abaixo da esferinha); ou o arco em volta
+	S.barMe = BuildCast(hp, "player", 160, 14)
+	S.barMe:SetPoint("TOP", hp, "BOTTOM", 0, -26)
+	S.ringMe = BuildCastRing(hp, "player", 140, "left")
 	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
 	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 124, 124)
 	ClickArea(tg, 0.62)
@@ -773,8 +868,10 @@ local function BuildOrbs()
 	op.valText:Hide()
 	op.pctText:Hide()
 	S.pieces.tg = tg
-	S.castTg = BuildCast(tg, "target", 160, 14)
-	S.castTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
+	S.barTg = BuildCast(tg, "target", 160, 14)
+	S.barTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
+	S.ringTg = BuildCastRing(tg, "target", 140, "right")
+	S.castMe, S.castTg = S.barMe, S.barTg
 	S.auras = { me = { piece = hp, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function()
 		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
@@ -819,8 +916,9 @@ local function BuildSplit()
 		comboF = o.comboF, combos = o.combos, low = me.halo.core, lowAG = me.haloAG, orb = o,
 	}
 	S.pieces.me = me
-	S.castMe = BuildCast(me, "player", 170, 14)
-	S.castMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
+	S.barMe = BuildCast(me, "player", 170, 14)
+	S.barMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
+	S.ringMe = BuildCastRing(me, "player", 128) -- (a esfera dividida aparece um pouco menor que o quadro)
 	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
 	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 136, { 1, 0.5, 0.05 })
@@ -840,8 +938,10 @@ local function BuildSplit()
 	}
 	ot.comboF:Hide()
 	S.pieces.tg = tg
-	S.castTg = BuildCast(tg, "target", 170, 14)
-	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
+	S.barTg = BuildCast(tg, "target", 170, 14)
+	S.barTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
+	S.ringTg = BuildCastRing(tg, "target", 128)
+	S.castMe, S.castTg = S.barMe, S.barTg
 	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
@@ -1377,9 +1477,26 @@ local function Anims(S, on, inC)
 	end
 end
 
+-- nas esferas: a barra embaixo ou o arco em volta (a outra apaga)
+local function PickCast(S)
+	if not (S and S.ringMe) then return end
+	local ring = D().castStyle == "ring"
+	local me, tg = ring and S.ringMe or S.barMe, ring and S.ringTg or S.barTg
+	for _, cb in ipairs({ S.barMe, S.barTg, S.ringMe, S.ringTg }) do
+		if cb ~= me and cb ~= tg then
+			cb.casting = false
+			cb:SetScript("OnUpdate", nil)
+			if cb.fadeAG then cb.fadeAG:Stop() end
+			cb:Hide()
+		end
+	end
+	S.castMe, S.castTg = me, tg
+end
+
 local function RefreshAll()
 	local S = Cur()
 	if not S then return end
+	PickCast(S)
 	UpdateHealth("player", true)
 	UpdatePower("player")
 	UpdateCombos()
@@ -1394,7 +1511,7 @@ end
 -- Lugar, mostrar / esconder, os quadros do jogo
 ------------------------------------------------------------------------
 local DEFAULT_POS = {
-	orbs = { hp = { -300, -190 }, mp = { -192, -228 }, tg = { 300, -190 } },
+	orbs = { hp = { -280, -190 }, tg = { 280, -190 } },
 	split = { me = { -270, -190 }, tg = { 270, -190 } },
 	pulse = { me = { -260, -210 }, tg = { 260, -210 } },
 }
@@ -1415,25 +1532,6 @@ local function Place(S)
 		local x, y = Pos(S.key, key)
 		b:ClearAllPoints()
 		b:SetPoint("CENTER", UIParent, "CENTER", x / s, y / s)
-	end
-	-- Esferas: com a vida e o recurso lado a lado, a sua barra de lançamento fica
-	-- centrada embaixo das duas (sem passar por trás da do recurso)
-	if S.key == "orbs" and S.castMe and S.pieces.hp then
-		local hx, hy = Pos("orbs", "hp")
-		local mx, my = Pos("orbs", "mp")
-		local R1, R2 = 62, 54
-		local dx, dy = (mx - hx) / s, (my - hy) / s
-		local cb = S.castMe
-		cb:ClearAllPoints()
-		if math.abs(dx) < R1 + R2 + 60 and math.abs(dy) < R1 + R2 then
-			local l, r = math.min(-R1, dx - R2), math.max(R1, dx + R2)
-			local bottom = math.min(-R1, dy - R2)
-			cb:SetWidth(math.max(160, math.min(210, r - l - 40)))
-			cb:SetPoint("TOP", S.pieces.hp, "CENTER", (l + r) / 2, bottom - 10)
-		else
-			cb:SetWidth(160)
-			cb:SetPoint("TOP", S.pieces.hp, "BOTTOM", 9, -8)
-		end
 	end
 end
 
@@ -1834,7 +1932,7 @@ do
 	local M = NS.Movers
 	if M and M.Register then
 		for _, e in ipairs({
-			{ "orbs", "hp", "UF_MV_HP", 41 }, { "orbs", "mp", "UF_MV_MP", 42 }, { "orbs", "tg", "UF_MV_TG", 43 },
+			{ "orbs", "hp", "UF_MV_ME", 41 }, { "orbs", "tg", "UF_MV_TG", 43 },
 			{ "split", "me", "UF_MV_ME", 41 }, { "split", "tg", "UF_MV_TG", 43 },
 			{ "pulse", "me", "UF_MV_ME", 41 }, { "pulse", "tg", "UF_MV_TG", 43 },
 		}) do
@@ -2115,6 +2213,7 @@ function UF.BuildCard(body)
 		rows[#rows + 1] = r
 		return r
 	end
+	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "xp", L.UF_HO_XP }, { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
@@ -2169,14 +2268,24 @@ function UF.BuildCard(body)
 			ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
 			-- "Barras do Modelo" só quando há um Modelo ligado
 			local hud = (not game) and HudOn() and true or false
+			-- "Lançamento" só nos estilos de esfera
+			local orb = want == "orbs" or want == "split"
+			local y = game and -44 or -90
+			rCast:SetShown(orb)
+			rCast:ClearAllPoints()
+			rCast:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rCast.Paint(D().castStyle == "ring" and "ring" or "bar")
+			if orb then y = y - 28 end
 			rAur:ClearAllPoints()
-			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, game and -44 or -90)
+			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rAur.Paint(MyAuras() and "frame" or "game")
+			y = y - 28
 			rHole:SetShown(hud)
 			rHole:ClearAllPoints()
-			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, -118)
+			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rHole.Paint(HoleMode())
-			local yBtn = game and -76 or (hud and -150 or -122)
+			if hud then y = y - 28 end
+			local yBtn = y - 4
 			mv:ClearAllPoints()
 			mv:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn)
 			local ctlH = -yBtn + 30

@@ -20,6 +20,8 @@
 - Orbs: every orb (Diablo layout, gamepad RPG layout, your Orbs frames and the XP globe) now uses the same gold ring as the Split orb. With "Your border and portrait ring" (Class color) on, the ring takes your class color; the target's, with its option, when it is a player.
 - Orbs: health is always red (yours and the target's); the target is never colored by class anymore. Rage is now orange so it doesn't look like health.
 - Layouts: the XP bar works like the game's: purple, blue while you have rested bonus, with the bonus stretch shown lighter after the filled part.
+- Orbs style: your resource is now a small orb attached to your health orb (like the target's), with combo points on the health orb's arc; the pair moves as one piece.
+- Orbs and Split orb: new **Cast bar** choice: Below (the usual bar) or Around (an arc outside the orb that fills with the spell, name underneath; gray on the target = can't interrupt).
 - Fixes: target cast bar of the gamepad layouts and the cast time/latency on your cast bar no longer test values the game may hide.
 
 ## 1.0.15
