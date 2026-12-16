@@ -109,8 +109,8 @@ function M.ArmorLabel(class, level)
 	return string.format(L.UP_ARMOR_ONLY, top)
 end
 -- Armas: "auto" segue a que você usa; "2h" só duas mãos; "1h" uma mão + escudo/secundária
--- (com arma de duas mãos vestida, o valor dela é dividido entre as 2 mãos para comparar)
-local MH_SHARE = 0.6
+-- (com arma de duas mãos vestida: cada mão compara com o que você já tem daquele tipo na bolsa,
+-- ou com nada; o resumo tira a arma de duas mãos da conta uma vez)
 local function WeaponMode()
 	local m = NS.db and D().weapons
 	return (m == "1h" or m == "2h") and m or "auto"
@@ -588,7 +588,7 @@ local function BagGear(class, level, weights)
 				local sc = Score(link, weights)
 				if sc > 0 then
 					out[part] = out[part] or {}
-					table.insert(out[part], { sc, info.link })
+					table.insert(out[part], { sc, info.link, info.loc })
 				end
 			end
 		end
@@ -657,10 +657,10 @@ local function Ruler(class, level, weights)
 	local split = twoHand and WeaponMode() == "1h"
 	-- o que já é seu: vestido e na bolsa (peça na bolsa melhor que a vestida sobe a régua)
 	local bag = BagGear(class, level, weights)
-	local function BagBest(slot)
+	local function BagBest(slot, no2H)
 		local best
 		for _, b in ipairs(bag[slot] or {}) do
-			if not best or b[1] > best[1] then best = b end
+			if not (no2H and b[3] == "INVTYPE_2HWEAPON") and (not best or b[1] > best[1]) then best = b end
 		end
 		return best
 	end
@@ -676,16 +676,15 @@ local function Ruler(class, level, weights)
 		end
 		local own = eq[slot]
 		if slot == 16 and loc == "INVTYPE_2HWEAPON" then own = eq[16] + eq[17]
-		elseif split and slot == 16 then own = eq[16] * MH_SHARE
-		elseif split and slot == 17 then own = eq[16] * (1 - MH_SHARE) end
-		local bb = BagBest(slot)
+		elseif split and (slot == 16 or slot == 17) then own = 0 end
+		local bb = BagBest(slot, split and slot == 16)
 		if bb and bb[1] > own then return bb[1], slot, bb[2] end
 		return own, slot
 	end
 	-- a % é quanto o PERSONAGEM melhora (soma dos pontos de tudo que usa)
 	local total = 0
 	for _, s in ipairs(EQ_SLOTS) do total = total + eq[s] end
-	return eq, total, Base, (twoHand and not split) and true or false
+	return eq, total, Base, (twoHand and not split) and true or false, split
 end
 
 function M.Compute(filterOverride)
@@ -715,7 +714,7 @@ function M.Compute(filterOverride)
 		end
 	end
 	res.total = #list
-	local _, total, Base, twoHand = Ruler(class, level, weights)
+	local eqR, total, Base, twoHand, split = Ruler(class, level, weights)
 	res.charScore = total
 	local ahead = tonumber(D().ahead) or 2
 	local minPts = total * (tonumber(D().minTotal) or 0) / 1000
@@ -904,6 +903,11 @@ function M.Compute(filterOverride)
 			AddStats(EquippedLink(it.vs), -1)
 			if slot == 16 and pick2H then AddStats(EquippedLink(17), -1) end
 		end
+	end
+	-- "1 mão + escudo" com arma de duas mãos vestida: a troca tira a arma de duas mãos (uma vez)
+	if split and total > 0 then
+		local s16, s17 = res.bySlot[16], res.bySlot[17]
+		if (s16 and not s16.off) or (s17 and not s17.off) then sum = sum - (eqR[16] or 0) / total * 100 end
 	end
 	res.sumGain = sum > 0 and sum or nil
 	local top = {}
@@ -4823,7 +4827,7 @@ do
 					local slot = LOC_SLOTS[info.loc]
 					local roleTag = " |cff9a8f7a(" .. snap.roleName .. ")|r"
 					local e16, e17 = snap.eq[16] or 0, snap.eq[17] or 0
-					if snap.split then e16, e17 = e16 * MH_SHARE, e16 * (1 - MH_SHARE) end
+					if snap.split then e16, e17 = 0, 0 end
 					if info.loc == "INVTYPE_WEAPON" and M.CanDualWield(snap.class, snap.role) then
 						if not snap.twoHand or snap.split then
 							local mhPct = (sc - e16) / snap.total * 100
