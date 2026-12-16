@@ -108,19 +108,48 @@ function M.ArmorLabel(class, level)
 	end
 	return string.format(L.UP_ARMOR_ONLY, top)
 end
--- Armas: "auto" segue a que você usa; "2h" só duas mãos; "1h" uma mão + escudo/secundária
--- (com arma de duas mãos vestida: cada mão compara com o que você já tem daquele tipo na bolsa,
--- ou com nada; o resumo tira a arma de duas mãos da conta uma vez)
-local function WeaponMode()
-	local m = NS.db and D().weapons
-	return (m == "1h" or m == "2h") and m or "auto"
+-- Armas: "auto" segue a que você usa; "2h" só duas mãos; "1h_sh" uma mão + escudo;
+-- "1h_oh" uma mão + item de segurar na mão secundária; "1h_dw" uma arma em cada mão.
+-- Nos modos de uma mão, cada mão compara com o que você já tem DAQUELE TIPO (vestido ou na bolsa)
+-- ou com nada; o resumo tira da conta a arma de duas mãos / a peça de outro tipo que sai da mão secundária.
+local TWO_H = { 1, 5, 6, 8, 10 }      -- machado, maça, espada de 2 mãos, arma de haste, cajado
+local ONE_H = { 0, 4, 7, 13, 15 }     -- machado, maça, espada de 1 mão, punho, adaga
+local NO_HELD = Set("WARRIOR", "ROGUE", "HUNTER", "DEATHKNIGHT") -- (sem mana: item de segurar não serve)
+local OH_LOCS = {
+	["1h_sh"] = { INVTYPE_SHIELD = true },
+	["1h_oh"] = { INVTYPE_HOLDABLE = true },
+	["1h_dw"] = { INVTYPE_WEAPON = true, INVTYPE_WEAPONOFFHAND = true },
+}
+local function AnyOf(set, ids)
+	for _, i in ipairs(ids) do if set[i] then return true end end
+	return false
+end
+-- as escolhas que a classe pode usar (com menos de 2 jeitos de verdade o botão nem aparece)
+function M.WeaponOptions(class, role)
+	local w = WEAPONS[class] or {}
+	local has1H = AnyOf(w, ONE_H)
+	local o = { "auto" }
+	if has1H and AnyOf(w, TWO_H) then o[#o + 1] = "2h" end
+	if has1H then
+		if SHIELD[class] then o[#o + 1] = "1h_sh" end
+		if not NO_HELD[class] then o[#o + 1] = "1h_oh" end
+		if M.CanDualWield(class, role) then o[#o + 1] = "1h_dw" end
+	end
+	return o
+end
+local function WeaponMode(class, role)
+	local m = NS.db and D().weapons or "auto"
+	if m == "1h" then m = SHIELD[class] and "1h_sh" or "1h_oh" end -- (versão de teste antiga)
+	if m == "auto" or not class then return "auto" end
+	for _, k in ipairs(M.WeaponOptions(class, role)) do
+		if k == m then return m end
+	end
+	return "auto"
 end
 M.WeaponMode = WeaponMode
-function M.WeaponLabel(class)
-	local m = WeaponMode()
-	if m == "2h" then return L.UP_WPN_2H end
-	if m == "1h" then return SHIELD[class] and L.UP_WPN_1H_SH or L.UP_WPN_1H_OH end
-	return L.UP_WPN_AUTO
+local WPN_LABEL = { auto = "UP_WPN_AUTO", ["2h"] = "UP_WPN_2H", ["1h_sh"] = "UP_WPN_1H_SH", ["1h_oh"] = "UP_WPN_1H_OH", ["1h_dw"] = "UP_WPN_1H_DW" }
+function M.WeaponLabel(class, role)
+	return L[WPN_LABEL[WeaponMode(class, role)]] or L.UP_WPN_AUTO
 end
 function M.CanDualWield(class, role)
 	if DUAL_WIELD[class] then return true end
@@ -653,14 +682,22 @@ local function Ruler(class, level, weights)
 	local mh = EquippedID(16)
 	local mhInfo = mh and ItemInfo(mh)
 	local twoHand = mhInfo and mhInfo.loc == "INVTYPE_2HWEAPON"
-	-- "Uma mão + escudo" com arma de duas mãos vestida: cada mão compara com a sua parte dela
-	local split = twoHand and WeaponMode() == "1h"
+	-- modos de uma mão: cada mão compara só com o que você tem daquele tipo
+	local ohSet = OH_LOCS[WeaponMode(class)]
+	local oh = ohSet and EquippedID(17)
+	local ohInfo = oh and ItemInfo(oh)
+	local ohMatch = ohInfo and ohSet and ohSet[ohInfo.loc] or false
+	local wx = ohSet and {
+		split = twoHand and true or false,                         -- a arma de duas mãos sai
+		ohLost = (not ohMatch) and (eq[17] or 0) > 0 or false,     -- a peça de outro tipo sai
+	} or nil
 	-- o que já é seu: vestido e na bolsa (peça na bolsa melhor que a vestida sobe a régua)
 	local bag = BagGear(class, level, weights)
-	local function BagBest(slot, no2H)
+	local function BagBest(slot, no2H, only)
 		local best
 		for _, b in ipairs(bag[slot] or {}) do
-			if not (no2H and b[3] == "INVTYPE_2HWEAPON") and (not best or b[1] > best[1]) then best = b end
+			if not (no2H and b[3] == "INVTYPE_2HWEAPON") and not (only and not only[b[3]])
+				and (not best or b[1] > best[1]) then best = b end
 		end
 		return best
 	end
@@ -676,15 +713,16 @@ local function Ruler(class, level, weights)
 		end
 		local own = eq[slot]
 		if slot == 16 and loc == "INVTYPE_2HWEAPON" then own = eq[16] + eq[17]
-		elseif split and (slot == 16 or slot == 17) then own = 0 end
-		local bb = BagBest(slot, split and slot == 16)
+		elseif ohSet and slot == 16 then own = twoHand and 0 or eq[16]
+		elseif ohSet and slot == 17 then own = ohMatch and eq[17] or 0 end
+		local bb = BagBest(slot, ohSet and slot == 16, (ohSet and slot == 17) and ohSet or nil)
 		if bb and bb[1] > own then return bb[1], slot, bb[2] end
 		return own, slot
 	end
 	-- a % é quanto o PERSONAGEM melhora (soma dos pontos de tudo que usa)
 	local total = 0
 	for _, s in ipairs(EQ_SLOTS) do total = total + eq[s] end
-	return eq, total, Base, (twoHand and not split) and true or false, split
+	return eq, total, Base, (twoHand and not ohSet) and true or false, wx
 end
 
 function M.Compute(filterOverride)
@@ -714,7 +752,7 @@ function M.Compute(filterOverride)
 		end
 	end
 	res.total = #list
-	local eqR, total, Base, twoHand, split = Ruler(class, level, weights)
+	local eqR, total, Base, twoHand, wx = Ruler(class, level, weights)
 	res.charScore = total
 	local ahead = tonumber(D().ahead) or 2
 	local minPts = total * (tonumber(D().minTotal) or 0) / 1000
@@ -744,7 +782,8 @@ function M.Compute(filterOverride)
 	-- quase não melhora não ganhar sempre
 	local floorC = math.max(2000, level * level * 15)
 	local dw = M.CanDualWield(class, role)
-	local wm = WeaponMode()
+	local wm = WeaponMode(class, role)
+	local ohSet = OH_LOCS[wm]
 	res.over = {}
 	for _, c in ipairs(list) do
 		local info = ItemInfo(c.link or c.id)
@@ -757,10 +796,14 @@ function M.Compute(filterOverride)
 			local baseSlot = LOC_SLOTS[info.loc]
 			local wOK = true
 			if wm == "2h" and (baseSlot == 16 or baseSlot == 17) and info.loc ~= "INVTYPE_2HWEAPON" then wOK = false end
-			if wm == "1h" and info.loc == "INVTYPE_2HWEAPON" then wOK = false end
+			if ohSet then
+				if info.loc == "INVTYPE_2HWEAPON" then wOK = false
+				elseif baseSlot == 17 and not ohSet[info.loc] then wOK = false end
+			end
 			if baseSlot and wOK and CanUse(class, info, level, role) then
 				local sc
-				local trySlots = (info.loc == "INVTYPE_WEAPON" and dw and not twoHand) and { 16, 17 } or { baseSlot }
+				local bothHands = info.loc == "INVTYPE_WEAPON" and dw and not twoHand and (wm == "auto" or wm == "1h_dw")
+				local trySlots = bothHands and { 16, 17 } or { baseSlot }
 				for _, slot in ipairs(trySlots) do
 					if not (slot == 17 and twoHand) then
 						sc = sc or Score(c.link or info.link, weights)
@@ -904,10 +947,12 @@ function M.Compute(filterOverride)
 			if slot == 16 and pick2H then AddStats(EquippedLink(17), -1) end
 		end
 	end
-	-- "1 mão + escudo" com arma de duas mãos vestida: a troca tira a arma de duas mãos (uma vez)
-	if split and total > 0 then
+	-- modos de uma mão: a troca tira a arma de duas mãos (uma vez) e a peça de outro tipo da mão secundária
+	if wx and total > 0 then
 		local s16, s17 = res.bySlot[16], res.bySlot[17]
-		if (s16 and not s16.off) or (s17 and not s17.off) then sum = sum - (eqR[16] or 0) / total * 100 end
+		local p16, p17 = s16 and not s16.off, s17 and not s17.off
+		if wx.split and (p16 or p17) then sum = sum - (eqR[16] or 0) / total * 100 end
+		if wx.ohLost and p17 then sum = sum - (eqR[17] or 0) / total * 100 end
 	end
 	res.sumGain = sum > 0 and sum or nil
 	local top = {}
@@ -2893,8 +2938,9 @@ function M.Paint(layoutOnly)
 		panel.role:SetPoint("TOPRIGHT", panel.close, "TOPLEFT", -6, 0)
 	end
 	if panel.wpn then
-		local wm = WeaponMode()
-		panel.wpn.text:SetText(M.WeaponLabel(class))
+		local wm = WeaponMode(class, res.role)
+		panel.wpn:SetShown(#M.WeaponOptions(class, res.role) >= 3)
+		panel.wpn.text:SetText(M.WeaponLabel(class, res.role))
 		panel.wpn:SetWidth(math.max(60, (panel.wpn.text:GetStringWidth() or 60) + 16))
 		if panel.wpn.edge then UI.Paint(panel.wpn.edge, wm ~= "auto" and C.gold or C.line) end
 		local tc = wm ~= "auto" and C.gold or C.text
@@ -3370,8 +3416,10 @@ local function CreatePanel()
 	wpn.text:SetFontObject("GameFontHighlightSmall")
 	wpn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	wpn:SetScript("OnClick", function(_, button)
-		local opts = { "auto", "2h", "1h" }
-		local cur = WeaponMode()
+		local _, cls = UnitClass("player")
+		local rl = M.Role()
+		local opts = M.WeaponOptions(cls, rl)
+		local cur = WeaponMode(cls, rl)
 		local nxt = "auto"
 		local step = button == "RightButton" and -1 or 1
 		for i, k in ipairs(opts) do
@@ -3384,9 +3432,17 @@ local function CreatePanel()
 	end)
 	wpn:SetScript("OnEnter", function(self)
 		local _, cls = UnitClass("player")
+		local rl = M.Role()
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip:SetText(L.UP_WPN_T, 1, 0.82, 0.2)
-		GameTooltip:AddLine(string.format(L.UP_WPN_TT, SHIELD[cls] and L.UP_WPN_1H_SH or L.UP_WPN_1H_OH), 0.9, 0.9, 0.9, true)
+		GameTooltip:AddLine(L.UP_WPN_TT, 0.9, 0.9, 0.9, true)
+		-- só as escolhas que a sua classe pode usar
+		for _, k in ipairs(M.WeaponOptions(cls, rl)) do
+			local cur = k == WeaponMode(cls, rl)
+			GameTooltip:AddLine((cur and "> " or "   ") .. (L[WPN_LABEL[k]] or k) .. ": " .. (L[WPN_LABEL[k] .. "_D"] or ""),
+				cur and 1 or 0.8, cur and 0.82 or 0.8, cur and 0.2 or 0.8, true)
+		end
+		GameTooltip:AddLine(L.UP_WPN_TT2, 0.6, 0.75, 1, true)
 		GameTooltip:Show()
 	end)
 	wpn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -4770,7 +4826,11 @@ do
 			roleName = M.RoleName and M.RoleName(role) or L["UP_ROLE_" .. role] or role,
 			eq = eq, total = total, twoHand = mhInfo and mhInfo.loc == "INVTYPE_2HWEAPON" or false,
 		}
-		eqSnap.split = eqSnap.twoHand and WeaponMode() == "1h"
+		eqSnap.mode = WeaponMode(class, role)
+		eqSnap.ohSet = OH_LOCS[eqSnap.mode]
+		local ohId = EquippedID(17)
+		local ohI = ohId and ItemInfo(ohId)
+		eqSnap.ohMatch = (ohI and eqSnap.ohSet and eqSnap.ohSet[ohI.loc]) and true or false
 		return eqSnap
 	end
 
@@ -4827,9 +4887,14 @@ do
 					local slot = LOC_SLOTS[info.loc]
 					local roleTag = " |cff9a8f7a(" .. snap.roleName .. ")|r"
 					local e16, e17 = snap.eq[16] or 0, snap.eq[17] or 0
-					if snap.split then e16, e17 = 0, 0 end
-					if info.loc == "INVTYPE_WEAPON" and M.CanDualWield(snap.class, snap.role) then
-						if not snap.twoHand or snap.split then
+					if snap.ohSet then
+						if snap.twoHand then e16 = 0 end
+						if not snap.ohMatch then e17 = 0 end
+					end
+					local dwTip = info.loc == "INVTYPE_WEAPON" and M.CanDualWield(snap.class, snap.role)
+						and (snap.mode == "auto" or snap.mode == "1h_dw")
+					if dwTip then
+						if not snap.twoHand or snap.ohSet then
 							local mhPct = (sc - e16) / snap.total * 100
 							local ohPct = (sc - e17) / snap.total * 100
 							tt:AddDoubleLine(L.UP_MH, FmtPct(mhPct) .. roleTag, 0.8, 0.8, 0.8, 1, 1, 1)
@@ -4841,13 +4906,13 @@ do
 								0.8, 0.8, 0.8, 1, 1, 1)
 							added = true
 						end
-					elseif not (slot == 17 and snap.twoHand and not snap.split) then
+					elseif not (slot == 17 and snap.twoHand and not snap.ohSet) then
 						local base
 						if slot == 11 or slot == 13 then
 							base = math.min(snap.eq[slot] or 0, snap.eq[slot + 1] or 0)
 						elseif info.loc == "INVTYPE_2HWEAPON" then
 							base = (snap.eq[16] or 0) + (snap.eq[17] or 0)
-						elseif snap.split and (slot == 16 or slot == 17) then
+						elseif snap.ohSet and (slot == 16 or slot == 17) then
 							base = slot == 16 and e16 or e17
 						else
 							base = snap.eq[slot] or 0
