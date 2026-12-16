@@ -1,0 +1,1226 @@
+-- Engenhoca - Rotação
+-- Você monta a ordem (prioridade) das suas habilidades e a Engenhoca mostra,
+-- numa fila na tela, a próxima a apertar (grande, à esquerda) e as seguintes
+-- (menores, à direita). Quando você usa a da vez, a fila anda da direita
+-- para a esquerda (animação feita pela placa de vídeo).
+-- É separada das Recargas e dos Procs e DoTs (esses enfeitam os botões das
+-- suas barras); aqui nada nos seus botões muda.
+-- Leve: só faz conta enquanto a fila está na tela (de ~0,12 em 0,12 s);
+-- escondida (fora de combate, sem alvo, desligada) não gasta nada.
+-- Valores secretos do Forever: tudo que vem do jogo passa por pcall e só é
+-- usado se não vier escondido. Recarga escondida em combate: a Engenhoca
+-- conta sozinha a partir dos seus lançamentos (UNIT_SPELLCAST_SUCCEEDED).
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local R = {}
+NS.Rotation = R
+
+NS.DEFAULTS.rot = {
+	enabled = true,    -- sem nenhuma habilidade na rotação a fila não aparece
+	when = "combat",   -- "combat" = em combate | "target" = com alvo inimigo | "always"
+	noRes = "dim",     -- sem mana/fúria/energia: "dim" = mostra apagada | "skip" = pula
+	ahead = 3,         -- quantas próximas depois da da vez (2..4)
+	size = 48,         -- tamanho do ícone da vez
+	x = 0, y = -120,   -- centro da fila em relação ao centro da tela
+	lists = {},        -- [personagem#árvore] = { { id = spellID, cond = "always" }, ... }
+}
+
+local function D() return NS.db.rot end
+local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+local function Plain(v) return v ~= nil and not IsSecret(v) end
+local function CDm() return NS.Cooldowns end
+
+local QMARK = "Interface\\Icons\\INV_Misc_QuestionMark"
+local ALERT_TEX = "Interface\\SpellActivationOverlay\\IconAlert"
+local BARS = {
+	"ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarRightButton",
+	"MultiBarLeftButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button",
+}
+
+local function SpellName(id)
+	if not id then return nil end
+	local c = CDm()
+	if c and c.SpellName then return c.SpellName(id) end
+	if C_Spell and C_Spell.GetSpellName then
+		local ok, n = pcall(C_Spell.GetSpellName, id)
+		if ok and type(n) == "string" and not IsSecret(n) then return n end
+	end
+end
+local function SpellIcon(id)
+	if not id then return nil end
+	local ok, t = pcall(function()
+		if C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(id) end
+		return GetSpellTexture and GetSpellTexture(id) or nil
+	end)
+	if ok and Plain(t) then return t end
+end
+R.SpellName, R.SpellIcon = SpellName, SpellIcon
+
+------------------------------------------------------------------------
+-- A lista (por personagem e por árvore de talentos)
+------------------------------------------------------------------------
+local function ListKey()
+	local n = UnitName and UnitName("player")
+	local r = GetRealmName and GetRealmName()
+	local key = (Plain(n) and n or "?") .. "-" .. (Plain(r) and r or "?")
+	local c = CDm()
+	if c and c.CurrentSpec then
+		local ok, spec, _, pkey = pcall(c.CurrentSpec)
+		if ok then
+			local tag = pkey or (spec and tostring(spec)) or nil
+			if tag then key = key .. "#" .. tag end
+		end
+	end
+	return key
+end
+
+local function Steps()
+	local d = D()
+	if type(d.lists) ~= "table" then d.lists = {} end
+	local k = ListKey()
+	if type(d.lists[k]) ~= "table" then d.lists[k] = {} end
+	local list = d.lists[k]
+	-- (limpa passos estragados)
+	for i = #list, 1, -1 do
+		if type(list[i]) ~= "table" or type(list[i].id) ~= "number" then table.remove(list, i) end
+	end
+	return list
+end
+R.Steps = Steps
+
+-- condição de cada passo (quando ele entra na fila)
+local CONDS = { "always", "tmiss", "smiss", "proc", "cp" }
+local COND_KEY = { always = "ROT_C_ALWAYS", tmiss = "ROT_C_TMISS", smiss = "ROT_C_SMISS", proc = "ROT_C_PROC", cp = "ROT_C_CP" }
+R.COND_KEY = COND_KEY
+local function HasCombo()
+	local _, class = UnitClass("player")
+	return class == "ROGUE" or class == "DRUID"
+end
+local function CondsForMe()
+	local out = {}
+	for _, c in ipairs(CONDS) do
+		if c ~= "cp" or HasCombo() then out[#out + 1] = c end
+	end
+	return out
+end
+R.CondsForMe = CondsForMe
+
+------------------------------------------------------------------------
+-- O motor: qual é a próxima (e as seguintes)
+------------------------------------------------------------------------
+local resolved = {}  -- [id da lista] = id da patente mais alta que você sabe (ou false)
+local readyAt = {}   -- [nome] = quando fica pronta (contado por nós, para recarga escondida)
+local observed = {}  -- [nome] = recarga vista fora de combate (s)
+local dotUntil = {}  -- [nome] = até quando o seu efeito fica no alvo atual (contado por nós)
+local dotDur = {}    -- [nome] = duração do efeito vista no alvo (s)
+local inList = {}    -- [nome] = condição do passo (para os lançamentos)
+
+local function Knows(id)
+	if type(id) ~= "number" then return false end
+	local tried = false
+	for _, fn in ipairs({ rawget(_G, "IsPlayerSpell"), rawget(_G, "IsSpellKnown"), C_SpellBook and C_SpellBook.IsSpellKnown }) do
+		if fn then
+			tried = true
+			local ok, v = pcall(fn, id)
+			if ok and Plain(v) and v == true then return true end
+		end
+	end
+	return not tried
+end
+
+-- a patente mais alta que você conhece (pelo nome); nil = não sabe
+local function Resolve(id)
+	local r = resolved[id]
+	if r ~= nil then return r or nil end
+	local out
+	local name = SpellName(id)
+	if name and C_Spell and C_Spell.GetSpellInfo then
+		local ok, info = pcall(C_Spell.GetSpellInfo, name)
+		if ok and type(info) == "table" then
+			local sid = info.spellID
+			if type(sid) == "number" and not IsSecret(sid) and Knows(sid) then out = sid end
+		end
+	end
+	if not out and name and Knows(id) then out = id end
+	resolved[id] = out or false
+	return out
+end
+R.Resolve = Resolve
+
+local function BaseCd(id, name)
+	if name and observed[name] then return observed[name] end
+	local fn = rawget(_G, "GetSpellBaseCooldown")
+	if fn then
+		local ok, ms = pcall(fn, id)
+		if ok and type(ms) == "number" and not IsSecret(ms) and ms > 0 then return ms / 1000 end
+	end
+end
+
+-- pronta? true / false / nil (o jogo escondeu e não contamos) + quanto falta
+local function CdState(id, name)
+	local now = GetTime()
+	local ok, info = false, nil
+	if C_Spell and C_Spell.GetSpellCooldown then
+		ok, info = pcall(C_Spell.GetSpellCooldown, id)
+	end
+	if ok and type(info) == "table" then
+		local on = info.isOnGCD
+		if Plain(on) and on == true then return true, 0 end
+		local s, d = info.startTime, info.duration
+		if type(s) == "number" and type(d) == "number" and not IsSecret(s) and not IsSecret(d) then
+			if d <= 1.5 or s <= 0 then return true, 0 end
+			if name then observed[name] = d end
+			local rem = s + d - now
+			if rem <= 0.25 then return true, 0 end
+			return false, rem
+		end
+	elseif GetSpellCooldown then
+		local okL, s, d = pcall(GetSpellCooldown, id)
+		if okL and type(s) == "number" and type(d) == "number" and not IsSecret(s) and not IsSecret(d) then
+			if d <= 1.5 or s <= 0 then return true, 0 end
+			local rem = s + d - now
+			if rem <= 0.25 then return true, 0 end
+			return false, rem
+		end
+	end
+	-- escondido: o nosso relógio (a partir dos seus lançamentos)
+	local at = name and readyAt[name]
+	if at then
+		local rem = at - now
+		if rem > 0.25 then return false, rem end
+		return true, 0
+	end
+	return nil
+end
+R.CdState = CdState
+
+-- true / false (sem segredo) ou nil (escondido / não sabe)
+local function Bool(v)
+	if v == nil or IsSecret(v) then return nil end
+	if v then return true end
+	return false
+end
+
+-- dá para usar? usable (true/false/nil), faltaRecurso (true/false/nil)
+local function Usable(id)
+	if C_Spell and C_Spell.IsSpellUsable then
+		local ok, u, noRes = pcall(C_Spell.IsSpellUsable, id)
+		if ok then return Bool(u), Bool(noRes) end
+		return nil
+	end
+	local fn = rawget(_G, "IsUsableSpell")
+	if fn then
+		local ok, u, noRes = pcall(fn, SpellName(id) or id)
+		if ok then return Bool(u), Bool(noRes) end
+	end
+	return nil
+end
+
+local function HostileTarget()
+	local ok, v = pcall(function()
+		if not (UnitExists and UnitExists("target")) then return false end
+		local a = UnitCanAttack and UnitCanAttack("player", "target")
+		if IsSecret(a) or not a then return false end
+		local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("target")
+		if IsSecret(dead) then return true end
+		return not dead
+	end)
+	return ok and v == true
+end
+R.HostileTarget = HostileTarget
+
+-- o alvo está SEM o seu efeito? (DoT / debuff)
+local function TargetMissing(id, name)
+	if not HostileTarget() then return false end
+	local c = CDm()
+	if c and c.TargetHasMine and C_UnitAuras then
+		local ok, has = pcall(c.TargetHasMine, name, id)
+		if ok and has == true then
+			-- aproveita para ver quanto dura (fora de combate o jogo mostra)
+			if C_UnitAuras.GetAuraDataBySpellName then
+				local okA, dur = pcall(function()
+					local a = C_UnitAuras.GetAuraDataBySpellName("target", name, "HARMFUL|PLAYER")
+					return a and a.duration
+				end)
+				if okA and type(dur) == "number" and not IsSecret(dur) and dur >= 3 and dur <= 600 then dotDur[name] = dur end
+			end
+			return false
+		end
+		if ok and has == false then return true end
+	end
+	-- o jogo escondeu os efeitos do alvo: o nosso relógio
+	local t = dotUntil[name]
+	if t and t > GetTime() then return false end
+	return true
+end
+
+-- você está com o efeito (selo, buff)?
+local function SelfHas(id, name)
+	if not C_UnitAuras then return false end
+	local ok, has = pcall(function()
+		if C_UnitAuras.GetPlayerAuraBySpellID then
+			local a = C_UnitAuras.GetPlayerAuraBySpellID(id)
+			if a ~= nil then return true end
+		end
+		if name and C_UnitAuras.GetAuraDataBySpellName then
+			local a = C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL")
+			if a ~= nil then return true end
+		end
+		return false
+	end)
+	return ok and has == true
+end
+
+-- pontos de combo cheios (5, ou o máximo se for menos). Escondido: conta como cheio.
+local function CpFull()
+	local cpType = (Enum and Enum.PowerType and Enum.PowerType.ComboPoints) or 4
+	local ok1, cur = pcall(UnitPower, "player", cpType)
+	local ok2, max = pcall(UnitPowerMax, "player", cpType)
+	if not (ok1 and ok2) or type(cur) ~= "number" or type(max) ~= "number" or IsSecret(cur) or IsSecret(max) then return true end
+	if max <= 0 then return false end
+	return cur >= math.min(5, max)
+end
+
+local function CondOK(cond, id, name)
+	if cond == "proc" then
+		local c = CDm()
+		if not (c and c.NativeProc) then return false end
+		local ok, v = pcall(c.NativeProc, id)
+		return ok and v == true
+	elseif cond == "tmiss" then
+		return TargetMissing(id, name)
+	elseif cond == "smiss" then
+		return not SelfHas(id, name)
+	elseif cond == "cp" then
+		return CpFull()
+	end
+	return true
+end
+
+-- a fila: até "max" habilidades, na ordem da sua prioridade.
+-- Cada uma: { id, noRes = sem recurso (apagada), wait = nenhuma pronta (a que fica primeiro) }
+function R.Pick(steps, max)
+	local out, used, wait = {}, {}, nil
+	local skipNoRes = D().noRes == "skip"
+	for _, st in ipairs(steps) do
+		if #out >= max then break end
+		local id = Resolve(st.id)
+		local name = id and SpellName(id)
+		if id and name and not used[name] and CondOK(st.cond, id, name) then
+			local rdy, rem = CdState(id, name)
+			if rdy == false then
+				if rem and (not wait or rem < wait.rem) then wait = { id = id, rem = rem } end
+			else
+				local u, noRes = Usable(id)
+				if u == false and noRes ~= true then
+					-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
+				elseif u == false and skipNoRes then
+					-- sem recurso e você escolheu pular
+				else
+					used[name] = true
+					out[#out + 1] = { id = id, noRes = (u == false) }
+				end
+			end
+		end
+	end
+	if #out == 0 and wait then out[1] = { id = wait.id, wait = true } end
+	return out
+end
+
+-- você lançou algo da rotação: conta a recarga (e o efeito no alvo) por nós
+local function OnCast(spellID)
+	if type(spellID) ~= "number" or IsSecret(spellID) then return end
+	local name = SpellName(spellID)
+	local cond = name and inList[name]
+	if not cond then return end
+	local now = GetTime()
+	local cd = BaseCd(spellID, name)
+	if cd and cd > 1.5 then readyAt[name] = now + cd end
+	if cond == "tmiss" and HostileTarget() then dotUntil[name] = now + (dotDur[name] or 12) end
+end
+R.OnCast = OnCast
+
+local function Rebuild()
+	wipe(inList)
+	if not NS.db then return end
+	for _, st in ipairs(Steps()) do
+		local n = SpellName(st.id)
+		if n then inList[n] = st.cond or "always" end
+	end
+end
+R.Rebuild = Rebuild
+
+------------------------------------------------------------------------
+-- Teclas dos botões (o atalho escrito no ícone)
+------------------------------------------------------------------------
+local keyCache, keyDirty = {}, true
+local function RebuildKeys()
+	wipe(keyCache)
+	keyDirty = false
+	if not GetActionInfo then return end
+	for _, prefix in ipairs(BARS) do
+		for i = 1, 12 do
+			local b = _G[prefix .. i]
+			if b then
+				pcall(function()
+					local slot = b.action
+					if type(slot) ~= "number" and b.GetAttribute then slot = tonumber(b:GetAttribute("action")) end
+					if type(slot) ~= "number" or IsSecret(slot) then return end
+					local kind, sid = GetActionInfo(slot)
+					if IsSecret(kind) or IsSecret(sid) then return end
+					if kind == "macro" and GetMacroSpell then
+						sid = GetMacroSpell(sid)
+						kind = "spell"
+					end
+					if kind ~= "spell" or type(sid) ~= "number" or IsSecret(sid) then return end
+					local n = SpellName(sid)
+					local hk = b.HotKey and b.HotKey:GetText()
+					if n and type(hk) == "string" and not IsSecret(hk) and hk ~= "" and hk ~= RANGE_INDICATOR and not keyCache[n] then
+						keyCache[n] = hk
+					end
+				end)
+			end
+		end
+	end
+end
+local function KeyFor(id)
+	if keyDirty then RebuildKeys() end
+	local n = SpellName(id)
+	return n and keyCache[n] or ""
+end
+
+------------------------------------------------------------------------
+-- A fila (o desenho): usada na tela e no exemplo da aba
+------------------------------------------------------------------------
+local Lane = {}
+do
+	local function NewSlot(parent)
+		local f = CreateFrame("Frame", nil, parent)
+		f:SetSize(40, 40)
+		f:EnableMouse(false)
+		local edge = f:CreateTexture(nil, "BACKGROUND")
+		edge:SetAllPoints()
+		edge:SetColorTexture(0, 0, 0, 1)
+		f.edgeTex = edge
+		f.icon = f:CreateTexture(nil, "ARTWORK")
+		f.icon:SetPoint("TOPLEFT", 1, -1)
+		f.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		-- sem recurso: véu azul (como o botão do jogo sem mana)
+		f.res = f:CreateTexture(nil, "OVERLAY")
+		f.res:SetAllPoints(f.icon)
+		f.res:SetColorTexture(0.10, 0.22, 0.85, 0.50)
+		f.res:Hide()
+		f.cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
+		f.cd:SetAllPoints(f.icon)
+		pcall(f.cd.SetDrawEdge, f.cd, false)
+		pcall(f.cd.SetHideCountdownNumbers, f.cd, true)
+		local top = CreateFrame("Frame", nil, f)
+		top:SetAllPoints()
+		top:SetFrameLevel(f.cd:GetFrameLevel() + 2)
+		f.key = top:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+		f.key:SetPoint("TOPRIGHT", -2, -3)
+		f.key:SetJustifyH("RIGHT")
+		-- anda da direita para a esquerda: pula para onde estava a de trás e desliza
+		local ag = f:CreateAnimationGroup()
+		f.a1 = ag:CreateAnimation("Translation")
+		f.a1:SetDuration(0.001)
+		f.a1:SetOrder(1)
+		f.a2 = ag:CreateAnimation("Translation")
+		f.a2:SetDuration(0.22)
+		f.a2:SetOrder(2)
+		if f.a2.SetSmoothing then f.a2:SetSmoothing("OUT") end
+		f.slide = ag
+		return f
+	end
+
+	-- a que acabou de ser usada sai pela esquerda, sumindo
+	local function NewGhost(parent)
+		local g = CreateFrame("Frame", nil, parent)
+		g:EnableMouse(false)
+		g.icon = g:CreateTexture(nil, "ARTWORK")
+		g.icon:SetAllPoints()
+		g.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		local ag = g:CreateAnimationGroup()
+		g.move = ag:CreateAnimation("Translation")
+		g.move:SetDuration(0.25)
+		if g.move.SetSmoothing then g.move:SetSmoothing("IN") end
+		local fade = ag:CreateAnimation("Alpha")
+		fade:SetFromAlpha(0.9)
+		fade:SetToAlpha(0)
+		fade:SetDuration(0.25)
+		ag:SetScript("OnFinished", function() g:Hide() end)
+		g.anim = ag
+		g:Hide()
+		return g
+	end
+
+	function Lane.New(parent, withKeys)
+		local o = { slots = {}, shown = {}, pos = {}, keys = withKeys }
+		local f = CreateFrame("Frame", nil, parent)
+		f:EnableMouse(false)
+		o.f = f
+		o.track = f:CreateTexture(nil, "BACKGROUND")
+		o.track:SetColorTexture(0.02, 0.018, 0.015, 0.55)
+		o.line = f:CreateTexture(nil, "BORDER")
+		o.line:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.35)
+		o.line:SetHeight(1)
+		-- brilho dourado atrás da da vez (pulsando devagar)
+		local gf = CreateFrame("Frame", nil, f)
+		gf:SetFrameLevel(f:GetFrameLevel() + 1)
+		o.glow = gf:CreateTexture(nil, "ARTWORK")
+		o.glow:SetTexture(ALERT_TEX)
+		o.glow:SetTexCoord(0.0078125, 0.5078125, 0.27734375, 0.52734375)
+		o.glow:SetBlendMode("ADD")
+		o.glow:SetVertexColor(1, 0.82, 0.3, 1)
+		local pulse = o.glow:CreateAnimationGroup()
+		pulse:SetLooping("BOUNCE")
+		local pa = pulse:CreateAnimation("Alpha")
+		pa:SetFromAlpha(0.45)
+		pa:SetToAlpha(1)
+		pa:SetDuration(0.8)
+		o.pulse = pulse
+		for i = 1, 5 do
+			local s = NewSlot(f)
+			s:SetFrameLevel(f:GetFrameLevel() + 3)
+			o.slots[i] = s
+		end
+		o.ghost = NewGhost(f)
+		o.ghost:SetFrameLevel(f:GetFrameLevel() + 2)
+		f:SetScript("OnShow", function() o.pulse:Play() end)
+		f:SetScript("OnHide", function() o.pulse:Stop() end)
+		return o
+	end
+
+	-- S = tamanho da da vez; n = quantas depois dela
+	function Lane.Layout(o, S, n)
+		S = math.max(20, math.min(96, math.floor(S + 0.5)))
+		n = math.max(1, math.min(4, n))
+		local s2 = math.floor(S * 0.7 + 0.5)
+		local G = math.max(4, math.floor(S * 0.12 + 0.5))
+		o.S, o.s2, o.n, o.G = S, s2, n, G
+		local W = S + n * (s2 + G)
+		o.f:SetSize(W, S)
+		for i = 1, n + 1 do
+			o.pos[i] = (i == 1) and 0 or (S + G + (i - 2) * (s2 + G))
+		end
+		o.pos[n + 2] = S + G + n * (s2 + G)
+		for i, s in ipairs(o.slots) do
+			if i <= n + 1 then
+				local sz = (i == 1) and S or s2
+				s:SetSize(sz, sz)
+				s:ClearAllPoints()
+				s:SetPoint("LEFT", o.f, "LEFT", o.pos[i], 0)
+				-- de onde ela vem quando a fila anda (o lugar da de trás)
+				local dx = o.pos[i + 1] - o.pos[i]
+				s.a1:SetOffset(dx, 0)
+				s.a2:SetOffset(-dx, 0)
+				pcall(s.cd.SetHideCountdownNumbers, s.cd, i ~= 1)
+				s.key:SetFontObject(i == 1 and "NumberFontNormal" or "NumberFontNormalSmall")
+			else
+				s:Hide()
+				s.id, s.tex = nil, nil
+			end
+		end
+		o.ghost:SetSize(S, S)
+		o.ghost:ClearAllPoints()
+		o.ghost:SetPoint("LEFT", o.f, "LEFT", 0, 0)
+		o.ghost.move:SetOffset(-math.floor(S * 0.8), 0)
+		o.track:ClearAllPoints()
+		o.track:SetPoint("LEFT", o.f, "LEFT", S + math.floor(G / 2), 0)
+		o.track:SetPoint("RIGHT", o.f, "RIGHT", 0, 0)
+		o.track:SetHeight(s2 + 8)
+		o.line:ClearAllPoints()
+		o.line:SetPoint("TOPLEFT", o.track, "BOTTOMLEFT", 0, 0)
+		o.line:SetPoint("TOPRIGHT", o.track, "BOTTOMRIGHT", 0, 0)
+		o.glow:SetSize(S * 1.55, S * 1.55)
+		o.glow:ClearAllPoints()
+		o.glow:SetPoint("CENTER", o.slots[1], "CENTER", 0, 0)
+		wipe(o.shown)
+	end
+
+	local function SetCd(s)
+		if not s.id then s.cd:Clear() return end
+		local done = false
+		if C_Spell and C_Spell.GetSpellCooldownDuration and s.cd.SetCooldownFromDurationObject then
+			local ok, dur = pcall(C_Spell.GetSpellCooldownDuration, s.id)
+			if ok and dur then done = pcall(s.cd.SetCooldownFromDurationObject, s.cd, dur) end
+		end
+		if not done and C_Spell and C_Spell.GetSpellCooldown then
+			local ok, info = pcall(C_Spell.GetSpellCooldown, s.id)
+			if ok and type(info) == "table" and Plain(info.startTime) and Plain(info.duration) then
+				pcall(s.cd.SetCooldown, s.cd, info.startTime, info.duration)
+			end
+		end
+	end
+	Lane.SetCd = SetCd
+
+	-- list = { { id | tex, noRes, wait }, ... }; animate = a fila andou? desliza
+	function Lane.Apply(o, list, animate)
+		local n = o.n or 3
+		local adv = animate and o.shown[2] ~= nil and list[1] ~= nil
+			and (list[1].id or list[1].tex) == o.shown[2] and o.shown[1] ~= o.shown[2]
+		if adv and o.slots[1]:IsShown() then
+			o.ghost.icon:SetTexture(o.slots[1].icon:GetTexture())
+			o.ghost:Show()
+			o.ghost.anim:Stop()
+			o.ghost.anim:Play()
+		end
+		for i = 1, n + 1 do
+			local s, e = o.slots[i], list[i]
+			local key = e and (e.id or e.tex) or nil
+			if e then
+				if s.key2 ~= key then
+					s.key2 = key
+					s.id = e.id
+					s.icon:SetTexture((e.id and SpellIcon(e.id)) or e.tex or QMARK)
+					s.key:SetText(o.keys and e.id and KeyFor(e.id) or "")
+					SetCd(s)
+					if adv then
+						s.slide:Stop()
+						s.slide:Play()
+					end
+				end
+				s.res:SetShown(e.noRes and true or false)
+				s.icon:SetDesaturated(e.wait and true or false)
+				s:SetAlpha(e.wait and 0.6 or 1)
+				s:Show()
+			else
+				s:Hide()
+				s.key2, s.id = nil, nil
+			end
+			o.shown[i] = key
+		end
+		o.glow:SetShown(list[1] ~= nil and not list[1].wait)
+	end
+
+	-- longe do alvo: o ícone fica avermelhado (se o jogo disser)
+	function Lane.Range(o)
+		local has = UnitExists and UnitExists("target")
+		for i = 1, (o.n or 3) + 1 do
+			local s = o.slots[i]
+			if s:IsShown() and s.id then
+				local r
+				if has and C_Spell and C_Spell.IsSpellInRange then
+					local ok, v = pcall(C_Spell.IsSpellInRange, s.id, "target")
+					if ok and Plain(v) then r = v end
+				end
+				if r == false then s.icon:SetVertexColor(1, 0.35, 0.35) else s.icon:SetVertexColor(1, 1, 1) end
+			end
+		end
+	end
+end
+R.Lane = Lane
+
+------------------------------------------------------------------------
+-- A fila na tela
+------------------------------------------------------------------------
+local lane          -- objeto Lane
+local inCombat = false
+local testUntil, testList, testStep = 0, nil, 0
+local dyn           -- eventos que só valem com a fila na tela
+local acc = 0
+
+local function Ahead() return math.max(2, math.min(4, tonumber(D().ahead) or 3)) end
+local function Size() return math.max(28, math.min(96, tonumber(D().size) or 48)) end
+
+local function Place()
+	if not lane then return end
+	lane.f:ClearAllPoints()
+	lane.f:SetPoint("CENTER", UIParent, "CENTER", tonumber(D().x) or 0, tonumber(D().y) or -120)
+end
+R.Place = Place
+
+local function Layout()
+	if not lane then return end
+	Lane.Layout(lane, Size(), Ahead())
+	Place()
+end
+R.Layout = Layout
+
+local function WantShown()
+	local d = D()
+	if GetTime() < testUntil then return true end
+	if not d.enabled or #Steps() == 0 then return false end
+	if d.when == "always" then return true end
+	if d.when == "target" then return HostileTarget() end
+	return inCombat
+end
+
+local function Tick(_, e)
+	acc = acc + (e or 0)
+	if acc < 0.12 then return end
+	acc = 0
+	local now = GetTime()
+	if testList then
+		if now >= testUntil then
+			testList = nil
+			R.UpdateShown()
+			return
+		end
+		if now >= testStep then
+			testStep = now + 1.3
+			local list = {}
+			for i = 1, Ahead() + 1 do list[i] = testList[(i - 1) % #testList + 1] end
+			Lane.Apply(lane, list, true)
+			table.insert(testList, table.remove(testList, 1))
+		end
+		return
+	end
+	Lane.Apply(lane, R.Pick(Steps(), Ahead() + 1), true)
+	Lane.Range(lane)
+end
+
+local function Build()
+	if lane then return end
+	lane = Lane.New(UIParent, true)
+	lane.f:SetFrameStrata("MEDIUM")
+	lane.f:Hide()
+	lane.f:SetScript("OnUpdate", Tick)
+	dyn = CreateFrame("Frame")
+	dyn:SetScript("OnEvent", function(_, event)
+		if event == "SPELL_UPDATE_COOLDOWN" then
+			for i = 1, Ahead() + 1 do
+				local s = lane.slots[i]
+				if s:IsShown() then Lane.SetCd(s) end
+			end
+		else
+			keyDirty = true
+			for _, s in ipairs(lane.slots) do s.key2 = nil end
+		end
+	end)
+	lane.f:HookScript("OnShow", function()
+		for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BINDINGS", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR" }) do
+			pcall(dyn.RegisterEvent, dyn, e)
+		end
+	end)
+	lane.f:HookScript("OnHide", function() dyn:UnregisterAllEvents() end)
+	Layout()
+end
+
+function R.UpdateShown()
+	if not NS.db then return end
+	if WantShown() then
+		Build()
+		if not lane.f:IsShown() then
+			Layout()
+			acc = 1
+			lane.f:Show()
+		end
+	elseif lane and lane.f:IsShown() then
+		lane.f:Hide()
+	end
+end
+
+-- mudou alguma coisa nas opções ou na lista
+function R.Changed()
+	Rebuild()
+	if lane then Layout() end
+	R.UpdateShown()
+	if NS.Refresh then NS.Refresh() end
+end
+
+-- botão "Testar na tela": a fila anda sozinha por uns segundos
+function R.Test()
+	local list = {}
+	for _, st in ipairs(Steps()) do
+		local id = Resolve(st.id) or st.id
+		list[#list + 1] = { id = id }
+	end
+	if #list == 0 then
+		local c = CDm()
+		for i, id in ipairs(c and c.BarSpells and c.BarSpells() or {}) do
+			if i > 6 then break end
+			list[#list + 1] = { id = id }
+		end
+	end
+	while #list < Ahead() + 2 do list[#list + 1] = { tex = QMARK } end
+	testList, testStep = list, 0
+	testUntil = GetTime() + 8
+	Build()
+	Layout()
+	acc = 1
+	lane.f:Show()
+end
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+	"PLAYER_TARGET_CHANGED", "SPELLS_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+	pcall(ev.RegisterEvent, ev, e)
+end
+if not pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player") then
+	pcall(ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED")
+end
+ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
+	if not NS.db then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		if a1 == "player" and D().enabled then OnCast(a3) end
+		return
+	end
+	if event == "PLAYER_REGEN_DISABLED" then
+		inCombat = true
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		inCombat = false
+		wipe(readyAt)
+	elseif event == "PLAYER_TARGET_CHANGED" then
+		wipe(dotUntil)
+	elseif event == "SPELLS_CHANGED" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
+		wipe(resolved)
+		keyDirty = true
+		Rebuild()
+	elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+		inCombat = (InCombatLockdown and InCombatLockdown()) or false
+		Rebuild()
+	end
+	R.UpdateShown()
+end)
+
+-- peça do "Mover peças na tela"
+if NS.Movers then
+	NS.Movers.Register({
+		key = "rot", name = L.MV_ROT, order = 52,
+		active = function() return D().enabled == true end,
+		frame = function() return lane and lane.f end,
+		size = function()
+			local S = Size()
+			local n = Ahead()
+			local s2 = math.floor(S * 0.7 + 0.5)
+			local G = math.max(4, math.floor(S * 0.12 + 0.5))
+			return S + n * (s2 + G), S
+		end,
+		get = function() return tonumber(D().x) or 0, tonumber(D().y) or -120 end,
+		set = function(x, y)
+			D().x, D().y = x, y
+			Place()
+		end,
+		reset = function()
+			D().x, D().y = 0, -120
+			Place()
+		end,
+	})
+end
+
+------------------------------------------------------------------------
+-- Sugestões por classe e árvore (patente mais alta que você sabe, pelo nome).
+-- { ids, condição }; ids = um número ou uma lista (vale o primeiro que você sabe).
+-- [0] = qualquer árvore. Feitiços que você não tem ficam de fora sozinhos.
+------------------------------------------------------------------------
+local PRESETS = {
+	SHAMAN = {
+		[263] = { { 403, "proc" }, { 17364 }, { 8050, "tmiss" }, { 408507 }, { 8042 }, { 403 } },      -- Aperfeiçoamento
+		[262] = { { 8050, "tmiss" }, { 408490 }, { 421 }, { 403 } },                                   -- Elemental
+		[0] = { { 8050, "tmiss" }, { 8042 }, { 403 } },
+	},
+	WARRIOR = {
+		[71] = { { 5308 }, { 7384 }, { 12294 }, { 772, "tmiss" }, { 1680 }, { 78 } },                 -- Armas
+		[72] = { { 5308 }, { 23881 }, { 1680 }, { 78 } },                                             -- Fúria
+		[73] = { { 23922 }, { 6572 }, { 6343, "tmiss" }, { 7386 }, { 78 } },                          -- Proteção
+		[0] = { { 5308 }, { 7384 }, { 772, "tmiss" }, { 78 } },
+	},
+	ROGUE = {
+		[0] = { { 5171, "smiss" }, { 1943, "cp" }, { 2098, "cp" }, { 1752 } },
+	},
+	DRUID = {
+		[102] = { { 770, "tmiss" }, { 8921, "tmiss" }, { 5570, "tmiss" }, { 2912 }, { 5176 } },      -- Equilíbrio
+		[103] = { { 1822, "tmiss" }, { 22568, "cp" }, { 1082 }, { 6807 } },                         -- Feral
+		[0] = { { 8921, "tmiss" }, { 5176 } },
+	},
+	MAGE = {
+		[62] = { { 5143, "proc" }, { 2136 }, { 133 } },                                               -- Arcano
+		[63] = { { 11366, "proc" }, { 2136 }, { 133 } },                                              -- Fogo
+		[64] = { { 400640, "proc" }, { 116 }, { 2136 } },                                             -- Gelo
+		[0] = { { 2136 }, { 133 }, { 116 } },
+	},
+	HUNTER = {
+		[255] = { { 1130, "tmiss" }, { 1978, "tmiss" }, { 1495 }, { 2973 }, { 3044 } },             -- Sobrevivência
+		[0] = { { 1130, "tmiss" }, { 1978, "tmiss" }, { 19434 }, { 2643 }, { 3044 } },
+	},
+	PRIEST = {
+		[258] = { { 589, "tmiss" }, { 2944, "tmiss" }, { 8092 }, { 15407 }, { 585 } },               -- Sombra
+		[0] = { { 589, "tmiss" }, { 14914 }, { 8092 }, { 585 } },
+	},
+	WARLOCK = {
+		[267] = { { 348, "tmiss" }, { 17962 }, { 686 } },                                            -- Destruição
+		[0] = { { 686, "proc" }, { 172, "tmiss" }, { 980, "tmiss" }, { 348, "tmiss" }, { 686 } },
+	},
+	PALADIN = {
+		[70] = { { { 20375, 21084 }, "smiss" }, { 24275 }, { 20271 }, { 407676 }, { 26573 } },        -- Retribuição
+		[66] = { { 20925, "smiss" }, { 21084, "smiss" }, { 20271 }, { 26573 } },                     -- Proteção
+		[65] = { { 21084, "smiss" }, { 20473 }, { 20271 } },                                          -- Sagrado
+		[0] = { { 21084, "smiss" }, { 20271 }, { 26573 } },
+	},
+}
+R.PRESETS = PRESETS
+
+-- a sugestão para você agora (só o que você sabe)
+function R.Suggestion()
+	local _, class = UnitClass("player")
+	local byClass = PRESETS[class or ""]
+	if not byClass then return {} end
+	local spec
+	local c = CDm()
+	if c and c.CurrentSpec then
+		local ok, s = pcall(c.CurrentSpec)
+		if ok then spec = s end
+	end
+	local preset = (spec and byClass[spec]) or byClass[0] or {}
+	local out, seen = {}, {}
+	for _, e in ipairs(preset) do
+		local ids = type(e[1]) == "table" and e[1] or { e[1] }
+		for _, base in ipairs(ids) do
+			local id = Resolve(base)
+			local key = id and ((SpellName(id) or "") .. ":" .. (e[2] or "always"))
+			if id and not seen[key] then
+				seen[key] = true
+				out[#out + 1] = { id = id, cond = e[2] or "always" }
+				break
+			end
+		end
+	end
+	return out
+end
+
+function R.ApplySuggestion()
+	local sug = R.Suggestion()
+	if #sug == 0 then
+		NS.Print(L.ROT_SUGGEST_NONE)
+		return
+	end
+	local list = Steps()
+	wipe(list)
+	for _, st in ipairs(sug) do list[#list + 1] = st end
+	NS.Print(L.ROT_SUGGEST_OK:format(#sug))
+	R.Changed()
+end
+
+------------------------------------------------------------------------
+-- Aba Rotação (Combate)
+------------------------------------------------------------------------
+local ICON, GAP, ROW = 34, 6, 32
+
+local function InList(name)
+	if not name then return false end
+	for _, st in ipairs(Steps()) do
+		if SpellName(st.id) == name then return true end
+	end
+	return false
+end
+
+-- exemplo: a fila andando sozinha com as habilidades da sua rotação
+local function Preview(card)
+	local p = UI.Preview(card)
+	local o = Lane.New(p, false)
+	o.f:SetPoint("TOP", p, "TOP", 0, -46)
+	Lane.Layout(o, 40, 3)
+	o.f:Show()
+	local now = UI.Label(p, L.ROT_PV_NOW, "GameFontHighlightSmall", C.gold)
+	now:SetPoint("TOP", o.slots[1], "BOTTOM", 0, -6)
+	local nxt = UI.Label(p, L.ROT_PV_NEXT, "GameFontHighlightSmall", C.muted)
+	nxt:SetPoint("TOP", o.slots[3], "BOTTOM", 0, -12)
+	local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+	info:SetPoint("TOP", 0, -126)
+	info:SetWidth(NS.PREV_W - 16)
+	info:SetJustifyH("CENTER")
+	local t, k = 1.5, 0
+	p:SetScript("OnUpdate", function(_, e)
+		t = t + e
+		if t < 1.5 then return end
+		t = 0
+		local list = {}
+		for _, st in ipairs(Steps()) do list[#list + 1] = { id = Resolve(st.id) or st.id } end
+		if #list == 0 then
+			info:SetText(L.ROT_PV_EMPTY)
+			for i = 1, 4 do list[i] = { tex = QMARK } end
+		else
+			info:SetText(L.ROT_COUNT:format(#list))
+		end
+		k = k + 1
+		local show = {}
+		for i = 1, 4 do
+			local e2 = list[(k + i - 2) % #list + 1]
+			show[i] = { id = e2.id, tex = e2.tex }
+		end
+		-- (fila de um só: não tem para onde andar)
+		Lane.Apply(o, show, #list > 1)
+	end)
+	UI.PreviewButton(p, L.ROT_TEST, R.Test)
+end
+
+NS.AddPage({
+	key = "rotation", order = 20.25, title = L.ROT_TAB, sub = L.ROT_SUB, group = "combat", short = L.ROT_SHORT,
+	icon = "Interface\\Icons\\Ability_Rogue_Sprint", desc = L.ROT_DESC,
+	build = function(body, f)
+		NS.HeaderSwitch(f, function() return D().enabled end, function(v)
+			D().enabled = v and true or false
+			R.Changed()
+		end)
+
+		-- como mostrar
+		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 226)
+		local function ChipRow(y, label, w, options, key)
+			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
+			UI.Chips(how, 104, y, w, options,
+				function() return D()[key] end,
+				function(v)
+					D()[key] = v
+					R.Changed()
+				end)
+		end
+		ChipRow(-36, L.ROT_WHEN, 104, { { "combat", L.ROT_W_COMBAT }, { "target", L.ROT_W_TARGET }, { "always", L.ROT_W_ALWAYS } }, "when")
+		ChipRow(-68, L.ROT_NORES, 160, { { "dim", L.ROT_NR_DIM }, { "skip", L.ROT_NR_SKIP } }, "noRes")
+		ChipRow(-100, L.ROT_AHEAD, 44, { { 2, "2" }, { 3, "3" }, { 4, "4" } }, "ahead")
+		local size = UI.Slider(how, L.ROT_SIZE, 28, 96, 2,
+			function() return Size() end,
+			function(v)
+				D().size = v
+				R.Changed()
+			end,
+			function(v) return v .. " px" end)
+		size:SetPoint("TOPLEFT", 14, -136)
+		size:SetPoint("RIGHT", how, "RIGHT", NS.PREV_R, 0)
+		local move = UI.Button(how, 150, 24, L.ROT_MOVE)
+		move:SetPoint("BOTTOMLEFT", 14, 12)
+		move:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
+		Preview(how)
+
+		-- a rotação (ordem)
+		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -236, 200)
+		local hint = UI.Label(lc, L.ROT_LIST_HINT, "GameFontHighlightSmall", C.muted)
+		hint:SetPoint("TOPLEFT", 14, -34)
+		hint:SetPoint("RIGHT", lc, "RIGHT", -14, 0)
+		local empty = UI.Label(lc, L.ROT_EMPTY, "GameFontHighlight", C.muted)
+		empty:SetPoint("TOPLEFT", 14, -62)
+		empty:SetPoint("RIGHT", lc, "RIGHT", -14, 0)
+		local rowsF = CreateFrame("Frame", nil, lc)
+		rowsF:SetPoint("TOPLEFT", 14, -56)
+		rowsF:SetPoint("RIGHT", lc, "RIGHT", -14, 0)
+		rowsF:SetHeight(10)
+		local rows = {}
+		local function Move(i, d)
+			local list = Steps()
+			local j = i + d
+			if j < 1 or j > #list then return end
+			list[i], list[j] = list[j], list[i]
+			R.Changed()
+		end
+		local function CondTip(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.ROT_COND_T, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.ROT_COND_TT, 0.8, 0.8, 0.8, true)
+			GameTooltip:AddLine(" ")
+			for _, c in ipairs(CondsForMe()) do
+				local on = self.cond == c
+				local col = on and { 1, 0.82, 0.3 } or { 0.85, 0.85, 0.85 }
+				GameTooltip:AddLine((on and "> " or "") .. L[COND_KEY[c]], col[1], col[2], col[3])
+				GameTooltip:AddLine("   " .. L[COND_KEY[c] .. "_D"], 0.6, 0.6, 0.6, true)
+			end
+			GameTooltip:Show()
+		end
+		local function ArrowBtn(parent, tex, tip)
+			local b = CreateFrame("Button", nil, parent)
+			b:SetSize(22, 22)
+			b:SetNormalTexture(tex .. "-Up")
+			b:SetPushedTexture(tex .. "-Down")
+			b:SetDisabledTexture(tex .. "-Disabled")
+			b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+			b:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(tip, 1, 1, 1)
+				GameTooltip:Show()
+			end)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			return b
+		end
+		local function Row(i)
+			local r = rows[i]
+			if r then return r end
+			r = CreateFrame("Frame", nil, rowsF)
+			r:SetHeight(ROW - 2)
+			r.bg = UI.Tex(r, "BACKGROUND", { 1, 1, 1, 0.03 })
+			r.bg:SetAllPoints()
+			r.num = UI.Label(r, "", "GameFontNormal", C.gold)
+			r.num:SetPoint("LEFT", 4, 0)
+			r.num:SetWidth(20)
+			r.num:SetJustifyH("RIGHT")
+			r.iconF = CreateFrame("Frame", nil, r)
+			r.iconF:SetSize(24, 24)
+			r.iconF:SetPoint("LEFT", 30, 0)
+			UI.Box(r.iconF, C.line, { 0, 0, 0, 1 })
+			r.icon = r.iconF:CreateTexture(nil, "ARTWORK")
+			r.icon:SetPoint("TOPLEFT", 1, -1)
+			r.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+			r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			r.iconF:EnableMouse(true)
+			r.iconF:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				if not (r.id and pcall(GameTooltip.SetSpellByID, GameTooltip, r.id)) then GameTooltip:AddLine(SpellName(r.id) or "?") end
+				GameTooltip:Show()
+			end)
+			r.iconF:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			r.del = UI.CloseButton(r, 18)
+			r.del:SetPoint("RIGHT", -4, 0)
+			r.del:SetScript("OnClick", function()
+				table.remove(Steps(), r.index)
+				R.Changed()
+			end)
+			r.down = ArrowBtn(r, "Interface\\ChatFrame\\UI-ChatIcon-ScrollDown", L.ROT_DOWN)
+			r.down:SetPoint("RIGHT", r.del, "LEFT", -8, 0)
+			r.down:SetScript("OnClick", function() Move(r.index, 1) end)
+			r.up = ArrowBtn(r, "Interface\\ChatFrame\\UI-ChatIcon-ScrollUp", L.ROT_UP)
+			r.up:SetPoint("RIGHT", r.down, "LEFT", -2, 0)
+			r.up:SetScript("OnClick", function() Move(r.index, -1) end)
+			r.cond = UI.Button(r, 176, 22, "", "flat")
+			r.cond.text:SetFontObject("GameFontHighlightSmall")
+			r.cond:SetPoint("RIGHT", r.up, "LEFT", -10, 0)
+			r.cond:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			r.cond:SetScript("OnClick", function(self, button)
+				local st = Steps()[r.index]
+				if not st then return end
+				local list = CondsForMe()
+				local cur = 1
+				for k, c in ipairs(list) do if c == (st.cond or "always") then cur = k end end
+				local step = button == "RightButton" and -1 or 1
+				st.cond = list[(cur - 1 + step) % #list + 1]
+				self.cond = st.cond
+				R.Changed()
+				CondTip(self)
+			end)
+			r.cond:SetScript("OnEnter", CondTip)
+			r.cond:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			r.name = UI.Label(r, "", "GameFontHighlight", C.text)
+			r.name:SetPoint("LEFT", r.iconF, "RIGHT", 10, 0)
+			r.name:SetPoint("RIGHT", r.cond, "LEFT", -10, 0)
+			r.name:SetWordWrap(false)
+			rows[i] = r
+			return r
+		end
+		local sug = UI.Button(lc, 200, 24, L.ROT_SUGGEST, "primary")
+		sug:SetPoint("BOTTOMLEFT", 14, 12)
+		sug:SetScript("OnClick", function()
+			if #Steps() > 0 then
+				NS.Confirm(L.ROT_SUGGEST_ASK, R.ApplySuggestion)
+			else
+				R.ApplySuggestion()
+			end
+		end)
+		local clear = UI.Button(lc, 110, 24, L.ROT_CLEAR)
+		clear:SetPoint("LEFT", sug, "RIGHT", 8, 0)
+		clear:SetScript("OnClick", function()
+			wipe(Steps())
+			R.Changed()
+		end)
+		local count = UI.Label(lc, "", "GameFontHighlightSmall", C.gold)
+		count:SetPoint("LEFT", clear, "RIGHT", 12, 0)
+
+		-- as habilidades das suas barras (clique põe / tira)
+		local pick = NS.CardAt(body, L.SEC_ROT_PICK, -446, 200)
+		pick:ClearAllPoints()
+		pick:SetPoint("TOPLEFT", lc, "BOTTOMLEFT", 0, -10)
+		pick:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+		local phint = UI.Label(pick, L.ROT_PICK_HINT, "GameFontHighlightSmall", C.muted)
+		phint:SetPoint("TOPLEFT", 14, -34)
+		phint:SetPoint("RIGHT", pick, "RIGHT", -14, 0)
+		local grid = CreateFrame("Frame", nil, pick)
+		grid:SetPoint("TOPLEFT", 14, -56)
+		grid:SetPoint("BOTTOMRIGHT", -14, 12)
+		local pempty = UI.Label(grid, L.CD_EMPTY, "GameFontHighlightSmall", C.muted)
+		pempty:SetPoint("TOPLEFT", 0, -4)
+		local cells = {}
+		local function Cell(i)
+			local c = cells[i]
+			if c then return c end
+			c = CreateFrame("Button", nil, grid)
+			c:SetSize(ICON, ICON)
+			UI.Box(c, C.line, { 0, 0, 0, 1 })
+			c.icon = c:CreateTexture(nil, "ARTWORK")
+			c.icon:SetPoint("TOPLEFT", 2, -2)
+			c.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+			c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			c.check = UI.Tex(c, "OVERLAY", C.gold)
+			c.check:SetSize(10, 10)
+			c.check:SetPoint("BOTTOMRIGHT", -2, 2)
+			c:SetScript("OnClick", function(self)
+				local list = Steps()
+				local n = SpellName(self.spell)
+				if InList(n) then
+					for k = #list, 1, -1 do
+						if SpellName(list[k].id) == n then table.remove(list, k) end
+					end
+				else
+					list[#list + 1] = { id = self.spell, cond = "always" }
+				end
+				R.Changed()
+			end)
+			c:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.spell) then
+					GameTooltip:AddLine(SpellName(self.spell) or "?")
+				end
+				GameTooltip:Show()
+			end)
+			c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			cells[i] = c
+			return c
+		end
+
+		UI.track[#UI.track + 1] = {
+			Update = function()
+				-- lista
+				local list = Steps()
+				for i, st in ipairs(list) do
+					local r = Row(i)
+					r.index, r.id = i, st.id
+					local rid = Resolve(st.id)
+					r.num:SetText(i .. ".")
+					r.icon:SetTexture(SpellIcon(rid or st.id) or QMARK)
+					r.icon:SetDesaturated(rid == nil)
+					local nm = SpellName(rid or st.id) or "?"
+					r.name:SetText(rid and nm or (nm .. "  |cff888888" .. L.ROT_UNKNOWN .. "|r"))
+					local cond = st.cond or "always"
+					r.cond.cond = cond
+					r.cond.text:SetText(L[COND_KEY[cond] or "ROT_C_ALWAYS"])
+					local on = cond ~= "always"
+					UI.Paint(r.cond.edge, on and C.gold or C.line)
+					local tc = on and C.gold or C.text
+					r.cond.text:SetTextColor(tc[1], tc[2], tc[3])
+					r.up:SetEnabled(i > 1)
+					r.down:SetEnabled(i < #list)
+					r.bg:SetShown(i % 2 == 1)
+					r:ClearAllPoints()
+					r:SetPoint("TOPLEFT", rowsF, "TOPLEFT", 0, -(i - 1) * ROW)
+					r:SetPoint("RIGHT", rowsF, "RIGHT", 0, 0)
+					r:Show()
+				end
+				for i = #list + 1, #rows do rows[i]:Hide() end
+				empty:SetShown(#list == 0)
+				rowsF:SetHeight(math.max(10, #list * ROW))
+				lc:SetHeight(56 + math.max(40, #list * ROW) + 50)
+				count:SetText(#list > 0 and L.ROT_COUNT:format(#list) or "")
+				-- habilidades das barras
+				local c = CDm()
+				local spells = c and c.BarSpells and c.BarSpells() or {}
+				local perRow = math.max(1, math.floor(((grid:GetWidth() or 600) + GAP) / (ICON + GAP)))
+				for i, id in ipairs(spells) do
+					local cell = Cell(i)
+					cell.spell = id
+					cell.icon:SetTexture(SpellIcon(id) or QMARK)
+					local inL = InList(SpellName(id))
+					cell.icon:SetDesaturated(not inL)
+					cell.icon:SetAlpha(inL and 1 or 0.6)
+					UI.Paint(cell.edge, inL and C.gold or C.line)
+					cell.check:SetShown(inL)
+					cell:ClearAllPoints()
+					cell:SetPoint("TOPLEFT", ((i - 1) % perRow) * (ICON + GAP), -math.floor((i - 1) / perRow) * (ICON + GAP))
+					cell:Show()
+				end
+				for i = #spells + 1, #cells do cells[i]:Hide() end
+				local nrows = math.max(1, math.ceil(#spells / perRow))
+				pick:SetHeight(math.max(110, 56 + nrows * (ICON + GAP) + 12))
+				pempty:SetShown(#spells == 0)
+			end,
+		}
+	end,
+})

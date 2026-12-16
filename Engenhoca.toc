@@ -26,6 +26,7 @@ Grupo.lua
 BarraPessoal.lua
 Orbes.lua
 Cooldowns.lua
+Rotacao.lua
 Desenhos.lua
 TextoCombate.lua
 IdiomasDados.lua
