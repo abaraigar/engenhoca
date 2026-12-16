@@ -2888,9 +2888,14 @@ function M.Paint(layoutOnly)
 		panel.wpn.text:SetTextColor(tc[1], tc[2], tc[3])
 		panel.wpn:ClearAllPoints()
 		if panel.embedded and panel.views and panel.views[1] then
-			-- na aba do leilão o alto já tem "Atualizar preços": fica na linha de Itens / Lista
-			panel.wpn:SetPoint("TOPRIGHT", panel.views[1], "TOPLEFT", -10, 0)
+			-- na aba do leilão o alto já tem "Atualizar preços": fica na linha de Itens / Lista,
+			-- com a mesma altura deles e centralizado na linha
+			local v = panel.views[1]
+			local h = v.GetHeight and v:GetHeight() or 0
+			panel.wpn:SetHeight((type(h) == "number" and h > 20) and h or 20)
+			panel.wpn:SetPoint("RIGHT", v, "LEFT", -10, 0)
 		else
+			panel.wpn:SetHeight(20)
 			local a = (panel.armor and panel.armor:IsShown()) and panel.armor or panel.role
 			panel.wpn:SetPoint("TOPRIGHT", a, "TOPLEFT", -6, 0)
 		end
