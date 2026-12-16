@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.18
+
+- Your frames and HUD layouts: incoming heals now show on your health orb and bars (and on the target's) as a light green liquid right above your health, like on the party frames. Your own heal is brighter, heals from others are softer.
+- Your frames: the **focus** now follows the chosen style (Orbs, Split orb, Comic). It looks like the target frame, a bit smaller (70%), with its cast bar below it, and it hides when you have no focus. Move or resize it in "Move pieces on screen" (Focus frame). The game's focus frame steps aside while a style is on.
+
 ## 1.0.17
 
 - HUD layouts: the empty box of the game's main action bar no longer blocks clicks on the bottom action bar buttons.
