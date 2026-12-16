@@ -1506,6 +1506,8 @@ function AH.Classify(itemID, bound)
 		return "discard", L.AH_WHY_QUEST_OLD, price
 	end
 	if InSets(itemID) then return "keep", L.AH_WHY_SET, price end
+	-- tabardo (o de guilda nem dá para leiloar: mostra a guilda de quem veste): guarda
+	if it.loc == "INVTYPE_TABARD" then return "keep", L.AH_WHY_TABARD, price end
 	-- receita da sua profissão que você ainda não aprendeu: guarda
 	if it.class == 9 and RECIPE_LINE[it.sub] and AH.MyProfessions()[RECIPE_LINE[it.sub]]
 		and not AH.RecipeKnown(itemID) then

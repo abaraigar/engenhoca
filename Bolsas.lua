@@ -626,12 +626,10 @@ local function BuyBankSlot()
 	local cost, afford = NextBuy()
 	if not cost then return end
 	if afford == false then NS.Print(L.BANK_BUY_POOR) return end
-	local bt = CharBank()
-	if bt then
-		NS.Confirm(string.format(L.BANK_BUY_ASK, CoinText(cost)), function()
-			local f = C_Bank and C_Bank.PurchaseBankTab
-			if not (f and pcall(f, bt)) then NS.Print(L.BANK_BUY_FAIL) end
-		end)
+	-- (banco por abas: só a interface da Blizzard pode comprar; quem compra é o botão
+	-- "Comprar" da janela, que aperta o botão de compra do próprio jogo)
+	if CharBank() then
+		NS.Print(L.BANK_BUY_USE)
 		return
 	end
 	if BankFrame then BankFrame.nextSlotCost = cost end
@@ -961,6 +959,47 @@ local function Build(p)
 		local buy = UI.Button(fly, 124, 22, L.BANK_BUY, "primary")
 		if prev then buy:SetPoint("LEFT", prev, "RIGHT", 8, 0) else buy:SetPoint("LEFT", fly, "LEFT", 8, 0) end
 		buy:SetScript("OnClick", BuyBankSlot)
+		-- banco por abas: a compra só vale vinda da interface da Blizzard. Um botão seguro
+		-- por cima aperta o botão de compra do próprio jogo (a janela do banco dele está
+		-- aberta, fora da tela): a confirmação com o preço é a do jogo. Sem esse botão,
+		-- a janela do banco do jogo volta para a tela para comprar por ela
+		if CharBank() then
+			local sec = CreateFrame("Button", "EngenhocaBankBuySecure", buy, "SecureActionButtonTemplate")
+			sec:SetAllPoints(buy)
+			sec:SetFrameLevel(buy:GetFrameLevel() + 3)
+			sec:RegisterForClicks("AnyUp", "AnyDown")
+			sec:SetAttribute("type", "click")
+			sec:SetScript("PreClick", function(self)
+				if InCombatLockdown and InCombatLockdown() then return end
+				local gb = BG.GameBuyButton()
+				self:SetAttribute("clickbutton", gb)
+				if not gb then
+					BG.ShowGameBank()
+					NS.Print(L.BANK_BUY_GAME)
+				end
+			end)
+			-- apertou e a confirmação do jogo não apareceu: compra pela janela dele
+			sec:SetScript("PostClick", function(self, _, down)
+				if down or not self:GetAttribute("clickbutton") or not (C_Timer and C_Timer.After) then return end
+				C_Timer.After(0.4, function()
+					local pop = rawget(_G, "StaticPopup1")
+					if pop and pop:IsShown() then return end
+					if InCombatLockdown and InCombatLockdown() then return end
+					BG.ShowGameBank()
+					NS.Print(L.BANK_BUY_GAME)
+				end)
+			end)
+			sec:SetScript("OnEnter", function()
+				if buy.LockHighlight then buy:LockHighlight() end
+				local fn = buy:GetScript("OnEnter")
+				if fn then fn(buy) end
+			end)
+			sec:SetScript("OnLeave", function()
+				if buy.UnlockHighlight then buy:UnlockHighlight() end
+				GameTooltip:Hide()
+			end)
+			buy.secure = sec
+		end
 		buy:HookScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_TOP")
 			GameTooltip:AddLine(L.BANK_BUY_TT_T, 1, 0.82, 0)
@@ -1197,6 +1236,32 @@ local function BankBack(bf)
 	bf:ClearAllPoints()
 	bf:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
 	placing = false
+end
+
+-- o botão de compra de aba da janela do banco do jogo (procura pelo nome / chave)
+function BG.GameBuyButton()
+	local bf = BankFrameOf()
+	if not bf then return nil end
+	local best
+	local function Walk(f, depth)
+		if depth > 7 or best then return end
+		for _, c in ipairs({ f:GetChildren() }) do
+			if c.GetObjectType and c:GetObjectType() == "Button" then
+				local key = c.GetParentKey and c:GetParentKey()
+				if key == "PurchaseButton" then best = c return end
+			end
+			Walk(c, depth + 1)
+			if best then return end
+		end
+	end
+	pcall(Walk, bf, 0)
+	return best
+end
+
+-- a janela do banco do jogo de volta na tela (para comprar por ela)
+function BG.ShowGameBank()
+	local bf = BankFrameOf()
+	if bf then BankBack(bf) end
 end
 
 function CloseBankNow()
