@@ -1053,6 +1053,8 @@ local function CastBar()
 	if db and db.castbar == "tio" and myHold then return myHold end
 	return GameCastBar()
 end
+-- (o Quadros.lua põe a barra do alvo em cima desta, no "Lançamento: No meio")
+NS.CastBarFrame = CastBar
 
 -- nome e posição da barra de lançamento (para o /engenhoca ataque)
 local function CastBarInfo()

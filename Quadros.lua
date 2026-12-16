@@ -28,7 +28,8 @@ NS.DEFAULTS.uf = {
 	anim = true,     -- líquido girando, brilho correndo, faísca, pulso em combate
 	alert = true,    -- pouca vida (você) e faixa de executar (alvo)
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
-	castStyle = "bar", -- nas esferas: "bar" (embaixo) | "ring" (arco em volta da esfera)
+	castStyle = "bar", -- "bar" (embaixo do quadro) | "ring" (meia volta da esfera) | "center" (a sua barra grande no meio
+	                   -- da tela, como sem estilo, e a do alvo em cima dela)
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
 	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar); na Esfera dividida, fora do "keep", entra o globo de XP
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
@@ -68,7 +69,14 @@ local function Style()
 	return s
 end
 UF.Style = Style
-function UF.OwnsPlayerCast() return NS.db ~= nil and Style() ~= "game" and D().cast ~= false end
+-- onde fica o lançamento (o antigo "Barra de lançamento nos quadros" desligado = no meio)
+local function CastMode(S)
+	local d = D()
+	if d.cast == false or d.castStyle == "center" then return "center" end
+	if d.castStyle == "ring" and (not S or S.ringMe) then return "ring" end
+	return "bar"
+end
+function UF.OwnsPlayerCast() return NS.db ~= nil and Style() ~= "game" and CastMode() ~= "center" end
 
 ------------------------------------------------------------------------
 -- Peças comuns
@@ -1514,15 +1522,7 @@ local function UpdateRaid()
 end
 
 local function CastShown(S, unit)
-	local cb = S and (unit == "player" and S.castMe or S.castTg)
-	if not cb then return nil end
-	if D().cast == false then
-		cb:SetScript("OnUpdate", nil)
-		cb.casting = false
-		cb:Hide()
-		return nil
-	end
-	return cb
+	return S and (unit == "player" and S.castMe or S.castTg) or nil
 end
 
 local function UpdateTarget()
@@ -1582,13 +1582,43 @@ local function Anims(S, on, inC)
 	end
 end
 
--- nas esferas: a barra embaixo ou o arco em volta (a outra apaga)
+-- "No meio": a do alvo em cima da sua barra grande do meio da tela (a do jogo ou a da
+-- Engenhoca), maior, para ver a tempo de interromper. Uma só, para todos os estilos
+local midCast
+local function PlaceMidCast()
+	if not midCast then return end
+	local a = NS.CastBarFrame and NS.CastBarFrame()
+	midCast:ClearAllPoints()
+	if a then
+		midCast:SetPoint("BOTTOM", a, "TOP", 0, 14)
+	else
+		midCast:SetPoint("CENTER", UIParent, "CENTER", 0, -150)
+	end
+end
+local function MidCast()
+	if not midCast then
+		midCast = BuildCast(UIParent, "target", 230, 16)
+		midCast:SetFrameStrata("MEDIUM")
+	end
+	PlaceMidCast()
+	return midCast
+end
+-- qual barra de lançamento vale: embaixo do quadro, a meia volta (só nas esferas) ou
+-- no meio da tela (a sua fica com a barra grande); as outras apagam
 local function PickCast(S)
-	if not (S and S.ringMe) then return end
-	local ring = D().castStyle == "ring"
-	local me, tg = ring and S.ringMe or S.barMe, ring and S.ringTg or S.barTg
-	for _, cb in ipairs({ S.barMe, S.barTg, S.ringMe, S.ringTg }) do
-		if cb ~= me and cb ~= tg then
+	if not S then return end
+	if not S.barMe then S.barMe, S.barTg = S.castMe, S.castTg end
+	local mode = CastMode(S)
+	local me, tg
+	if mode == "center" then
+		me, tg = nil, MidCast()
+	elseif mode == "ring" then
+		me, tg = S.ringMe, S.ringTg
+	else
+		me, tg = S.barMe, S.barTg
+	end
+	for _, cb in ipairs({ S.barMe, S.barTg, S.ringMe or false, S.ringTg or false, midCast or false }) do
+		if cb and cb ~= me and cb ~= tg then
 			cb.casting = false
 			cb:SetScript("OnUpdate", nil)
 			if cb.fadeAG then cb.fadeAG:Stop() end
@@ -2053,6 +2083,7 @@ function UF.Apply()
 	XpGlobe()
 	-- a sua barra de lançamento: a do quadro fica no lugar da outra (e volta quando sai)
 	if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
+	PlaceMidCast()
 end
 
 -- muda só o visual (texto, animação, avisos) sem refazer nada
@@ -2326,14 +2357,13 @@ function UF.BuildCard(body)
 		chips[#chips + 1] = b
 		prev = b
 	end
-	-- linha 2: as três caixas lado a lado (a explicação fica na dica ao passar o mouse)
+	-- linha 2: as caixas lado a lado (a explicação fica na dica ao passar o mouse)
 	local checks = {}
 	local x = 14
-	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D }, { "cast", L.UF_CAST, L.UF_CAST_D } }) do
+	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D } }) do
 		local key = o[1]
 		local ck = UI.Check(ctl, o[2], function() return D()[key] ~= false end, function(v)
 			D()[key] = v and true or false
-			if key == "cast" and NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
 			UF.Restyle()
 			NS.Refresh()
 		end)
@@ -2369,6 +2399,10 @@ function UF.BuildCard(body)
 			if prevB then b:SetPoint("LEFT", prevB, "RIGHT", 4, 0) else b:SetPoint("LEFT", r, "LEFT", 132, 0) end
 			b:SetScript("OnClick", function()
 				D()[key] = val
+				if key == "castStyle" then
+					D().cast = nil -- (o antigo "Barra de lançamento nos quadros" vira esta escolha)
+					if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
+				end
 				if Locked() then NS.Print(L.UF_LATER) end
 				UF.Restyle()
 				NS.Refresh()
@@ -2396,7 +2430,7 @@ function UF.BuildCard(body)
 		rows[#rows + 1] = r
 		return r
 	end
-	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
+	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "center", L.UF_CS_MID }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
@@ -2411,23 +2445,6 @@ function UF.BuildCard(body)
 			NS.Movers.Start()
 		end
 	end)
-	-- a barrinha de vida e recurso do próprio jogo embaixo de você (opção do jogo)
-	local selfBar = UI.Check(ctl, L.UF_SELFBAR, function()
-		local ok, v = pcall(GetCVar, "nameplateShowSelf")
-		return ok and v == "1"
-	end, function(v)
-		if Locked() then NS.Print(L.UF_LATER) return end
-		pcall(SetCVar, "nameplateShowSelf", v and "1" or "0")
-		NS.Refresh()
-	end)
-	selfBar:SetWidth(math.floor((selfBar.label:GetStringWidth() or 200) + 34))
-	selfBar:HookScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(L.UF_SELFBAR, 1, 0.82, 0.2)
-		GameTooltip:AddLine(L.UF_SELFBAR_D, 0.9, 0.9, 0.9, true)
-		GameTooltip:Show()
-	end)
-	selfBar:HookScript("OnLeave", function() GameTooltip:Hide() end)
 	local back = UI.Button(ctl, 150, 24, L.UF_BACK)
 	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
 	back:SetScript("OnClick", function()
@@ -2468,14 +2485,18 @@ function UF.BuildCard(body)
 			ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
 			-- "Barras do Modelo" só quando há um Modelo ligado
 			local hud = (not game) and HudOn() and true or false
-			-- "Lançamento" só nos estilos de esfera
+			-- "Lançamento" em todos os estilos nossos ("Meia volta" só nas esferas)
 			local orb = want == "orbs" or want == "split"
 			local y = game and -44 or -90
-			rCast:SetShown(orb)
+			rCast:SetShown(not game)
 			rCast:ClearAllPoints()
 			rCast:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
-			rCast.Paint(D().castStyle == "ring" and "ring" or "bar")
-			if orb then y = y - 28 end
+			for _, b in ipairs(rCast.chips) do
+				if b.val == "ring" then b:SetShown(orb) end
+			end
+			local cm = CastMode()
+			rCast.Paint((cm == "ring" and not orb) and "bar" or cm)
+			if not game then y = y - 28 end
 			rAur:ClearAllPoints()
 			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rAur.Paint(MyAuras() and "frame" or "game")
@@ -2488,9 +2509,7 @@ function UF.BuildCard(body)
 			local yBtn = y - 4
 			mv:ClearAllPoints()
 			mv:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn)
-			selfBar:ClearAllPoints()
-			selfBar:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn - 32)
-			local ctlH = -yBtn + 62
+			local ctlH = -yBtn + 34
 			ctl:SetHeight(ctlH)
 			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and (ctlH + 4) or 0))
 			local tx = game and GameText() or (D().text or "both")
