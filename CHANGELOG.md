@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.19
+
+- Your frames (Orbs, Split orb): the small resource orb (yours and the target's) no longer fills up in beige when the resource is low. The golden damage trail now starts empty and only follows health.
+
 ## 1.0.18
 
 - Your frames and HUD layouts: incoming heals now show on your health orb and bars (and on the target's) as a light green liquid right above your health, like on the party frames. Your own heal is brighter, heals from others are softer.
