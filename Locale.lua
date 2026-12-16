@@ -681,6 +681,8 @@ local ptBR = {
 	UF_CASTST = "Lançamento:", UF_CS_BAR = "Embaixo", UF_CS_RING = "Meia volta",
 	UF_CASTST_TT = "Onde fica a barra de lançamento nas esferas:\nEmbaixo: a barra de sempre, com o ícone, o nome e o tempo.\nMeia volta: meio anel em volta da esfera que enche de baixo para cima com a magia (canalizar: esvazia), com o nome e o tempo embaixo. Nas Esferas ele fica por fora; na Esfera dividida, por dentro (virado para a outra esfera). No alvo, cinza = não dá para interromper.\nO pedaço vermelho no fim da sua barra (e os ms) é o atraso do servidor: quando a barra chega nele, você já pode apertar a próxima magia.",
 	UF_HOLES = "Barras do Modelo:", UF_HO_HIDE = "Esconder", UF_HO_KEEP = "Manter", UF_HO_AURAS = "Efeitos no lugar",
+	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
+	PB_PORTRAIT = "Retrato:", PB_POW_OFF = "Esconder", PB_P_COMBAT = "Sumir em luta", PB_P_HIDE = "Esconder", PB_P_KEEP = "Manter", PB_RESET = "Voltar ao padrão", PB_WHEN = "Aparece:", PB_WHEN_ALWAYS = "Sempre", PB_WHEN_COMBAT = "Só em combate", SEC_PB_SIZE = "Tamanho e lugar",
 	UF_XP_T = "Experiência", UF_XP_LV = "Nv %d", UF_XP_NEED = "Faltam %s para o próximo nível",
 	UF_XP_REST = "Descanso: +%s (%d%% do nível): você ganha o dobro de XP matando monstros até gastar.",
 	UF_XP_NOREST = "Sem bônus de descanso. Descanse numa estalagem ou cidade para ganhar.", UF_EDITMODE = "Modo de Edição",
@@ -2138,6 +2140,8 @@ local enUS = {
 	UF_CASTST = "Cast bar:", UF_CS_BAR = "Below", UF_CS_RING = "Half ring",
 	UF_CASTST_TT = "Where the cast bar goes on the orbs:\nBelow: the usual bar, with icon, name and time.\nHalf ring: half a ring around the orb that fills bottom to top with the spell (channels: it empties), with name and time underneath. On Orbs it sits outside; on Split orb, inside (facing the other orb). On the target, gray = can't be interrupted.\nThe red piece at the end of your bar (and the ms) is your server latency: once the bar reaches it you can already press your next spell.",
 	UF_HOLES = "Layout bars:", UF_HO_HIDE = "Hide", UF_HO_KEEP = "Keep", UF_HO_AURAS = "Auras there",
+	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
+	PB_PORTRAIT = "Portrait:", PB_POW_OFF = "Hide", PB_P_COMBAT = "Hide in combat", PB_P_HIDE = "Always hide", PB_P_KEEP = "Keep", PB_RESET = "Reset to defaults", PB_WHEN = "Shows:", PB_WHEN_ALWAYS = "Always", PB_WHEN_COMBAT = "In combat", SEC_PB_SIZE = "Size and position",
 	UF_XP_T = "Experience", UF_XP_LV = "Lv %d", UF_XP_NEED = "%s to the next level",
 	UF_XP_REST = "Rested: +%s (%d%% of the level): you get double XP from kills until it runs out.",
 	UF_XP_NOREST = "No rested bonus. Log out in an inn or city to build it.", UF_EDITMODE = "Edit Mode",
@@ -3938,6 +3942,8 @@ local esES = {
 	UF_CASTST = "Lanzamiento:", UF_CS_BAR = "Abajo", UF_CS_RING = "Medio anillo",
 	UF_CASTST_TT = "Dónde va la barra de lanzamiento en los orbes:\nAbajo: la barra de siempre, con icono, nombre y tiempo.\nMedio anillo: medio anillo alrededor del orbe que se llena de abajo arriba con el hechizo (canalizar: se vacía), con el nombre y el tiempo debajo. En Esferas va por fuera; en la Esfera dividida, por dentro (mirando a la otra esfera). En el objetivo, gris = no se puede interrumpir.\nEl trozo rojo al final de tu barra (y los ms) es la latencia del servidor: cuando la barra llega ahí, ya puedes pulsar el siguiente hechizo.",
 	UF_HOLES = "Barras del diseño:", UF_HO_HIDE = "Ocultar", UF_HO_KEEP = "Mantener", UF_HO_AURAS = "Efectos ahí",
+	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
+	PB_PORTRAIT = "Retrato:", PB_POW_OFF = "Ocultar", PB_P_COMBAT = "Sin en lucha", PB_P_HIDE = "Ocultar", PB_P_KEEP = "Mantener", PB_RESET = "Volver al predeterminado", PB_WHEN = "Aparece:", PB_WHEN_ALWAYS = "Siempre", PB_WHEN_COMBAT = "En combate", SEC_PB_SIZE = "Tamaño y posición",
 	UF_XP_T = "Experiencia", UF_XP_LV = "Nv %d", UF_XP_NEED = "Faltan %s para el siguiente nivel",
 	UF_XP_REST = "Descanso: +%s (%d%% del nivel): ganas el doble de XP al matar hasta gastarlo.",
 	UF_XP_NOREST = "Sin bonificación de descanso. Desconéctate en una posada o ciudad para acumularla.", UF_EDITMODE = "Modo de edición",
