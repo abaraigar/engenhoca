@@ -25,6 +25,7 @@ Missoes.lua
 Grupo.lua
 BarraPessoal.lua
 Orbes.lua
+Quadros.lua
 Cooldowns.lua
 Desenhos.lua
 TextoCombate.lua

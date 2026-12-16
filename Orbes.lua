@@ -2178,6 +2178,14 @@ local function HealthPctFn(c) return UnitHealthPercent("player", true, c) end
 local function PowerPctFn(c) return UnitPowerPercent("player", nil, true, c) end
 local function TargetPctFn(c) return UnitHealthPercent("target", true, c) end
 
+-- peças dos modelos que o "Estilo dos quadros" (Quadros.lua) também usa
+OB.Kit = {
+	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb,
+	BuildLiquidChamber = BuildLiquidChamber, SizeChamber = SizeChamber, TintChamber = TintChamber, PaintCombos = PaintCombos,
+	FormatDualText = FormatDualText, FormatSingleText = FormatSingleText,
+	PowerColor = PowerColor, TargetColor = TargetColor, ClassColor = ClassColor, RED = RED,
+}
+
 -- Rastro dourado estilo Dark Souls / Elden Ring (só liga OnUpdate enquanto desce!)
 local function SoulsTrailTick(self, e)
 	local s = ui.souls

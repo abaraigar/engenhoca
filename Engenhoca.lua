@@ -2075,6 +2075,17 @@ end
 -- "Barra de lançamento: do jogo / da Engenhoca"
 function NS.ApplyCastbar()
 	if not db then return end
+	-- "Estilo dos quadros" com a barra de lançamento no quadro: ela fica no lugar desta
+	if NS.UF and NS.UF.OwnsPlayerCast and NS.UF.OwnsPlayerCast() then
+		SetGameCastHidden(true)
+		if myHold then
+			CastFinish(nil)
+			myGCD:Hide()
+			myHold:Hide()
+		end
+		if swing and PlaceSwing then PlaceSwing() end
+		return
+	end
 	if IsTio() then
 		BuildCast()
 		SetGameCastHidden(true)

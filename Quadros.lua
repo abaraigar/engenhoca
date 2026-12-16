@@ -1,0 +1,1527 @@
+-- Engenhoca - Estilo dos quadros (você e o alvo)
+-- Os quadros do jogo (você e o alvo) podem dar lugar a um estilo da Engenhoca:
+--   Esferas         : esfera de vida e esfera de recurso soltas (cada uma onde você quiser)
+--                     e o alvo numa esfera, com o recurso dele numa esferinha ao lado
+--   Esfera dividida : uma esfera sua (vida | recurso) e uma do alvo
+--   Pulso           : barras do jeito de sempre, mas vivas: rastro do dano que desce
+--                     devagar, pulso vermelho com pouca vida, brilho em combate, faixa de
+--                     "executar" no alvo (abaixo de 20%), ameaça e retrato
+-- Nos três: barra de lançamento animada embaixo (faísca, brilho correndo, piscada no fim;
+-- no alvo, laranja = dá para interromper, cinza = não dá). A sua fica no lugar da outra.
+-- Cada peça anda no "Mover peças na tela". Leve: animações na GPU (AnimationGroup),
+-- eventos só de "player"/"target", nada rodando parado (OnUpdate só num lançamento de
+-- tempo aberto ou no rastro descendo). Valores secretos: as barras recebem o valor do
+-- jogo direto; textos e avisos pelas curvas do jogo.
+-- Com um Modelo de interface (HUD) ligado, ele manda (já desenha os seus quadros).
+local _, NS = ...
+local L = NS.L
+local C = NS.C
+local UI = NS.UI
+
+local UF = {}
+NS.UF = UF
+
+NS.DEFAULTS.uf = {
+	style = "game",  -- "game" (os do jogo) | "orbs" | "split" | "pulse"
+	scale = 100,     -- 60..160 %
+	text = "both",   -- "both" | "pct" | "num" | "off"
+	anim = true,     -- líquido girando, brilho correndo, faísca, pulso em combate
+	alert = true,    -- pouca vida (você) e faixa de executar (alvo)
+	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
+	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
+}
+
+local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+local FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
+local SPARK = "Interface\\CastingBar\\UI-CastingBar-Spark"
+local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+local T_INTERP = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Immediate
+local T_EASE = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+local T_ELAPSED = Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.ElapsedTime
+local T_REMAIN = Enum and Enum.StatusBarTimerDirection and Enum.StatusBarTimerDirection.RemainingTime
+local ColorFromBool = C_CurveUtil and C_CurveUtil.EvaluateColorValueFromBoolean
+local STYLES = { "game", "orbs", "split", "pulse" }
+local LOW_HP, EXECUTE = 0.35, 0.20
+
+local function D() return NS.db.uf end
+local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
+local function Plain(v) return type(v) == "number" and not IsSecret(v) end
+local function Has(v) return IsSecret(v) or (v ~= nil and v ~= false) end
+local function Locked() return InCombatLockdown and InCombatLockdown() or false end
+local function K() return NS.Orbs and NS.Orbs.Kit end
+local function HudOn()
+	local O = NS.Orbs
+	return O and O.IsOn and O.IsOn() or false
+end
+
+-- o estilo que vale agora ("game" = os quadros do jogo)
+local function Style()
+	if not NS.db then return "game" end
+	local s = D().style
+	if s ~= "orbs" and s ~= "split" and s ~= "pulse" then return "game" end
+	if HudOn() or not K() then return "game" end
+	return s
+end
+UF.Style = Style
+function UF.OwnsPlayerCast() return NS.db ~= nil and Style() ~= "game" and D().cast ~= false end
+
+------------------------------------------------------------------------
+-- Peças comuns
+------------------------------------------------------------------------
+local function Pulse(frame, lo, hi, dur)
+	if not frame.CreateAnimationGroup then return nil end
+	local ag = frame:CreateAnimationGroup()
+	ag:SetLooping("BOUNCE")
+	local a = ag:CreateAnimation("Alpha")
+	a:SetFromAlpha(lo)
+	a:SetToAlpha(hi)
+	a:SetDuration(dur)
+	if a.SetSmoothing then a:SetSmoothing("IN_OUT") end
+	return ag
+end
+local function Play(ag, on)
+	if not ag then return end
+	if on then
+		if not ag:IsPlaying() then ag:Play() end
+	else
+		ag:Stop()
+	end
+end
+
+-- brilho em volta de um quadro retangular (bordas em camadas, cada vez mais fracas)
+local function Glow(owner, col)
+	local g = CreateFrame("Frame", nil, owner)
+	g:SetAllPoints()
+	g:SetFrameLevel(math.max(0, owner:GetFrameLevel() - 1))
+	g.parts = {}
+	for i, a in ipairs({ 0.95, 0.6, 0.36, 0.2, 0.09 }) do
+		for _, t in ipairs(UI.Border(g, { col[1], col[2], col[3], a }, i, "BACKGROUND")) do g.parts[#g.parts + 1] = t end
+	end
+	g.Color = function(r, gg, b)
+		for i, t in ipairs(g.parts) do
+			local a = ({ 0.95, 0.6, 0.36, 0.2, 0.09 })[math.floor((i - 1) / 4) + 1]
+			t:SetVertexColor(r, gg, b, a)
+		end
+	end
+	return g
+end
+
+-- auréola em volta de uma esfera (discos cada vez maiores e mais fracos)
+local function Halo(owner, size, col)
+	local f = CreateFrame("Frame", nil, owner)
+	f:SetPoint("CENTER")
+	f:SetSize(size, size)
+	f:SetFrameLevel(owner:GetFrameLevel())
+	-- (o pulso anima o de fora; o aceso / apagado fica no de dentro)
+	f.core = CreateFrame("Frame", nil, f)
+	f.core:SetAllPoints()
+	f.discs = {}
+	for i, a in ipairs({ 0.42, 0.26, 0.14, 0.06 }) do
+		local t = f.core:CreateTexture(nil, "BACKGROUND")
+		t:SetTexture(MEDIA .. "orb_mask")
+		t:SetBlendMode("ADD")
+		t:SetVertexColor(col[1], col[2], col[3], a)
+		t:SetPoint("CENTER")
+		t.k = 0.98 + i * 0.07
+		f.discs[i] = t
+	end
+	f.Size = function(s)
+		f:SetSize(s, s)
+		for _, t in ipairs(f.discs) do t:SetSize(s * t.k, s * t.k) end
+	end
+	f.Size(size)
+	return f
+end
+
+-- curva "abaixo de x": 1 abaixo, 0 acima (o jogo avalia, até com o valor secreto)
+local curves = {}
+local function StepCurve(limit)
+	local c = curves[limit]
+	if c ~= nil then return c or nil end
+	curves[limit] = false
+	if C_CurveUtil and C_CurveUtil.CreateCurve then
+		local ok, cv = pcall(function()
+			local x = C_CurveUtil.CreateCurve()
+			x:AddPoint(0, 1)
+			x:AddPoint(limit, 1)
+			x:AddPoint(limit + 0.002, 0)
+			x:AddPoint(1, 0)
+			return x
+		end)
+		if ok then curves[limit] = cv end
+	end
+	return curves[limit] or nil
+end
+-- liga a textura (alpha 1) quando a vida está abaixo do limite; 0 quando não dá para saber
+local function GateLow(tex, unit, limit, okH, cur, okM, max)
+	if not tex then return end
+	if not (NS.db and D().alert ~= false) then tex:SetAlpha(0) return end
+	if okH and okM and Plain(cur) and Plain(max) then
+		tex:SetAlpha((max > 0 and cur > 0 and cur / max < limit) and 1 or 0)
+		return
+	end
+	local cv = StepCurve(limit)
+	if cv and UnitHealthPercent then
+		local ok, v = pcall(UnitHealthPercent, unit, true, cv)
+		if ok and pcall(tex.SetAlpha, tex, v) then return end
+	end
+	tex:SetAlpha(0)
+end
+
+-- rastro do dano: a barra clara de trás segura um instante e desce devagar
+local function TrailTick(self, e)
+	if self.hold > 0 then
+		self.hold = self.hold - e
+		return
+	end
+	local v = self.v - e * self.speed
+	if v <= self.goal then
+		v = self.goal
+		self:SetScript("OnUpdate", nil)
+	end
+	self.v = v
+	self:SetValue(v)
+end
+local function SetBar(bar, trail, cur, max, instant)
+	pcall(bar.SetMinMaxValues, bar, 0, max)
+	pcall(bar.SetValue, bar, cur)
+	if not trail then return end
+	pcall(trail.SetMinMaxValues, trail, 0, max)
+	if Plain(cur) and Plain(max) then
+		if not instant and Plain(trail.v) and cur < trail.v then
+			trail.goal, trail.hold, trail.speed = cur, 0.35, math.max(1, max * 0.55)
+			trail:SetScript("OnUpdate", TrailTick)
+		else
+			trail.v = cur
+			trail:SetValue(cur)
+			trail:SetScript("OnUpdate", nil)
+		end
+		return
+	end
+	-- valor secreto: o jogo suaviza a descida (quando sabe); senão o rastro fica junto
+	trail.v = nil
+	trail:SetScript("OnUpdate", nil)
+	if instant or not (T_EASE and pcall(trail.SetValue, trail, cur, T_EASE)) then pcall(trail.SetValue, trail, cur) end
+end
+
+local function SafeText(fs, v)
+	if not pcall(fs.SetText, fs, v) then fs:SetText("") end
+end
+
+------------------------------------------------------------------------
+-- Barra de lançamento animada
+------------------------------------------------------------------------
+local CastEnd
+local function CastTick(self, elapsed)
+	if self.secretMode then
+		-- a barra anda sozinha; aqui só confere se o evento de fim se perdeu
+		self.checkIn = (self.checkIn or 0) - (elapsed or 0)
+		if self.checkIn <= 0 then
+			self.checkIn = 0.25
+			local ok1, n1 = pcall(UnitCastingInfo, self.unit)
+			local ok2, n2 = pcall(UnitChannelInfo, self.unit)
+			if not ((ok1 and Has(n1)) or (ok2 and Has(n2))) then CastEnd(self, nil) end
+		end
+		return
+	end
+	local now = GetTime()
+	if now >= self.endTime then
+		CastEnd(self, "ok")
+		return
+	end
+	self.bar:SetValue(self.isChannel and (self.endTime - now) or (now - self.startTime))
+	self.time:SetFormattedText("%.1f", self.endTime - now)
+end
+
+function CastEnd(cb, how)
+	cb.casting, cb.secretMode = false, false
+	cb:SetScript("OnUpdate", nil)
+	Play(cb.shineAG, false)
+	cb.spark:Hide()
+	if how and cb:IsShown() and cb.fadeAG then
+		-- fim: pisca (dourado = saiu, vermelho = falhou / interrompido) e some
+		if how == "ok" then
+			cb.flash:SetVertexColor(1, 0.86, 0.4, 0.9)
+			pcall(cb.bar.SetValue, cb.bar, select(2, cb.bar:GetMinMaxValues()))
+		else
+			cb.flash:SetVertexColor(1, 0.15, 0.1, 0.9)
+			cb.bar:SetStatusBarColor(0.75, 0.12, 0.1)
+		end
+		cb.fadeAG:Stop()
+		cb.fadeAG:Play()
+	else
+		cb:Hide()
+	end
+end
+
+local function CastStart(cb)
+	local unit = cb.unit
+	local isChannel = false
+	local ok, name, _, tex, s, e, _, _, ni = pcall(UnitCastingInfo, unit)
+	if not (ok and Has(name)) then
+		ok, name, _, tex, s, e, _, ni = pcall(UnitChannelInfo, unit)
+		isChannel = true
+		if not (ok and Has(name)) then
+			if cb.casting then CastEnd(cb, nil) else cb:Hide() end
+			return
+		end
+	end
+	if cb.fadeAG then cb.fadeAG:Stop() end
+	cb:SetAlpha(1)
+	cb.casting, cb.isChannel = true, isChannel
+	if cb.icon then
+		local icon = tex
+		if not IsSecret(icon) and not icon then icon = QUESTION end
+		if not pcall(cb.icon.SetTexture, cb.icon, icon) then cb.icon:SetTexture(QUESTION) end
+	end
+	SafeText(cb.text, name)
+	if IsSecret(s) or IsSecret(e) then
+		local dur
+		if cb.bar.SetTimerDuration and UnitCastingDuration and UnitChannelDuration then
+			local okD, d = pcall(isChannel and UnitChannelDuration or UnitCastingDuration, unit)
+			if okD then dur = d end
+		end
+		if not dur then
+			cb.casting = false
+			cb:Hide()
+			return
+		end
+		cb.secretMode, cb.checkIn = true, 0.25
+		pcall(cb.bar.SetTimerDuration, cb.bar, dur, T_INTERP, isChannel and T_REMAIN or T_ELAPSED)
+		cb.time:SetText("")
+	else
+		if cb.bar.ClearTimerDuration then pcall(cb.bar.ClearTimerDuration, cb.bar) end
+		cb.secretMode = false
+		cb.startTime, cb.endTime = (tonumber(s) or 0) / 1000, (tonumber(e) or 0) / 1000
+		cb.bar:SetMinMaxValues(0, math.max(0.1, cb.endTime - cb.startTime))
+	end
+	-- cor: a sua dourada (canalizar = verde); a do alvo laranja = dá para interromper, cinza = não dá
+	if unit == "player" then
+		if isChannel then cb.bar:SetStatusBarColor(0.32, 0.82, 0.38) else cb.bar:SetStatusBarColor(0.98, 0.74, 0.22) end
+	elseif IsSecret(ni) then
+		if not (ColorFromBool and pcall(function()
+			cb.bar:SetStatusBarColor(ColorFromBool(ni, 0.55, 1.00), ColorFromBool(ni, 0.55, 0.58), ColorFromBool(ni, 0.58, 0.12))
+		end)) then
+			cb.bar:SetStatusBarColor(1.00, 0.58, 0.12)
+		end
+	elseif ni == true then
+		cb.bar:SetStatusBarColor(0.55, 0.55, 0.58)
+	else
+		cb.bar:SetStatusBarColor(1.00, 0.58, 0.12)
+	end
+	local anim = D().anim ~= false
+	cb.spark:SetShown(anim)
+	Play(cb.shineAG, anim)
+	cb:Show()
+	cb:SetScript("OnUpdate", CastTick)
+	CastTick(cb, 0)
+end
+
+local function BuildCast(parent, unit, w, h)
+	local cb = CreateFrame("Frame", nil, parent)
+	cb:SetSize(w, h)
+	cb.unit = unit
+	local bg = cb:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0.03, 0.025, 0.02, 0.88)
+	UI.Border(cb, { 0, 0, 0, 0.95 }, 0, "BORDER")
+	UI.Border(cb, { 0.55, 0.45, 0.2, 0.7 }, 1, "BORDER")
+	cb.icon = cb:CreateTexture(nil, "ARTWORK")
+	cb.icon:SetSize(h + 2, h + 2)
+	cb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	if unit == "player" then
+		cb.icon:SetPoint("RIGHT", cb, "LEFT", -4, 0)
+	else
+		cb.icon:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+	end
+	local bar = CreateFrame("StatusBar", nil, cb)
+	bar:SetPoint("TOPLEFT", 1, -1)
+	bar:SetPoint("BOTTOMRIGHT", -1, 1)
+	bar:SetStatusBarTexture(MEDIA .. "hud_bar")
+	bar:SetMinMaxValues(0, 1)
+	bar:SetValue(0)
+	cb.bar = bar
+	local fill = bar:GetStatusBarTexture()
+	-- brilho correndo por dentro da parte cheia
+	local clip = CreateFrame("Frame", nil, bar)
+	clip:SetClipsChildren(true)
+	clip:SetPoint("TOPLEFT", bar, "TOPLEFT")
+	if fill then clip:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT") else clip:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT") end
+	local sh = clip:CreateTexture(nil, "OVERLAY")
+	UI.Gradient(sh, "HORIZONTAL", { 1, 1, 1, 0 }, { 1, 1, 1, 0.38 })
+	sh:SetBlendMode("ADD")
+	sh:SetSize(math.floor(w * 0.22), h)
+	sh:SetPoint("RIGHT", bar, "LEFT", 0, 0)
+	if sh.CreateAnimationGroup then
+		local ag = sh:CreateAnimationGroup()
+		ag:SetLooping("REPEAT")
+		local t = ag:CreateAnimation("Translation")
+		t:SetOffset(w + math.floor(w * 0.22), 0)
+		t:SetDuration(1.15)
+		cb.shineAG = ag
+	end
+	-- faísca na ponta
+	local tf = CreateFrame("Frame", nil, bar)
+	tf:SetAllPoints()
+	tf:SetFrameLevel(bar:GetFrameLevel() + 3)
+	cb.spark = tf:CreateTexture(nil, "OVERLAY")
+	cb.spark:SetTexture(SPARK)
+	cb.spark:SetBlendMode("ADD")
+	cb.spark:SetSize(16, h * 2.4)
+	if fill then cb.spark:SetPoint("CENTER", fill, "RIGHT", 0, 0) else cb.spark:SetPoint("CENTER", bar, "LEFT") end
+	cb.text = tf:CreateFontString(nil, "OVERLAY")
+	cb.text:SetFont(FONT, math.max(8, math.floor(h * 0.72)), "OUTLINE")
+	cb.text:SetPoint("LEFT", 4, 0)
+	cb.text:SetPoint("RIGHT", -34, 0)
+	cb.text:SetJustifyH("LEFT")
+	cb.text:SetWordWrap(false)
+	cb.time = tf:CreateFontString(nil, "OVERLAY")
+	cb.time:SetFont(FONT, math.max(8, math.floor(h * 0.68)), "OUTLINE")
+	cb.time:SetPoint("RIGHT", -4, 0)
+	cb.time:SetTextColor(1, 0.92, 0.75)
+	-- piscada do fim + sumir
+	cb.flash = tf:CreateTexture(nil, "OVERLAY", nil, 2)
+	cb.flash:SetTexture(FLAT)
+	cb.flash:SetBlendMode("ADD")
+	cb.flash:SetAllPoints(bar)
+	cb.flash:SetAlpha(0)
+	if cb.CreateAnimationGroup then
+		local ag = cb:CreateAnimationGroup()
+		local a1 = ag:CreateAnimation("Alpha")
+		a1:SetTarget(cb.flash)
+		a1:SetFromAlpha(0.85)
+		a1:SetToAlpha(0)
+		a1:SetDuration(0.3)
+		local a2 = ag:CreateAnimation("Alpha")
+		a2:SetFromAlpha(1)
+		a2:SetToAlpha(0)
+		a2:SetStartDelay(0.12)
+		a2:SetDuration(0.3)
+		ag:SetScript("OnFinished", function()
+			cb.flash:SetAlpha(0)
+			if not cb.casting then cb:Hide() end
+			cb:SetAlpha(1)
+		end)
+		cb.fadeAG = ag
+	end
+	cb:Hide()
+	return cb
+end
+
+------------------------------------------------------------------------
+-- Botão de unidade (clique = alvo, direito = menu) com a arte dentro
+------------------------------------------------------------------------
+local root
+local function UnitButton(name, unit, w, h)
+	local b = CreateFrame("Button", name, root, "SecureUnitButtonTemplate")
+	b:SetSize(w, h)
+	b:SetAttribute("unit", unit)
+	b:SetAttribute("*type1", "target")
+	b:SetAttribute("*type2", "togglemenu")
+	b:RegisterForClicks("AnyUp")
+	b.unit = unit
+	b:SetScript("OnEnter", function(self)
+		if GameTooltip_SetDefaultAnchor then GameTooltip_SetDefaultAnchor(GameTooltip, self) else GameTooltip:SetOwner(self, "ANCHOR_RIGHT") end
+		pcall(GameTooltip.SetUnit, GameTooltip, self.unit)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b.art = CreateFrame("Frame", nil, b)
+	b.art:SetAllPoints()
+	-- "pulinho" ao trocar de alvo (só a arte, nunca o botão seguro)
+	if b.art.CreateAnimationGroup then
+		local ag = b.art:CreateAnimationGroup()
+		local s1 = ag:CreateAnimation("Scale")
+		if s1.SetScaleFrom then s1:SetScaleFrom(0.92, 0.92) s1:SetScaleTo(1, 1) else s1:SetScale(1.08, 1.08) end
+		s1:SetDuration(0.16)
+		if s1.SetSmoothing then s1:SetSmoothing("OUT") end
+		local a1 = ag:CreateAnimation("Alpha")
+		a1:SetFromAlpha(0.4)
+		a1:SetToAlpha(1)
+		a1:SetDuration(0.16)
+		b.popAG = ag
+	end
+	return b
+end
+
+-- nome do alvo com o nível na cor da dificuldade (e "+" para elite)
+local function PaintName(fs, unit)
+	local okN, name = pcall(UnitName, unit)
+	local okL, lvl = pcall(UnitLevel, unit)
+	local lv = ""
+	local col = "|cffffd100"
+	if okL and Plain(lvl) then
+		lv = lvl > 0 and tostring(lvl) or "??"
+		if lvl > 0 and GetCreatureDifficultyColor then
+			local ok, c = pcall(GetCreatureDifficultyColor, lvl)
+			if ok and type(c) == "table" and c.r then col = string.format("|cff%02x%02x%02x", math.floor(c.r * 255 + 0.5), math.floor(c.g * 255 + 0.5), math.floor(c.b * 255 + 0.5)) end
+		end
+		local okC, cls = pcall(UnitClassification, unit)
+		if okC and type(cls) == "string" and not IsSecret(cls) then
+			if cls == "elite" or cls == "rareelite" or cls == "worldboss" then lv = lv .. "+" end
+		end
+	end
+	if okN and Has(name) then
+		if lv ~= "" then
+			if not pcall(fs.SetFormattedText, fs, "%s%s|r  %s", col, lv, name) then SafeText(fs, name) end
+		else
+			SafeText(fs, name)
+		end
+	else
+		fs:SetText(lv)
+	end
+end
+
+local function ClassRGB(unit)
+	local k = K()
+	if k and k.ClassColor then
+		local r, g, b = k.ClassColor(unit)
+		if r then return r, g, b end
+	end
+	return 0.2, 0.8, 0.3
+end
+
+------------------------------------------------------------------------
+-- Os estilos. Cada um: S.pieces[chave] = botão; S.me / S.tg = listas de
+-- "partes" com o que cada uma mostra (hp, trail, pow, textos, avisos...)
+------------------------------------------------------------------------
+local styles = {}
+
+local function TextMode() return NS.db and D().text or "both" end
+local function AnimOn() return not NS.db or D().anim ~= false end
+
+-- câmara do rastro logo atrás do líquido; o resto da esfera sobe junto, na mesma ordem
+local function LayerTrail(o, trailCh, mainCh)
+	local lv = mainCh.bar:GetFrameLevel()
+	for _, c in ipairs({ o:GetChildren() }) do
+		if c ~= trailCh.bar and c ~= mainCh.bar and c:GetFrameLevel() > lv then c:SetFrameLevel(c:GetFrameLevel() + 2) end
+	end
+	trailCh.bar:SetFrameLevel(lv)
+	trailCh.clip:Hide()
+	mainCh.bar:SetFrameLevel(lv + 1)
+	mainCh.clip:SetFrameLevel(lv + 2)
+end
+
+-- esfera cheia (Diablo), com câmara de rastro atrás do líquido
+local function FullOrb(parent, size, bezel, combo)
+	local k = K()
+	local o = CreateFrame("Frame", nil, parent)
+	o:SetPoint("CENTER")
+	k.BuildFullOrb(o, { combo = combo })
+	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask")
+	LayerTrail(o, o.trailCh, o.ch)
+	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
+	o.size, o.bezelTex = size, bezel
+	o.Restyle = function()
+		k.StyleFullOrb(o, o.size, o.bezelTex, 0.70, AnimOn(), TextMode())
+		k.SizeChamber(o.trailCh, math.floor(o.size * 0.70 + 0.5), false)
+	end
+	o.Restyle()
+	return o
+end
+
+local function BuildOrbs()
+	local k = K()
+	local S = { key = "orbs", pieces = {}, me = {}, tg = {} }
+	-- sua vida
+	local hp = UnitButton("EngenhocaUFOrbHealth", "player", 124, 124)
+	hp.halo = Halo(hp.art, 124, { 1, 0.1, 0.08 })
+	hp.haloAG = Pulse(hp.halo, 0.35, 1, 0.45)
+	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_diablo", false)
+	S.me[#S.me + 1] = {
+		hp = oh.bar, trail = oh.trailCh.bar, hpVal = oh.valText, hpPct = oh.pctText,
+		tintHp = function(r, g, b) k.TintChamber(oh.ch, r, g, b) end,
+		low = hp.halo.core, lowAG = hp.haloAG, orb = oh,
+	}
+	S.pieces.hp = hp
+	-- seu recurso (com os pontos de combo em arco)
+	local mp = UnitButton("EngenhocaUFOrbPower", "player", 108, 108)
+	local om = FullOrb(mp.art, 108, MEDIA .. "orb_diablo", true)
+	S.me[#S.me + 1] = {
+		pow = om.bar, powVal = om.valText, powPct = om.pctText,
+		tintPow = function(r, g, b) k.TintChamber(om.ch, r, g, b) end,
+		comboF = om.comboF, combos = om.combos, orb = om,
+	}
+	S.pieces.mp = mp
+	-- sua barra de lançamento: embaixo da esfera de vida
+	S.castMe = BuildCast(hp, "player", 160, 14)
+	S.castMe:SetPoint("TOP", hp, "BOTTOM", 9, -8)
+	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
+	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 104, 104)
+	tg.halo = Halo(tg.art, 104, { 1, 0.5, 0.05 })
+	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
+	local ot = FullOrb(tg.art, 104, MEDIA .. "orb_diablo", false)
+	local tp = CreateFrame("Frame", nil, tg.art)
+	tp:SetSize(54, 54)
+	tp:SetPoint("CENTER", tg, "BOTTOMLEFT", 4, 10)
+	tp:SetFrameLevel(ot:GetFrameLevel() + 10)
+	local op = FullOrb(tp, 54, MEDIA .. "orb_diablo", false)
+	local name = tg.art:CreateFontString(nil, "OVERLAY")
+	name:SetFont(FONT, 12, "OUTLINE")
+	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
+	name:SetWidth(200)
+	name:SetWordWrap(false)
+	S.tg[#S.tg + 1] = {
+		hp = ot.bar, trail = ot.trailCh.bar, hpVal = ot.valText, hpPct = ot.pctText,
+		tintHp = function(r, g, b) k.TintChamber(ot.ch, r, g, b) end,
+		pow = op.bar, powWrap = tp, tintPow = function(r, g, b) k.TintChamber(op.ch, r, g, b) end,
+		name = name, low = tg.halo.core, lowAG = tg.haloAG, exec = true, orb = ot, orb2 = op,
+	}
+	op.valText:Hide()
+	op.pctText:Hide()
+	S.pieces.tg = tg
+	S.castTg = BuildCast(tg, "target", 160, 14)
+	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -8)
+	S.Restyle = function()
+		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
+		op.valText:Hide(); op.pctText:Hide()
+	end
+	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
+	return S
+end
+
+-- esfera dividida (vida | recurso), com rastro na metade da vida
+local function SplitOrb(parent, size)
+	local k = K()
+	local o = CreateFrame("Frame", nil, parent)
+	o:SetPoint("CENTER")
+	k.BuildSplitOrb(o)
+	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask_left")
+	LayerTrail(o, o.trailCh, o.hpCh)
+	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
+	o.size = size
+	o.Restyle = function()
+		k.StyleSplitOrb(o, o.size, AnimOn(), TextMode())
+		k.SizeChamber(o.trailCh, math.floor(o.size * 0.70 + 0.5), false)
+	end
+	o.Restyle()
+	return o
+end
+
+local function BuildSplit()
+	local k = K()
+	local S = { key = "split", pieces = {}, me = {}, tg = {} }
+	local me = UnitButton("EngenhocaUFSplitMe", "player", 136, 136)
+	me.halo = Halo(me.art, 136, { 1, 0.1, 0.08 })
+	me.haloAG = Pulse(me.halo, 0.35, 1, 0.45)
+	local o = SplitOrb(me.art, 136)
+	S.me[#S.me + 1] = {
+		hp = o.hpCh.bar, trail = o.trailCh.bar, hpVal = o.hpVal, hpPct = o.hpPct,
+		tintHp = function(r, g, b) k.TintChamber(o.hpCh, r, g, b) end,
+		pow = o.powCh.bar, powVal = o.powVal, powPct = o.powPct,
+		tintPow = function(r, g, b) k.TintChamber(o.powCh, r, g, b) end,
+		comboF = o.comboF, combos = o.combos, low = me.halo.core, lowAG = me.haloAG, orb = o,
+	}
+	S.pieces.me = me
+	S.castMe = BuildCast(me, "player", 170, 14)
+	S.castMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
+	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 118, 118)
+	tg.halo = Halo(tg.art, 118, { 1, 0.5, 0.05 })
+	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
+	local ot = SplitOrb(tg.art, 118)
+	local name = tg.art:CreateFontString(nil, "OVERLAY")
+	name:SetFont(FONT, 12, "OUTLINE")
+	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
+	name:SetWidth(200)
+	name:SetWordWrap(false)
+	S.tg[#S.tg + 1] = {
+		hp = ot.hpCh.bar, trail = ot.trailCh.bar, hpVal = ot.hpVal, hpPct = ot.hpPct,
+		tintHp = function(r, g, b) k.TintChamber(ot.hpCh, r, g, b) end,
+		pow = ot.powCh.bar, powVal = ot.powVal, powPct = ot.powPct,
+		tintPow = function(r, g, b) k.TintChamber(ot.powCh, r, g, b) end,
+		name = name, low = tg.halo.core, lowAG = tg.haloAG, exec = true, orb = ot,
+	}
+	ot.comboF:Hide()
+	S.pieces.tg = tg
+	S.castTg = BuildCast(tg, "target", 170, 14)
+	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
+	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
+	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
+	return S
+end
+
+-- Pulso: retrato redondo + vida (com rastro) + recurso; o do alvo espelhado
+local PW, PH, PORT = 240, 60, 56
+local function StatusBar(parent, h)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetHeight(h)
+	local bg = f:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0.04, 0.035, 0.03, 0.9)
+	UI.Border(f, { 0, 0, 0, 1 }, 0, "BORDER")
+	local trail = CreateFrame("StatusBar", nil, f)
+	trail:SetPoint("TOPLEFT", 1, -1)
+	trail:SetPoint("BOTTOMRIGHT", -1, 1)
+	trail:SetStatusBarTexture(MEDIA .. "hud_bar")
+	trail:SetStatusBarColor(1, 0.9, 0.7, 0.85)
+	trail:SetMinMaxValues(0, 1)
+	trail:SetValue(0)
+	local bar = CreateFrame("StatusBar", nil, f)
+	bar:SetAllPoints(trail)
+	bar:SetFrameLevel(trail:GetFrameLevel() + 1)
+	bar:SetStatusBarTexture(MEDIA .. "hud_bar")
+	bar:SetMinMaxValues(0, 1)
+	bar:SetValue(0)
+	-- brilho de vidro em cima
+	local gl = bar:CreateTexture(nil, "OVERLAY")
+	gl:SetPoint("TOPLEFT")
+	gl:SetPoint("TOPRIGHT")
+	gl:SetHeight(math.max(2, math.floor(h * 0.45)))
+	UI.Gradient(gl, "VERTICAL", { 1, 1, 1, 0 }, { 1, 1, 1, 0.16 })
+	f.bar, f.trail = bar, trail
+	return f
+end
+
+local function PulseFrame(name, unit, mirror)
+	local b = UnitButton(name, unit, PW, PH)
+	local a = b.art
+	local box = CreateFrame("Frame", nil, a)
+	box:SetPoint("TOPLEFT", mirror and 0 or (PORT - 8), 0)
+	box:SetPoint("BOTTOMRIGHT", mirror and -(PORT - 8) or 0, 0)
+	local bg = box:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(0.05, 0.045, 0.04, 0.82)
+	UI.Border(box, { 0.42, 0.34, 0.18, 0.9 }, 0, "BORDER")
+	b.box = box
+	-- brilhos: combate (dourado, respirando) e pouca vida / executar (pulsando)
+	b.combat = Glow(box, { 1, 0.78, 0.25 })
+	b.combat:SetAlpha(0)
+	b.combatAG = Pulse(b.combat, 0.25, 0.85, 1.1)
+	local lowWrap = CreateFrame("Frame", nil, box)
+	lowWrap:SetAllPoints()
+	b.lowG = Glow(lowWrap, unit == "player" and { 1, 0.08, 0.05 } or { 1, 0.5, 0.05 })
+	b.lowAG = Pulse(lowWrap, 0.3, 1, unit == "player" and 0.45 or 0.35)
+	-- retrato redondo com anel
+	local pf = CreateFrame("Frame", nil, a)
+	pf:SetSize(PORT, PORT)
+	pf:SetPoint(mirror and "RIGHT" or "LEFT", a, mirror and "RIGHT" or "LEFT", 0, 0)
+	pf:SetFrameLevel(box:GetFrameLevel() + 6)
+	local ring = pf:CreateTexture(nil, "BACKGROUND")
+	ring:SetTexture(MEDIA .. "orb_mask")
+	ring:SetAllPoints()
+	local inner = pf:CreateTexture(nil, "BORDER")
+	inner:SetTexture(MEDIA .. "orb_mask")
+	inner:SetVertexColor(0, 0, 0, 1)
+	inner:SetPoint("TOPLEFT", 3, -3)
+	inner:SetPoint("BOTTOMRIGHT", -3, 3)
+	local port = pf:CreateTexture(nil, "ARTWORK")
+	port:SetPoint("TOPLEFT", 4, -4)
+	port:SetPoint("BOTTOMRIGHT", -4, 4)
+	local mask = pf:CreateMaskTexture()
+	mask:SetTexture(MEDIA .. "orb_mask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(port)
+	if port.AddMaskTexture then pcall(port.AddMaskTexture, port, mask) end
+	b.ring, b.port = ring, port
+	-- nome / texto da vida
+	local pad = 8
+	local nm = box:CreateFontString(nil, "OVERLAY")
+	nm:SetFont(FONT, 11, "OUTLINE")
+	nm:SetWordWrap(false)
+	local ht = box:CreateFontString(nil, "OVERLAY")
+	ht:SetFont(FONT, 11, "OUTLINE")
+	if mirror then
+		nm:SetPoint("TOPRIGHT", box, "TOPRIGHT", -14, -5)
+		nm:SetPoint("LEFT", box, "LEFT", 70, 0)
+		nm:SetJustifyH("RIGHT")
+		ht:SetPoint("TOPLEFT", box, "TOPLEFT", pad, -5)
+	else
+		nm:SetPoint("TOPLEFT", box, "TOPLEFT", 14, -5)
+		nm:SetPoint("RIGHT", box, "RIGHT", -70, 0)
+		nm:SetJustifyH("LEFT")
+		ht:SetPoint("TOPRIGHT", box, "TOPRIGHT", -pad, -5)
+	end
+	b.name, b.hpText = nm, ht
+	local hp = StatusBar(box, 18)
+	hp:SetPoint("TOPLEFT", box, "TOPLEFT", mirror and pad or 14, -20)
+	hp:SetPoint("TOPRIGHT", box, "TOPRIGHT", mirror and -14 or -pad, -20)
+	local pw = StatusBar(box, 8)
+	pw:SetPoint("TOPLEFT", hp, "BOTTOMLEFT", 0, -3)
+	pw:SetPoint("TOPRIGHT", hp, "BOTTOMRIGHT", 0, -3)
+	local pt = pw.bar:CreateFontString(nil, "OVERLAY")
+	pt:SetFont(FONT, 8, "OUTLINE")
+	pt:SetPoint(mirror and "LEFT" or "RIGHT", mirror and 3 or -3, 0)
+	b.hp, b.pw, b.powText = hp, pw, pt
+	b.lowG:ClearAllPoints()
+	b.lowG:SetAllPoints(hp)
+	return b
+end
+
+local function BuildPulse()
+	local k = K()
+	local S = { key = "pulse", pieces = {}, me = {}, tg = {} }
+	local me = PulseFrame("EngenhocaUFPulseMe", "player", false)
+	-- pontos de combo: fileira embaixo do recurso
+	local cr = CreateFrame("Frame", nil, me.box)
+	cr:SetSize(5 * 14 + 4 * 3, 5)
+	cr:SetPoint("TOPLEFT", me.pw, "BOTTOMLEFT", 0, -3)
+	local dots = {}
+	for i = 1, 5 do
+		local t = cr:CreateTexture(nil, "ARTWORK")
+		t:SetTexture(FLAT)
+		t:SetSize(14, 5)
+		t:SetPoint("LEFT", (i - 1) * 17, 0)
+		dots[i] = t
+	end
+	cr:Hide()
+	S.me[#S.me + 1] = {
+		hp = me.hp.bar, trail = me.hp.trail, hpText = me.hpText,
+		tintHp = function(r, g, b) me.hp.bar:SetStatusBarColor(r, g, b) end,
+		pow = me.pw.bar, powText = me.powText,
+		tintPow = function(r, g, b) me.pw.bar:SetStatusBarColor(r, g, b) end,
+		name = me.name, port = me.port, ring = me.ring, low = me.lowG, lowAG = me.lowAG,
+		comboF = cr, combos = dots, pips = true,
+	}
+	me.lowG:ClearAllPoints()
+	me.lowG:SetAllPoints(me.box)
+	S.pieces.me = me
+	S.castMe = BuildCast(me, "player", PW - PORT - 4, 13)
+	S.castMe:SetPoint("TOPRIGHT", me, "BOTTOMRIGHT", 0, -6)
+	local tg = PulseFrame("EngenhocaUFPulseTarget", "target", true)
+	-- faixa de executar (20%) na vida do alvo
+	local mark = tg.hp.bar:CreateTexture(nil, "OVERLAY", nil, 3)
+	mark:SetTexture(FLAT)
+	mark:SetVertexColor(1, 0.78, 0.3, 0.75)
+	mark:SetWidth(1)
+	mark:SetPoint("TOP", tg.hp.bar, "TOPLEFT", math.floor((PW - PORT + 8 - 22) * EXECUTE), 0)
+	mark:SetPoint("BOTTOM", tg.hp.bar, "BOTTOMLEFT", math.floor((PW - PORT + 8 - 22) * EXECUTE), 0)
+	-- ameaça: faixa fina em cima do quadro
+	local th = tg.box:CreateTexture(nil, "OVERLAY", nil, 4)
+	th:SetTexture(FLAT)
+	th:SetHeight(2)
+	th:SetPoint("BOTTOMLEFT", tg.box, "TOPLEFT", 0, 1)
+	th:SetPoint("BOTTOMRIGHT", tg.box, "TOPRIGHT", 0, 1)
+	th:Hide()
+	-- marcador de raide no retrato
+	local raid = tg.art:CreateTexture(nil, "OVERLAY", nil, 5)
+	raid:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+	raid:SetSize(18, 18)
+	raid:SetPoint("CENTER", tg, "TOPRIGHT", -PORT / 2, -2)
+	raid:Hide()
+	S.tg[#S.tg + 1] = {
+		hp = tg.hp.bar, trail = tg.hp.trail, hpText = tg.hpText,
+		tintHp = function(r, g, b) tg.hp.bar:SetStatusBarColor(r, g, b) end,
+		pow = tg.pw.bar, powWrap = tg.pw, powText = tg.powText,
+		tintPow = function(r, g, b) tg.pw.bar:SetStatusBarColor(r, g, b) end,
+		name = tg.name, port = tg.port, ring = tg.ring, low = tg.lowG, lowAG = tg.lowAG, exec = true,
+		threat = th, raid = raid, markLine = mark,
+	}
+	S.pieces.tg = tg
+	S.castTg = BuildCast(tg, "target", PW - PORT - 4, 13)
+	S.castTg:SetPoint("TOPLEFT", tg, "BOTTOMLEFT", 0, -6)
+	S.combat = { me.combat, me.combatAG }
+	S.Restyle = function() end
+	S.hpColor = function() return ClassRGB("player") end
+	return S
+end
+
+local BUILD = { orbs = BuildOrbs, split = BuildSplit, pulse = BuildPulse }
+
+------------------------------------------------------------------------
+-- Atualizar
+------------------------------------------------------------------------
+local PCT = {
+	player = function(c) return UnitHealthPercent("player", true, c) end,
+	target = function(c) return UnitHealthPercent("target", true, c) end,
+}
+local PPCT = {
+	player = function(c) return UnitPowerPercent("player", nil, true, c) end,
+	target = function(c) return UnitPowerPercent("target", nil, true, c) end,
+}
+
+local function Cur()
+	local s = Style()
+	return s ~= "game" and styles[s] or nil
+end
+
+local function UpdateHealth(unit, instant)
+	local S = Cur()
+	local list = S and S[unit == "player" and "me" or "tg"]
+	if not list then return end
+	if unit == "target" and not (UnitExists and UnitExists("target")) then return end
+	local k = K()
+	local okH, cur = pcall(UnitHealth, unit)
+	local okM, max = pcall(UnitHealthMax, unit)
+	local r, g, b
+	if unit == "player" then r, g, b = S.hpColor() else r, g, b = k.TargetColor() end
+	local tm = TextMode()
+	local pf = UnitHealthPercent and PCT[unit] or nil
+	for _, w in ipairs(list) do
+		if w.hp then
+			if okH and okM then SetBar(w.hp, w.trail, cur, max, instant) end
+			if w.tintHp then w.tintHp(r, g, b) end
+			if w.hpVal and w.hpPct then k.FormatDualText(w.hpVal, w.hpPct, tm, okH, cur, okM, max, pf)
+			elseif w.hpText then k.FormatSingleText(w.hpText, tm, okH, cur, okM, max, pf) end
+			if w.low then GateLow(w.low, unit, w.exec and EXECUTE or LOW_HP, okH, cur, okM, max) end
+		end
+	end
+end
+
+local function UpdatePower(unit)
+	local S = Cur()
+	local list = S and S[unit == "player" and "me" or "tg"]
+	if not list then return end
+	if unit == "target" and not (UnitExists and UnitExists("target")) then return end
+	local k = K()
+	local ok1, cur = pcall(UnitPower, unit)
+	local ok2, max = pcall(UnitPowerMax, unit)
+	local r, g, b = k.PowerColor(unit)
+	local tm = TextMode()
+	local pf = UnitPowerPercent and PPCT[unit] or nil
+	for _, w in ipairs(list) do
+		if w.pow then
+			if w.powWrap then
+				local has = ok2 and (IsSecret(max) or (Plain(max) and max > 0))
+				w.powWrap:SetShown(has and true or false)
+			end
+			if ok1 and ok2 then SetBar(w.pow, nil, cur, max) end
+			if w.tintPow then w.tintPow(r, g, b) end
+			if w.powVal and w.powPct then k.FormatDualText(w.powVal, w.powPct, tm, ok1, cur, ok2, max, pf)
+			elseif w.powText then
+				-- (no Pulso, o texto do recurso é só o número, pequeno)
+				k.FormatSingleText(w.powText, tm == "off" and "off" or "num", ok1, cur, ok2, max, pf)
+			end
+		end
+	end
+end
+
+local function UpdateCombos()
+	local S = Cur()
+	if not S then return end
+	local k = K()
+	local cpType = (Enum and Enum.PowerType and Enum.PowerType.ComboPoints) or 4
+	local okM, max = pcall(UnitPowerMax, "player", cpType)
+	local has = okM and Plain(max) and max > 0
+	local cur = 0
+	if has then
+		local okC, v = pcall(UnitPower, "player", cpType)
+		cur = (okC and Plain(v)) and v or 0
+	end
+	for _, w in ipairs(S.me) do
+		if w.comboF then
+			if w.pips then
+				w.comboF:SetShown(has and true or false)
+				if has then
+					for i, t in ipairs(w.combos) do
+						t:SetShown(i <= math.min(5, max))
+						if i <= cur then
+							if i == math.min(5, max) then t:SetVertexColor(1, 0.36, 0.14, 1) else t:SetVertexColor(1, 0.84, 0.2, 1) end
+						else
+							t:SetVertexColor(0.2, 0.18, 0.16, 0.8)
+						end
+					end
+				end
+			else
+				k.PaintCombos(w.comboF, w.combos, cur, has and max or 0)
+			end
+		end
+	end
+end
+
+local function UpdateInfo(unit)
+	local S = Cur()
+	local list = S and S[unit == "player" and "me" or "tg"]
+	if not list then return end
+	for _, w in ipairs(list) do
+		if w.name then
+			if unit == "player" then SafeText(w.name, UnitName("player") or "") else PaintName(w.name, unit) end
+		end
+		if w.ring then
+			if unit == "player" then
+				w.ring:SetVertexColor(ClassRGB("player"))
+			else
+				-- anel: elite dourado, raro prateado; jogador na cor da classe; resto escuro
+				local okC, cls = pcall(UnitClassification, unit)
+				local okP, isP = pcall(UnitIsPlayer, unit)
+				if okP and not IsSecret(isP) and isP == true then
+					w.ring:SetVertexColor(ClassRGB(unit))
+				elseif okC and not IsSecret(cls) and (cls == "elite" or cls == "worldboss" or cls == "rareelite") then
+					w.ring:SetVertexColor(1, 0.8, 0.25)
+				elseif okC and not IsSecret(cls) and cls == "rare" then
+					w.ring:SetVertexColor(0.8, 0.82, 0.88)
+				else
+					w.ring:SetVertexColor(0.32, 0.27, 0.18)
+				end
+			end
+		end
+	end
+end
+
+local function UpdatePortrait(unit)
+	local S = Cur()
+	local list = S and S[unit == "player" and "me" or "tg"]
+	if not (list and SetPortraitTexture) then return end
+	for _, w in ipairs(list) do
+		if w.port then pcall(SetPortraitTexture, w.port, unit) end
+	end
+end
+
+local function UpdateThreat()
+	local S = Cur()
+	if not S then return end
+	for _, w in ipairs(S.tg) do
+		if w.threat then
+			local ok, st = pcall(UnitThreatSituation, "player", "target")
+			if ok and Plain(st) and st > 0 and GetThreatStatusColor then
+				local r, g, b = GetThreatStatusColor(st)
+				w.threat:SetVertexColor(r or 1, g or 0.2, b or 0.1, 1)
+				w.threat:Show()
+			else
+				w.threat:Hide()
+			end
+		end
+	end
+end
+
+local function UpdateRaid()
+	local S = Cur()
+	if not S then return end
+	for _, w in ipairs(S.tg) do
+		if w.raid then
+			local ok, idx = pcall(GetRaidTargetIndex, "target")
+			if ok and Plain(idx) and idx > 0 and SetRaidTargetIconTexture then
+				SetRaidTargetIconTexture(w.raid, idx)
+				w.raid:Show()
+			else
+				w.raid:Hide()
+			end
+		end
+	end
+end
+
+local function CastShown(S, unit)
+	local cb = S and (unit == "player" and S.castMe or S.castTg)
+	if not cb then return nil end
+	if D().cast == false then
+		cb:SetScript("OnUpdate", nil)
+		cb.casting = false
+		cb:Hide()
+		return nil
+	end
+	return cb
+end
+
+local function UpdateTarget()
+	local S = Cur()
+	if not S then return end
+	if not (UnitExists and UnitExists("target")) then
+		local cb = S.castTg
+		if cb then
+			cb.casting = false
+			cb:SetScript("OnUpdate", nil)
+			cb:Hide()
+		end
+		return
+	end
+	UpdateHealth("target", true)
+	UpdatePower("target")
+	UpdateInfo("target")
+	UpdatePortrait("target")
+	UpdateThreat()
+	UpdateRaid()
+	local cb = CastShown(S, "target")
+	if cb then CastStart(cb) end
+	local tg = S.pieces.tg
+	if tg and tg.popAG and AnimOn() then
+		tg.popAG:Stop()
+		tg.popAG:Play()
+	end
+end
+
+-- animações que ficam rodando: líquido (nas esferas), avisos (só pulsam se acesos)
+local function Anims(S, on, inC)
+	local anim = on and AnimOn()
+	if inC == nil then inC = UnitAffectingCombat and UnitAffectingCombat("player") and true or false end
+	for _, side in ipairs({ S.me, S.tg }) do
+		for _, w in ipairs(side) do
+			if w.lowAG then Play(w.lowAG, on and D().alert ~= false) end
+		end
+	end
+	if S.combat then
+		local cg = S.combat[1]
+		cg:SetAlpha((anim and inC) and 1 or 0)
+		Play(S.combat[2], anim and inC and true or false)
+	end
+	if not on then
+		for _, cb in ipairs({ S.castMe, S.castTg }) do
+			if cb then
+				cb:SetScript("OnUpdate", nil)
+				cb.casting = false
+				cb:Hide()
+			end
+		end
+	end
+end
+
+local function RefreshAll()
+	local S = Cur()
+	if not S then return end
+	UpdateHealth("player", true)
+	UpdatePower("player")
+	UpdateCombos()
+	UpdateInfo("player")
+	UpdatePortrait("player")
+	UpdateTarget()
+	local cb = CastShown(S, "player")
+	if cb then CastStart(cb) end
+end
+
+------------------------------------------------------------------------
+-- Lugar, mostrar / esconder, os quadros do jogo
+------------------------------------------------------------------------
+local DEFAULT_POS = {
+	orbs = { hp = { -300, -190 }, mp = { -192, -228 }, tg = { 300, -190 } },
+	split = { me = { -270, -190 }, tg = { 270, -190 } },
+	pulse = { me = { -260, -210 }, tg = { 260, -210 } },
+}
+local function Pos(st, key)
+	local t = NS.db and D().pos
+	local p = type(t) == "table" and type(t[st]) == "table" and t[st][key]
+	if type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) then return tonumber(p[1]), tonumber(p[2]) end
+	local d = DEFAULT_POS[st] and DEFAULT_POS[st][key] or { 0, -200 }
+	return d[1], d[2]
+end
+
+local function Scale() return math.max(0.6, math.min(1.6, (tonumber(NS.db and D().scale) or 100) / 100)) end
+
+local function Place(S)
+	if not (S and root) or Locked() then return end
+	local s = root:GetScale() or 1
+	for key, b in pairs(S.pieces) do
+		local x, y = Pos(S.key, key)
+		b:ClearAllPoints()
+		b:SetPoint("CENTER", UIParent, "CENTER", x / s, y / s)
+	end
+end
+
+-- os quadros do jogo saem de cena (vão para um pai escondido; o do bicho e os totens ficam)
+local hiddenParent
+local moved = {}
+local KEEP = { "PetFrame", "TotemFrame" }
+local function GameFrames(hide)
+	if Locked() then return false end
+	hiddenParent = hiddenParent or CreateFrame("Frame")
+	hiddenParent:Hide()
+	local pf, tf = rawget(_G, "PlayerFrame"), rawget(_G, "TargetFrame")
+	if hide then
+		if pf and not moved[pf] then
+			for _, n in ipairs(KEEP) do
+				local f = rawget(_G, n)
+				if f and f.GetParent and not moved[f] then
+					local p = f:GetParent()
+					if p and p ~= UIParent and (p == pf or (p.GetParent and p:GetParent() == pf)) then
+						moved[f] = p
+						pcall(f.SetParent, f, UIParent)
+					end
+				end
+			end
+			moved[pf] = pf:GetParent() or UIParent
+			pcall(pf.SetParent, pf, hiddenParent)
+		end
+		if tf and not moved[tf] then
+			moved[tf] = tf:GetParent() or UIParent
+			pcall(tf.SetParent, tf, hiddenParent)
+		end
+	else
+		for f, p in pairs(moved) do
+			pcall(f.SetParent, f, p)
+			moved[f] = nil
+		end
+	end
+	return true
+end
+
+local driver, pending
+local UNIT_EVENTS = {
+	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+	"UNIT_LEVEL", "UNIT_NAME_UPDATE", "UNIT_FACTION", "UNIT_PORTRAIT_UPDATE", "UNIT_CLASSIFICATION_CHANGED",
+	"UNIT_THREAT_SITUATION_UPDATE",
+	"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
+	"UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_UPDATE",
+	"UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+}
+local CAST_GO = {
+	UNIT_SPELLCAST_START = true, UNIT_SPELLCAST_CHANNEL_START = true, UNIT_SPELLCAST_DELAYED = true,
+	UNIT_SPELLCAST_CHANNEL_UPDATE = true, UNIT_SPELLCAST_INTERRUPTIBLE = true, UNIT_SPELLCAST_NOT_INTERRUPTIBLE = true,
+}
+local CAST_END = {
+	UNIT_SPELLCAST_STOP = "ok", UNIT_SPELLCAST_CHANNEL_STOP = "ok",
+	UNIT_SPELLCAST_FAILED = "fail", UNIT_SPELLCAST_INTERRUPTED = "fail",
+}
+
+local function OnEvent(_, ev, unit, arg2)
+	if ev == "UNIT_HEALTH" or ev == "UNIT_MAXHEALTH" then
+		UpdateHealth(unit, ev == "UNIT_MAXHEALTH")
+	elseif ev == "UNIT_POWER_FREQUENT" then
+		if unit == "player" and not IsSecret(arg2) and arg2 == "COMBO_POINTS" then UpdateCombos() else UpdatePower(unit) end
+	elseif ev == "UNIT_MAXPOWER" or ev == "UNIT_DISPLAYPOWER" then
+		UpdatePower(unit)
+		if unit == "player" then UpdateCombos() end
+	elseif CAST_GO[ev] then
+		local cb = CastShown(Cur(), unit)
+		if cb then CastStart(cb) end
+	elseif CAST_END[ev] then
+		local cb = CastShown(Cur(), unit)
+		if cb and cb.casting then
+			-- ainda lançando? (foi só uma tentativa que falhou no meio)
+			local ok1, n1 = pcall(UnitCastingInfo, unit)
+			local ok2, n2 = pcall(UnitChannelInfo, unit)
+			if (ok1 and Has(n1)) or (ok2 and Has(n2)) then CastStart(cb) else CastEnd(cb, CAST_END[ev]) end
+		end
+	elseif ev == "PLAYER_TARGET_CHANGED" then
+		UpdateTarget()
+	elseif ev == "PLAYER_REGEN_DISABLED" or ev == "PLAYER_REGEN_ENABLED" then
+		local S = Cur()
+		if S then Anims(S, true, ev == "PLAYER_REGEN_DISABLED") end
+	elseif ev == "RAID_TARGET_UPDATE" then
+		UpdateRaid()
+	elseif ev == "UNIT_PORTRAIT_UPDATE" then
+		UpdatePortrait(unit)
+	elseif ev == "UNIT_THREAT_SITUATION_UPDATE" then
+		UpdateThreat()
+	elseif ev == "PLAYER_ENTERING_WORLD" then
+		RefreshAll()
+	else
+		UpdateInfo(unit)
+	end
+end
+
+local function Events(on)
+	if not driver then
+		if not on then return end
+		driver = CreateFrame("Frame")
+		driver:SetScript("OnEvent", OnEvent)
+	end
+	driver:UnregisterAllEvents()
+	if not on then return end
+	for _, e in ipairs(UNIT_EVENTS) do
+		if not pcall(driver.RegisterUnitEvent, driver, e, "player", "target") then pcall(driver.RegisterEvent, driver, e) end
+	end
+	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD" }) do
+		driver:RegisterEvent(e)
+	end
+end
+
+local function ShowStyle(S, on)
+	for key, b in pairs(S.pieces) do
+		if b.unit == "target" then
+			if on then
+				if RegisterUnitWatch then RegisterUnitWatch(b) else b:Show() end
+			else
+				if UnregisterUnitWatch then UnregisterUnitWatch(b) end
+				b:Hide()
+			end
+		else
+			b:SetShown(on)
+		end
+	end
+	Anims(S, on)
+end
+
+local applied = "game"
+function UF.Apply()
+	if not NS.db then return end
+	if Locked() then
+		pending = true
+		return
+	end
+	pending = false
+	local st = Style()
+	if st ~= "game" and not root then
+		root = CreateFrame("Frame", "EngenhocaUF", UIParent)
+		root:SetAllPoints(UIParent)
+		root:SetFrameStrata("LOW")
+	end
+	for key, S in pairs(styles) do
+		if key ~= st then ShowStyle(S, false) end
+	end
+	if st == "game" then
+		if root then root:Hide() end
+		Events(false)
+		GameFrames(false)
+	else
+		local S = styles[st]
+		if not S then
+			S = BUILD[st]()
+			styles[st] = S
+		end
+		root:SetScale(Scale())
+		S.Restyle()
+		root:Show()
+		Place(S)
+		ShowStyle(S, true)
+		GameFrames(true)
+		Events(true)
+		RefreshAll()
+	end
+	applied = st
+	-- a sua barra de lançamento: a do quadro fica no lugar da outra (e volta quando sai)
+	if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
+end
+
+-- muda só o visual (texto, animação, avisos) sem refazer nada
+function UF.Restyle()
+	local S = Cur()
+	if not S then return end
+	if not Locked() and root then
+		root:SetScale(Scale())
+		Place(S)
+	end
+	S.Restyle()
+	Anims(S, true)
+	RefreshAll()
+end
+
+function UF.ResetPos()
+	if NS.db then D().pos = {} end
+	if not Locked() then Place(Cur()) end
+end
+
+-- "Mover peças na tela": cada peça do estilo ligado
+do
+	local M = NS.Movers
+	if M and M.Register then
+		for _, e in ipairs({
+			{ "orbs", "hp", "UF_MV_HP", 41 }, { "orbs", "mp", "UF_MV_MP", 42 }, { "orbs", "tg", "UF_MV_TG", 43 },
+			{ "split", "me", "UF_MV_ME", 41 }, { "split", "tg", "UF_MV_TG", 43 },
+			{ "pulse", "me", "UF_MV_ME", 41 }, { "pulse", "tg", "UF_MV_TG", 43 },
+		}) do
+			local st, key = e[1], e[2]
+			M.Register({
+				key = "uf_" .. st .. "_" .. key, name = L[e[3]], order = e[4],
+				active = function() return Style() == st end,
+				size = function()
+					local S = styles[st]
+					local b = S and S.pieces[key]
+					if not b then return 120, 120 end
+					local s = root and root:GetScale() or 1
+					return (b:GetWidth() or 120) * s, (b:GetHeight() or 120) * s
+				end,
+				get = function() return Pos(st, key) end,
+				set = function(x, y)
+					local t = D().pos
+					if type(t[st]) ~= "table" then t[st] = {} end
+					t[st][key] = { math.floor(x + 0.5), math.floor(y + 0.5) }
+					Place(styles[st])
+				end,
+				reset = function()
+					local t = D().pos
+					if type(t[st]) == "table" then t[st][key] = nil end
+					Place(styles[st])
+				end,
+			})
+		end
+	end
+end
+
+local boot = CreateFrame("Frame")
+boot:RegisterEvent("PLAYER_LOGIN")
+boot:RegisterEvent("PLAYER_REGEN_ENABLED")
+boot:SetScript("OnEvent", function(_, ev)
+	if ev == "PLAYER_LOGIN" then
+		if type(D().pos) ~= "table" then D().pos = {} end
+		UF.Apply()
+		-- um Modelo de interface ligado / desligado: ele manda
+		if NS.Orbs and NS.Orbs.Layout and hooksecurefunc then
+			hooksecurefunc(NS.Orbs, "Layout", function()
+				if Style() ~= applied then UF.Apply() end
+			end)
+		end
+	elseif pending then
+		UF.Apply()
+	end
+end)
+
+------------------------------------------------------------------------
+-- Opções: cartão "Estilo dos quadros" no topo de "Seus quadros"
+------------------------------------------------------------------------
+local TILE_W, TILE_H = 132, 92
+
+-- desenho pequeno de cada estilo (no próprio botão)
+local function Disc(p, size, x, y, col, file)
+	local t = p:CreateTexture(nil, "ARTWORK")
+	t:SetTexture(file or (MEDIA .. "orb_mask"))
+	t:SetSize(size, size)
+	t:SetPoint("CENTER", p, "CENTER", x, y)
+	if col then t:SetVertexColor(col[1], col[2], col[3], col[4] or 1) end
+	return t
+end
+local function Bezel(p, size, x, y, file)
+	local t = p:CreateTexture(nil, "OVERLAY")
+	t:SetTexture(file)
+	t:SetSize(size, size)
+	t:SetPoint("CENTER", p, "CENTER", x, y)
+	return t
+end
+local function Rect(p, w, h, x, y, col)
+	local t = p:CreateTexture(nil, "ARTWORK")
+	t:SetTexture(FLAT)
+	t:SetSize(w, h)
+	t:SetPoint("CENTER", p, "CENTER", x, y)
+	t:SetVertexColor(col[1], col[2], col[3], col[4] or 1)
+	return t
+end
+local function DrawTile(p, st)
+	local RED, BLUE, GOLD = { 0.8, 0.1, 0.1 }, { 0.15, 0.4, 0.95 }, { 0.75, 0.6, 0.3 }
+	if st == "game" then
+		for _, s in ipairs({ -1, 1 }) do
+			Rect(p, 50, 18, s * 30, 6, { 0.12, 0.1, 0.08 })
+			Rect(p, 34, 5, s * 30 + s * -5, 9, { 0.2, 0.75, 0.25 })
+			Rect(p, 34, 3, s * 30 + s * -5, 3, BLUE)
+			Disc(p, 16, s * 52, 6, GOLD)
+		end
+	elseif st == "orbs" then
+		Disc(p, 30, -38, 4, RED); Bezel(p, 42, -38, 4, MEDIA .. "orb_diablo")
+		Disc(p, 25, -14, -4, BLUE); Bezel(p, 36, -14, -4, MEDIA .. "orb_diablo")
+		Disc(p, 25, 36, 4, RED); Bezel(p, 36, 36, 4, MEDIA .. "orb_diablo")
+	elseif st == "split" then
+		Disc(p, 34, -30, 4, RED, MEDIA .. "orb_mask_left"); Disc(p, 34, -30, 4, BLUE, MEDIA .. "orb_mask_right")
+		Bezel(p, 48, -30, 4, MEDIA .. "orb_split")
+		Disc(p, 28, 32, 4, RED, MEDIA .. "orb_mask_left"); Disc(p, 28, 32, 4, BLUE, MEDIA .. "orb_mask_right")
+		Bezel(p, 40, 32, 4, MEDIA .. "orb_split")
+	else
+		for _, s in ipairs({ -1, 1 }) do
+			Rect(p, 40, 16, s * 24 + s * 6, 4, { 0.07, 0.06, 0.05 })
+			Rect(p, 34, 7, s * 24 + s * 6, 7, s < 0 and { 0.0, 0.44, 0.87 } or RED)
+			Rect(p, 34, 3, s * 24 + s * 6, 0, BLUE)
+			Disc(p, 18, s * 54, 4, s < 0 and { 0.0, 0.44, 0.87 } or GOLD)
+		end
+	end
+end
+
+function UF.BuildCard(body)
+	local card = NS.CardAt(body, L.UF_SEC, 0, 340)
+	local tiles = {}
+	for i, st in ipairs(STYLES) do
+		local b = CreateFrame("Button", nil, card)
+		b:SetSize(TILE_W, TILE_H)
+		b:SetPoint("TOPLEFT", 14 + (i - 1) * (TILE_W + 10), -38)
+		UI.Box(b, C.line, { 0.035, 0.03, 0.025, 1 })
+		local art = CreateFrame("Frame", nil, b)
+		art:SetPoint("TOPLEFT", 1, -1)
+		art:SetPoint("BOTTOMRIGHT", -1, 22)
+		DrawTile(art, st)
+		b.label = UI.Label(b, L["UF_ST_" .. st:upper()], "GameFontHighlightSmall", C.text)
+		b.label:SetPoint("BOTTOM", 0, 6)
+		local hl = b:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetTexture(FLAT)
+		hl:SetVertexColor(1, 1, 1, 0.06)
+		hl:SetAllPoints(b.fill)
+		b:SetScript("OnClick", function()
+			if HudOn() then
+				NS.Print(L.UF_HUD_NOTE)
+				return
+			end
+			D().style = st
+			if Locked() then NS.Print(L.UF_LATER) end
+			UF.Apply()
+			NS.Refresh()
+		end)
+		b.st = st
+		tiles[i] = b
+	end
+	local desc = UI.Label(card, "", "GameFontHighlightSmall", C.muted)
+	desc:SetPoint("TOPLEFT", 16, -38 - TILE_H - 10)
+	desc:SetPoint("RIGHT", card, "RIGHT", -16, 0)
+	desc:SetSpacing(2)
+	-- ajustes (valem para os três estilos da Engenhoca)
+	local y0 = -38 - TILE_H - 46
+	local size = UI.Slider(card, L.UF_SIZE, 60, 160, 5,
+		function() return tonumber(D().scale) or 100 end,
+		function(v)
+			D().scale = v
+			UF.Restyle()
+		end,
+		function(v) return v .. "%" end)
+	size:SetPoint("TOPLEFT", 14, y0)
+	size:SetWidth(220)
+	local tl = UI.Label(card, L.UF_TEXT, "GameFontHighlight", C.text)
+	tl:SetPoint("TOPLEFT", 14, y0 - 54)
+	local chips = {}
+	local prev = tl
+	for _, o in ipairs({ { "both", L.UF_TX_BOTH }, { "pct", "%" }, { "num", L.UF_TX_NUM }, { "off", L.UF_TX_OFF } }) do
+		local key = o[1]
+		local b = UI.Button(card, key == "pct" and 34 or 58, 20, o[2], "flat")
+		b.text:SetFontObject("GameFontHighlightSmall")
+		b:SetPoint("LEFT", prev, "RIGHT", prev == tl and 8 or 4, 0)
+		b:SetScript("OnClick", function()
+			D().text = key
+			UF.Restyle()
+			NS.Refresh()
+		end)
+		b.key = key
+		chips[#chips + 1] = b
+		prev = b
+	end
+	local checks = {}
+	local cy = y0
+	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D }, { "cast", L.UF_CAST, L.UF_CAST_D } }) do
+		local key = o[1]
+		local ck = UI.Check(card, o[2], function() return D()[key] ~= false end, function(v)
+			D()[key] = v and true or false
+			if key == "cast" then
+				if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
+			end
+			UF.Restyle()
+			NS.Refresh()
+		end, o[3])
+		ck:SetPoint("TOPLEFT", 268, cy)
+		ck:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+		checks[#checks + 1] = ck
+		cy = cy - 38
+	end
+	local mv = UI.Button(card, 150, 24, L.UF_MOVE)
+	mv:SetPoint("BOTTOMLEFT", 14, 12)
+	mv:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
+	local back = UI.Button(card, 150, 24, L.UF_BACK)
+	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
+	back:SetScript("OnClick", function()
+		UF.ResetPos()
+		NS.Refresh()
+	end)
+	local note = UI.Label(card, "", "GameFontHighlightSmall", C.warn)
+	note:SetPoint("LEFT", back, "RIGHT", 12, 0)
+	note:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+	note:SetSpacing(2)
+	local function SetEnabled(w, on)
+		w:SetAlpha(on and 1 or 0.4)
+		if w.EnableMouse then w:EnableMouse(on) end
+		if w.slider then w.slider:EnableMouse(on) end
+	end
+	UI.track[#UI.track + 1] = {
+		Update = function()
+			local hud = HudOn()
+			local want = D().style or "game"
+			for _, b in ipairs(tiles) do
+				local sel = b.st == want
+				UI.Paint(b.edge, (sel and not hud) and C.gold or C.line)
+				local c = (sel and not hud) and C.gold or C.text
+				b.label:SetTextColor(c[1], c[2], c[3])
+				b:SetAlpha(hud and 0.45 or 1)
+			end
+			desc:SetText(L["UF_ST_" .. want:upper() .. "_D"])
+			local on = Style() ~= "game"
+			SetEnabled(size, on)
+			for _, b in ipairs(chips) do
+				SetEnabled(b, on)
+				local sel = (D().text or "both") == b.key
+				UI.Paint(b.edge, sel and C.gold or C.line)
+				if sel then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
+				local tc = sel and C.gold or C.muted
+				b.text:SetTextColor(tc[1], tc[2], tc[3])
+			end
+			tl:SetAlpha(on and 1 or 0.4)
+			for _, ck in ipairs(checks) do SetEnabled(ck, on) end
+			SetEnabled(mv, on)
+			SetEnabled(back, on)
+			if hud then
+				note:SetText(L.UF_HUD_NOTE)
+			elseif want ~= "game" and Locked() and Style() ~= applied then
+				note:SetText(L.UF_LATER)
+			else
+				note:SetText("")
+			end
+		end,
+	}
+	return 350
+end
