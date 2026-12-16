@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Orbs: the incoming heal is now a translucent, glowing light green that breathes slowly while the heal is on its way, under the orb's glass (it looked like an opaque green lid before).
+
 ## 1.0.20
 
 - Your frames (Orbs): the focus frame now has its small resource orb too, like the target.

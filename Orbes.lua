@@ -2315,18 +2315,35 @@ end
 -- de grupo: um líquido verde-claro que começa onde a vida termina. O jogo diz os
 -- números (mesmo secretos: vão direto para a barra). maskFile = recorte da esfera
 do
+	-- (nas esferas brilha por cima do fundo escuro, translúcido, como líquido claro)
 	local INC_MINE = { 0.45, 1, 0.55, 0.85 }
 	local INC_ALL = { 0.20, 0.65, 0.30, 0.55 }
+	local ORB_MINE = { 0.35, 0.95, 0.45, 0.55 }
+	local ORB_ALL = { 0.20, 0.60, 0.30, 0.35 }
 	local function Build(bar, maskFile)
 		local fill = bar:GetStatusBarTexture()
 		if not fill then return nil end
 		local vert = bar.GetOrientation and bar:GetOrientation() == "VERTICAL"
 		local rev = bar.GetReverseFill and bar:GetReverseFill()
+		-- um nível ABAIXO da vida: o vidro, o brilho e os textos da esfera ficam por cima
+		-- (a cura começa onde a vida termina, então nunca fica atrás do líquido)
+		local lv = math.max(0, bar:GetFrameLevel() - 1)
 		local clip = CreateFrame("Frame", nil, bar)
 		clip:SetAllPoints(bar)
 		clip:SetClipsChildren(true)
-		clip:SetFrameLevel(bar:GetFrameLevel())
+		clip:SetFrameLevel(lv)
 		if clip.EnableMouse then clip:EnableMouse(false) end
+		-- nas esferas: respira devagar (é a cura a caminho, não vida que você já tem)
+		local ag
+		if maskFile and clip.CreateAnimationGroup then
+			ag = clip:CreateAnimationGroup()
+			ag:SetLooping("BOUNCE")
+			local a = ag:CreateAnimation("Alpha")
+			a:SetFromAlpha(1)
+			a:SetToAlpha(0.55)
+			a:SetDuration(0.8)
+			if a.SetSmoothing then a:SetSmoothing("IN_OUT") end
+		end
 		local tex = maskFile and (MEDIA .. "orb_swirl") or "Interface\\Buttons\\WHITE8X8"
 		local function One(col)
 			local s = CreateFrame("StatusBar", nil, clip)
@@ -2334,7 +2351,11 @@ do
 			s:SetStatusBarColor(col[1], col[2], col[3], col[4])
 			s:SetMinMaxValues(0, 1)
 			s:SetValue(0)
-			s:SetFrameLevel(bar:GetFrameLevel())
+			s:SetFrameLevel(lv)
+			if maskFile then
+				local t = s:GetStatusBarTexture()
+				if t and t.SetBlendMode then t:SetBlendMode("ADD") end
+			end
 			if s.EnableMouse then s:EnableMouse(false) end
 			if vert then
 				s:SetOrientation("VERTICAL")
@@ -2357,7 +2378,7 @@ do
 			end
 			return s
 		end
-		local inc = { all = One(INC_ALL), mine = One(INC_MINE), vert = vert }
+		local inc = { all = One(maskFile and ORB_ALL or INC_ALL), mine = One(maskFile and ORB_MINE or INC_MINE), vert = vert, ag = ag }
 		local function Size()
 			local w, h = bar:GetWidth(), bar:GetHeight()
 			for _, s in ipairs({ inc.all, inc.mine }) do
@@ -2386,6 +2407,7 @@ do
 		if off then
 			inc.all:SetValue(0)
 			inc.mine:SetValue(0)
+			if inc.ag then inc.ag:Stop() end
 			return
 		end
 		local okM, max = pcall(UnitHealthMax, unit)
@@ -2396,6 +2418,11 @@ do
 		end
 		if not pcall(inc.all.SetValue, inc.all, okA and all or 0) then inc.all:SetValue(0) end
 		if not pcall(inc.mine.SetValue, inc.mine, okP and mine or 0) then inc.mine:SetValue(0) end
+		-- a pulsação só toca com cura chegando (número secreto: não dá para saber, toca)
+		if inc.ag then
+			local none = okA and not IsSecret(all) and (type(all) ~= "number" or all <= 0)
+			if none then inc.ag:Stop() elseif not inc.ag:IsPlaying() then inc.ag:Play() end
+		end
 	end
 end
 
