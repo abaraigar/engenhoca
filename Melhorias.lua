@@ -2879,6 +2879,13 @@ function M.Paint(layoutOnly)
 	panel.sub:SetText(string.format(L.UP_SUB, cname, res.level))
 	panel.role.text:SetText(RoleLabel(res))
 	panel.role:SetWidth(math.max(60, (panel.role.text:GetStringWidth() or 60) + 16))
+	-- na aba do leilão o X do painel fica escondido: a fileira de cima encosta na mesma margem de Itens / Lista
+	panel.role:ClearAllPoints()
+	if panel.embedded then
+		panel.role:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD, -6)
+	else
+		panel.role:SetPoint("TOPRIGHT", panel.close, "TOPLEFT", -6, 0)
+	end
 	if panel.wpn then
 		local wm = WeaponMode()
 		panel.wpn.text:SetText(M.WeaponLabel(class))
@@ -2893,7 +2900,7 @@ function M.Paint(layoutOnly)
 			local v = panel.views[1]
 			local h = v.GetHeight and v:GetHeight() or 0
 			panel.wpn:SetHeight((type(h) == "number" and h > 20) and h or 20)
-			panel.wpn:SetPoint("RIGHT", v, "LEFT", -10, 0)
+			panel.wpn:SetPoint("RIGHT", v, "LEFT", -6, 0)
 		else
 			panel.wpn:SetHeight(20)
 			local a = (panel.armor and panel.armor:IsShown()) and panel.armor or panel.role
