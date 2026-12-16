@@ -30,7 +30,7 @@ NS.DEFAULTS.uf = {
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
 	castStyle = "bar", -- nas esferas: "bar" (embaixo) | "ring" (arco em volta da esfera)
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
-	holes = "xp",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
+	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
 }
@@ -1714,11 +1714,6 @@ do
 			if ok then hole = h end
 		end
 		if hole and Capped() then hole = nil end
-		-- o Modelo já mostra a barra de XP dele: sem globo repetido
-		if hole and NS.Orbs.XPBarShown then
-			local ok, shown = pcall(NS.Orbs.XPBarShown)
-			if ok and shown then hole = nil end
-		end
 		if not hole then
 			if xpG then
 				xpG:Hide()

@@ -2808,20 +2808,12 @@ local function EnsureCombatTicker()
 	end
 end
 
--- barras de XP dos Modelos (o globo de XP do Quadros.lua só aparece sem nenhuma à vista)
+-- barras de XP dos Modelos
 local function XPBars()
 	return {
 		ui.dual and ui.dual.tray.xp, ui.split and ui.split.rightW.xp, ui.souls and ui.souls.xpBar,
 		ui.tactical and ui.tactical.deck.xp, ui.padCross and ui.padCross.core.xp,
 	}
-end
-function OB.XPBarShown()
-	local bars = XPBars()
-	for i = 1, 5 do
-		local b = bars[i]
-		if b and b:IsVisible() and (b.GetEffectiveAlpha and b:GetEffectiveAlpha() or 1) > 0.05 then return true end
-	end
-	return false
 end
 -- XP como no jogo: roxa; azul com o descanso (e o trecho do bônus mais claro)
 local XP_NORMAL, XP_RESTED = { 0.58, 0.22, 0.82 }, { 0.12, 0.44, 0.96 }
