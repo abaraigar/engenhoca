@@ -3089,9 +3089,8 @@ local function RunLayout()
 			btF:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", bl - 8, math.max(2, bb - 5))
 			btF:Show()
 		end
-		-- No Tático: se Quadro de Grupo estiver ativo, fica logo acima das skills e o Deck sobe acima dele!
+		-- No Tático: o Deck fica logo acima das skills e o Quadro de Grupo (se ativo) sobe acima dele
 		stackY = bt + 10
-		if replace then stackY = PlacePartyAt(stackY) end
 		m.deck:SetScale(sc)
 		m.deck:ClearAllPoints()
 		m.deck:SetPoint("BOTTOM", UIParent, "BOTTOM", stackX, stackY)
@@ -3099,6 +3098,7 @@ local function RunLayout()
 		SetTargetWatch(m.tgt, wantTgt)
 		m.root:Show()
 		stackY = stackY + math.floor(62 * sc + 0.5) + 6
+		if replace then stackY = PlacePartyAt(stackY) end
 		dockOrbTop = stackY
 		dockOrbOffset = math.max(barW / 2, math.floor(492 * sc / 2)) + 40
 

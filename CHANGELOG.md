@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.14
+
+- Tactical (MMO) layout: the deck (you / target) now sits right above your action bars and the Party frames go above it.
+
 ## 1.0.13
 
 - Loot rolls (Need/Greed): in every HUD layout (controller ones too) the roll window now sits right above the Target frame.
