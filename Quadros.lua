@@ -714,7 +714,7 @@ local function FullOrb(parent, size, bezel, combo, unit)
 	o.size, o.bezelTex, o.ringUnit = size, bezel, unit
 	o.Restyle = function()
 		k.StyleFullOrb(o, o.size, o.bezelTex, 0.70, AnimOn(), TextMode())
-		k.SizeChamber(o.trailCh, math.floor(o.size * 0.70 + 0.5), false)
+		k.SizeChamber(o.trailCh, o.inner or math.floor(o.size * 0.70 + 0.5), false)
 	end
 	o.Restyle()
 	return o

@@ -1276,14 +1276,21 @@ local function BuildFullOrb(orb, opts)
 	end
 end
 
+local RING = MEDIA .. "orb_ring"
 local function StyleFullOrb(orb, size, bezelTex, innerFrac, swirlOn, textMode)
+	-- o anel tem uma margem vazia em volta (raio 108 de 128): recorta a margem e o
+	-- líquido cresce junto, para a esfera ocupar o quadro inteiro como o contorno antigo
+	local ring = bezelTex == RING
+	if ring then innerFrac = math.max(innerFrac, 0.80) end
 	local inner = math.floor(size * innerFrac + 0.5)
+	orb.inner = inner
 	orb:SetSize(size, size)
 	orb.bowl:SetSize(inner, inner)
 	SizeChamber(orb.ch, inner, swirlOn)
 	if orb.es then orb.es:SetSize(inner, inner) end
 	orb.gloss:SetSize(inner, inner)
 	orb.bezel:SetTexture(bezelTex)
+	if ring then orb.bezel:SetTexCoord(0.074, 0.926, 0.074, 0.926) else orb.bezel:SetTexCoord(0, 1, 0, 1) end
 	ringOrbs[orb] = true
 	TintRing(orb)
 
