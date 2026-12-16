@@ -843,6 +843,7 @@ local function BuildOrbs()
 	S.barMe = BuildCast(hp, "player", 160, 14)
 	S.barMe:SetPoint("TOP", hp, "BOTTOM", 0, -26)
 	S.ringMe = BuildCastRing(hp, "player", 140, "left")
+	S.foot = 42 -- (o que fica embaixo da peça: esferinha e barra de lançamento)
 	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
 	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 124, 124)
 	ClickArea(tg, 0.62)
@@ -919,6 +920,7 @@ local function BuildSplit()
 	S.barMe = BuildCast(me, "player", 170, 14)
 	S.barMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
 	S.ringMe = BuildCastRing(me, "player", 128) -- (a esfera dividida aparece um pouco menor que o quadro)
+	S.foot = 26
 	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
 	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 136, { 1, 0.5, 0.05 })
@@ -1187,6 +1189,7 @@ local function BuildPulse()
 	S.pieces.me = me
 	S.castMe = BuildCast(me, "player", BAR_W + 10, 14, true)
 	S.castMe:SetPoint("TOPRIGHT", me, "BOTTOMRIGHT", -2, -10)
+	S.foot = 26
 	local tg = ComicFrame("EngenhocaUFPulseTarget", "target", true)
 	-- faixa de executar (20%): um traço de tinta na vida do alvo
 	local mark = tg.hp.top:CreateTexture(nil, "OVERLAY", nil, 3)
@@ -1525,11 +1528,26 @@ end
 
 local function Scale() return math.max(0.6, math.min(1.6, (tonumber(NS.db and D().scale) or 100) / 100)) end
 
+-- a peça está no lugar padrão (você não a moveu)?
+local function AtDefault(st, key)
+	local t = NS.db and D().pos
+	return not (type(t) == "table" and type(t[st]) == "table" and type(t[st][key]) == "table")
+end
+
 local function Place(S)
 	if not (S and root) or Locked() then return end
 	local s = root:GetScale() or 1
+	-- quadros de grupo em fileira (com 5 fica larga): as peças no lugar padrão sobem
+	-- o bastante para não ficar em cima (as que você moveu ficam onde você deixou)
+	local okR, rl, rr, rt = false, nil, nil, nil
+	if NS.Grupo and NS.Grupo.RowRect then okR, rl, rr, rt = pcall(NS.Grupo.RowRect) end
 	for key, b in pairs(S.pieces) do
 		local x, y = Pos(S.key, key)
+		if okR and rt and AtDefault(S.key, key) then
+			local hw = (b:GetWidth() or 0) * s / 2
+			local foot = ((b:GetHeight() or 0) / 2 + (S.foot or 0)) * s
+			if x + hw > rl and x - hw < rr and y - foot < rt + 8 then y = rt + 8 + foot end
+		end
 		b:ClearAllPoints()
 		b:SetPoint("CENTER", UIParent, "CENTER", x / s, y / s)
 	end
@@ -1922,6 +1940,11 @@ function UF.Restyle()
 	XpGlobe()
 end
 
+-- os quadros de grupo mudaram (entrou gente, "Mostrar de mentira"): reajusta
+function UF.Reflow()
+	if not Locked() then Place(Cur()) end
+end
+
 function UF.ResetPos()
 	if NS.db then D().pos = {} end
 	if not Locked() then Place(Cur()) end
@@ -1979,6 +2002,7 @@ boot:SetScript("OnEvent", function(_, ev)
 				else
 					-- (o Modelo pode ter montado peças novas, ou mudado de lugar)
 					MuteHud(applied)
+					Place(Cur())
 					AuraLayout(Cur())
 					XpGlobe()
 				end

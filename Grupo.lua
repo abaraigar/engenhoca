@@ -1066,14 +1066,44 @@ function G.RefreshStyle()
 	for _, b in ipairs(demo) do ApplyStyle(b) end
 end
 
+-- onde está a fileira de quadros (horizontal) agora: esquerda, direita, topo, em
+-- coordenadas do centro da tela (o Quadros.lua sobe as suas peças para não cobrir)
+function G.RowRect()
+	if not NS.db or IsVert() then return nil end
+	local frames = {}
+	if demo[1] and demo[1]:IsShown() and not demo.game then
+		frames = demo
+	elseif anchor and anchor:IsVisible() and D().kind == "tio" then
+		frames = { anchor }
+	end
+	local l, r, t
+	local us = UIParent:GetEffectiveScale() or 1
+	for _, f in ipairs(frames) do
+		local k = (f:GetEffectiveScale() or us) / us
+		local fl, fr, ft = f:GetLeft(), f:GetRight(), f:GetTop()
+		if type(fl) == "number" and type(fr) == "number" and type(ft) == "number" then
+			l = math.min(l or fl * k, fl * k)
+			r = math.max(r or fr * k, fr * k)
+			t = math.max(t or ft * k, ft * k)
+		end
+	end
+	if not l then return nil end
+	local cw, ch = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
+	return l - cw, r - cw, t - ch
+end
+
 function G.IsDockable()
 	if not NS.db then return false end
 	local d = D()
 	if d.kind ~= "tio" or IsVert() then return false end
 	local inRaid = IsInRaid and IsInRaid()
 	if inRaid then return false end
-	local shown = false
-	if d.when == "always" then
+	-- "Mostrar de mentira": pede o lugar de um grupo cheio, para ver como fica de verdade
+	local fake = demo[1] ~= nil and demo[1]:IsShown() and not demo.game
+	local shown = fake
+	if fake then
+		-- (já mostrando)
+	elseif d.when == "always" then
 		shown = true
 	elseif d.when == "heal" then
 		shown = G.IsHealerNow() and (IsInGroup and IsInGroup() or false)
@@ -1083,7 +1113,7 @@ function G.IsDockable()
 	if not shown then return false end
 	local w, h = Size()
 	local gap = Gap()
-	local count = PresentCount()
+	local count = fake and #UNITS or PresentCount()
 	return true, anchor, h, count * w + (count - 1) * gap
 end
 
@@ -1154,6 +1184,7 @@ function G.Layout()
 	end
 	if G.PlaceMover then G.PlaceMover() end
 	if NS.Orbs and NS.Orbs.OnPartyChanged then NS.Orbs.OnPartyChanged() end
+	if NS.UF and NS.UF.Reflow then pcall(NS.UF.Reflow) end
 end
 G.IsPending = function() return pending end
 
@@ -1382,6 +1413,8 @@ function G.PlaceDemo()
 	local gap = Gap()
 	local totalW = vert and w or (#UNITS * w + (#UNITS - 1) * gap)
 	local totalH = vert and (#UNITS * h + (#UNITS - 1) * gap) or h
+	local dx, dy
+	if NS.Orbs and NS.Orbs.PartyDockPos then dx, dy = NS.Orbs.PartyDockPos() end
 	local slot = FakeSlots()
 	for i, f in ipairs(demo) do
 		f:SetSize(w, h)
@@ -1389,6 +1422,9 @@ function G.PlaceDemo()
 		local idx = (slot[i] or i) - 1
 		if vert then
 			f:SetPoint("TOPLEFT", UIParent, "CENTER", x - totalW / 2, y + totalH / 2 - idx * (h + gap))
+		elseif dx and dy then
+			-- (com um Modelo ligado, no mesmo lugar dos de verdade: em cima do deck)
+			f:SetPoint("TOPLEFT", UIParent, "BOTTOM", dx - totalW / 2 + idx * (w + gap), dy + h)
 		else
 			f:SetPoint("TOPLEFT", UIParent, "CENTER", x - totalW / 2 + idx * (w + gap), y + totalH / 2)
 		end
@@ -1417,9 +1453,12 @@ function G.ShowDemo()
 		if game then f.name:SetFont(FONT, 10, "OUTLINE") end
 		f:Show()
 	end
+	-- o Modelo abre espaço para 5 (e o resto da tela se ajeita, como num grupo cheio)
+	if NS.Orbs and NS.Orbs.Layout then pcall(NS.Orbs.Layout) end
 	G.PlaceDemo()
 	BuildMover()
 	G.PlaceMover()
+	if NS.UF and NS.UF.Reflow then pcall(NS.UF.Reflow) end
 	local untilT = GetTime() + 8
 	demo.untilT = untilT
 	if C_Timer and C_Timer.After then
@@ -1427,6 +1466,8 @@ function G.ShowDemo()
 			if demo.untilT ~= untilT then return end
 			for _, f in ipairs(demo) do f:Hide() end
 			G.PlaceMover()
+			if NS.Orbs and NS.Orbs.Layout then pcall(NS.Orbs.Layout) end
+			if NS.UF and NS.UF.Reflow then pcall(NS.UF.Reflow) end
 		end)
 	end
 end
