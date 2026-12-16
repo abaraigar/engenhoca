@@ -1,7 +1,9 @@
 # Engenhoca
 
-## 1.0.11 (not released yet)
+## 1.0.11
 
+- HUD layouts follow the game's interface style: with the controller interface off you only see the keyboard layouts, and with it on only the controller layouts. Switching between them is automatic and brings back the last layout you used in that mode (or the game default the first time). It only switches after the mode stays the same for about a second, so a quick touch on the mouse or the controller doesn't flip the whole screen.
+- FPS/ms box: back to the top-left corner when you play with keyboard and mouse (it only moves to the top-center with the controller interface).
 - MMO Cross layout (controller): the Highlight bar (procs/DoTs) moved to the left, right above your portrait, so it no longer sits in front of your character or on top of the cast bar. It follows the portraits up when the chat is in the way.
 
 ## 1.0.10

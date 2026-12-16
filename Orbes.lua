@@ -91,11 +91,57 @@ local function ThemeKey()
 	elseif k == "wow" then k = "tactical" end
 	return THEMES[k] and k or "off"
 end
+-- Modo segue o jogo: interface de Controle ligada (opção do jogo / ConsolePort) = "pad", senão "kb"
+local function PadUIOn()
+	if NS.IsGamepadActive and NS.IsGamepadActive() then return true end
+	return HasConsolePort()
+end
 local function InputMode()
 	if not NS.db then return "kb" end
-	local th = ThemeKey()
-	if THEMES[th] and THEMES[th].pad then return "pad" end
-	return D().inputMode == "pad" and "pad" or "kb"
+	return PadUIOn() and "pad" or "kb"
+end
+local function ValidFor(mode, k)
+	if k == "off" then return true end
+	local t = THEMES[k]
+	if not t then return false end
+	return (mode == "pad") == (t.pad == true)
+end
+-- Layout de controle sem a interface de controle (ou o contrário) não serve: troca sozinho para
+-- o último que você usou naquele modo (ou o Padrão do jogo). Devolve true se trocou.
+local modeWant, modeSince = nil, 0
+local function SyncInputMode()
+	if not NS.db then return false end
+	local d = D()
+	local want = InputMode()
+	local cur = ThemeKey()
+	if d.inputMode == want then
+		modeWant = nil
+		if ValidFor(want, cur) then return false end
+	else
+		-- só troca se o modo ficar firme ~1 s (encostar no mouse/controle não fica trocando o layout)
+		local now = GetTime and GetTime() or 0
+		if modeWant ~= want then
+			modeWant, modeSince = want, now
+			if C_Timer and C_Timer.After then
+				C_Timer.After(1.2, function() if NS.db and not Locked() then OB.Layout() end end)
+				return false
+			end
+		elseif now - modeSince < 1 then
+			return false
+		end
+		modeWant = nil
+	end
+	if type(d.modeTheme) ~= "table" then d.modeTheme = {} end
+	local old = d.inputMode == "pad" and "pad" or "kb"
+	if old ~= want and ValidFor(old, cur) then d.modeTheme[old] = cur end
+	if THEMES[cur] then
+		if THEMES[cur].pad then d.lastPadTheme = cur else d.lastTheme = cur end
+	end
+	local nxt = d.modeTheme[want]
+	if not (nxt and THEMES[nxt] and ValidFor(want, nxt)) then nxt = "off" end
+	d.inputMode = want
+	d.theme = nxt
+	return true
 end
 local function IsOn() return ThemeKey() ~= "off" end
 OB.IsOn = IsOn
@@ -3294,9 +3340,11 @@ function OB.Layout()
 	if Locked() then pending = true; return end
 	inLayout = true
 	pending = false
+	local switched = SyncInputMode()
 	local ok, err = pcall(RunLayout)
 	barBusy = false
 	inLayout = false
+	if switched and NS.Refresh then pcall(NS.Refresh) end
 	if not ok and err and geterrorhandler then
 		pcall(geterrorhandler(), err)
 	end
@@ -3311,7 +3359,7 @@ do
 		"UPDATE_SHAPESHIFT_FORM", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_TARGET_CHANGED",
 		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
 		"UPDATE_INVENTORY_DURABILITY", "LFG_COMPLETION_REWARD", "SCENARIO_COMPLETED",
-		"SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "BOSS_KILL", "GAME_PAD_ACTIVE_CHANGED" }) do
+		"SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "BOSS_KILL", "GAME_PAD_ACTIVE_CHANGED", "CVAR_UPDATE" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER",
@@ -3344,6 +3392,20 @@ do
 
 	ev:SetScript("OnEvent", function(_, event, unit, powerToken)
 		if not NS.db then return end
+		if event == "CVAR_UPDATE" then
+			-- ligou/desligou o Controle nas opções do jogo -> troca para o layout daquele modo
+			if type(unit) == "string" and not IsSecret(unit) then
+				local n = unit:lower()
+				if n:find("gamepad", 1, true) or n:find("interfacestyle", 1, true) then
+					local function Re()
+						if NS.PlacePerf then pcall(NS.PlacePerf) end
+						OB.Layout()
+					end
+					if C_Timer and C_Timer.After then C_Timer.After(0, Re) else Re() end
+				end
+			end
+			return
+		end
 		if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" or event == "EDIT_MODE_LAYOUTS_UPDATED" or event == "GAME_PAD_ACTIVE_CHANGED" then
 			CheckDungeonState()
 			if NS.PlacePerf then pcall(NS.PlacePerf) end
@@ -3641,6 +3703,10 @@ NS.AddPage({
 	build = function(body, f)
 		local function Changed()
 			if Locked() then NS.Print(L.ORB_NOCOMBAT) end
+			local d = D()
+			if type(d.modeTheme) ~= "table" then d.modeTheme = {} end
+			local th = ThemeKey()
+			if ValidFor(InputMode(), th) then d.modeTheme[InputMode()] = th end
 			OB.Layout()
 			NS.Refresh()
 		end
@@ -3666,35 +3732,19 @@ NS.AddPage({
 		local card = NS.CardAt(body, L.SEC_ORB_THEME, 0, 172)
 		local function PickTheme(v)
 			local d = D()
+			if not ValidFor(InputMode(), v) then return end -- layout do outro modo: não serve agora
 			if THEMES[v] then
-				if THEMES[v].pad then
-					d.inputMode = "pad"; d.lastPadTheme = v
-				else
-					d.inputMode = "kb"; d.lastTheme = v
-				end
+				if THEMES[v].pad then d.lastPadTheme = v else d.lastTheme = v end
 			end
 			d.theme = v
 			Changed()
 		end
-		local function PickInput(m)
-			local d = D()
-			d.inputMode = m
-			local cur = ThemeKey()
-			if cur ~= "off" then
-				if m == "pad" and not (THEMES[cur] and THEMES[cur].pad) then
-					d.lastTheme = cur
-					d.theme = (THEMES[d.lastPadTheme] and THEMES[d.lastPadTheme].pad) and d.lastPadTheme or "pad_ffxiv"
-				elseif m == "kb" and (THEMES[cur] and THEMES[cur].pad) then
-					d.lastPadTheme = cur
-					d.theme = (THEMES[d.lastTheme] and not THEMES[d.lastTheme].pad) and d.lastTheme or "diablo"
-				end
-			end
-			Changed()
-		end
+		-- Modo não é escolhido aqui: segue a opção Controle do jogo (troca o layout sozinho)
 		UI.Label(card, L.ORB_INPUT, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -44)
-		UI.Chips(card, 76, -36, 134, {
-			{ "kb", L.ORB_IN_KB }, { "pad", L.ORB_IN_PAD },
-		}, InputMode, PickInput)
+		local modeTxt = UI.Label(card, "", "GameFontHighlightSmall", C.gold)
+		modeTxt:SetPoint("TOPLEFT", 76, -44)
+		local modeHint = UI.Label(card, L.ORB_IN_AUTO, "GameFontDisableSmall", C.muted)
+		modeHint:SetPoint("LEFT", modeTxt, "RIGHT", 8, 0)
 
 		UI.Label(card, L.ORB_MODEL, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -78)
 		local kbRow1 = UI.Chips(card, 76, -70, 104, {
@@ -3712,6 +3762,7 @@ NS.AddPage({
 		UI.track[#UI.track + 1] = {
 			Update = function()
 				local isPad = InputMode() == "pad"
+				modeTxt:SetText(isPad and L.ORB_IN_PAD or L.ORB_IN_KB)
 				for _, ch in ipairs(kbRow1) do ch:SetShown(not isPad) end
 				for _, ch in ipairs(kbRow2) do ch:SetShown(not isPad) end
 				for _, ch in ipairs(padRow1) do ch:SetShown(isPad) end

@@ -8,10 +8,22 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.10"
+	or "1.0.11"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
+	if rawget(_G, "ConsolePort") ~= nil then return true end
+	-- estilo da interface do jogo (Teclado / Controle): é o que decide se a barra de controle aparece.
+	-- GamePadEnable / C_GamePad.IsEnabled ficam ligados mesmo jogando no teclado -> só se não houver isso
+	local IIS = C_InputInterfaceStyle
+	if IIS and IIS.GetCurrentStyle then
+		local ok, st = pcall(IIS.GetCurrentStyle)
+		if ok and st ~= nil then
+			local E = Enum and Enum.InputDeviceInterfaceType
+			if E and E.GamePad ~= nil then return st == E.GamePad end
+			if type(st) == "string" then return st == "GamePad" end
+		end
+	end
 	if C_GamePad and C_GamePad.IsEnabled then
 		local ok, en = pcall(C_GamePad.IsEnabled)
 		if ok and en then return true end
