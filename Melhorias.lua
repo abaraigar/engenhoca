@@ -3430,22 +3430,6 @@ local function CreatePanel()
 		offset = 0
 		M.Paint()
 	end)
-	wpn:SetScript("OnEnter", function(self)
-		local _, cls = UnitClass("player")
-		local rl = M.Role()
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(L.UP_WPN_T, 1, 0.82, 0.2)
-		GameTooltip:AddLine(L.UP_WPN_TT, 0.9, 0.9, 0.9, true)
-		-- só as escolhas que a sua classe pode usar
-		for _, k in ipairs(M.WeaponOptions(cls, rl)) do
-			local cur = k == WeaponMode(cls, rl)
-			GameTooltip:AddLine((cur and "> " or "   ") .. (L[WPN_LABEL[k]] or k) .. ": " .. (L[WPN_LABEL[k] .. "_D"] or ""),
-				cur and 1 or 0.8, cur and 0.82 or 0.8, cur and 0.2 or 0.8, true)
-		end
-		GameTooltip:AddLine(L.UP_WPN_TT2, 0.6, 0.75, 1, true)
-		GameTooltip:Show()
-	end)
-	wpn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	panel.wpn = wpn
 	-- filtro: tudo / só de chefe / só de missão / só o que dá para comprar no leilão
 	local FILTERS = { { "all", L.UP_F_ALL }, { "boss", L.UP_F_BOSS }, { "quest", L.UP_F_QUEST }, { "ah", L.UP_F_AH } }
