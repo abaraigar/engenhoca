@@ -1551,16 +1551,29 @@ do
 		fo.halo = Halo(fo.art, 124, { 1, 0.5, 0.05 })
 		fo.haloAG = Pulse(fo.halo, 0.3, 1, 0.35)
 		local of = FullOrb(fo.art, 124, MEDIA .. "orb_ring", false, "focus")
+		-- o recurso: esferinha grudada embaixo à esquerda, como a do alvo
+		local fp = CreateFrame("Frame", nil, fo.art)
+		fp:SetSize(62, 62)
+		fp:SetPoint("CENTER", fo, "BOTTOMLEFT", 4, 12)
+		fp:SetFrameLevel(of:GetFrameLevel() + 10)
+		local op = FullOrb(fp, 62, MEDIA .. "orb_ring", false, "focus")
+		op.valText:Hide()
+		op.pctText:Hide()
 		S.fo = { {
 			hp = of.bar, trail = of.trailCh.bar, incMask = MEDIA .. "orb_mask", hpVal = of.valText, hpPct = of.pctText,
 			tintHp = function(r, g, b) k.TintChamber(of.ch, r, g, b) end,
-			name = Name(fo.art, fo), low = fo.halo.core, lowAG = fo.haloAG, exec = true, orb = of,
+			pow = op.bar, powWrap = fp, tintPow = function(r, g, b) k.TintChamber(op.ch, r, g, b) end,
+			name = Name(fo.art, fo), low = fo.halo.core, lowAG = fo.haloAG, exec = true, orb = of, orb2 = op,
 		} }
 		S.pieces.fo = fo
+		fo.subOrb = fp
 		S.castFo = BuildCast(fo, "focus", 160, 14)
-		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -8)
+		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 		local r = S.Restyle
-		S.Restyle = function() r(); of.Restyle() end
+		S.Restyle = function()
+			r(); of.Restyle(); op.Restyle()
+			op.valText:Hide(); op.pctText:Hide()
+		end
 	end
 	function FOCUS.split(S)
 		local k = K()
@@ -2483,7 +2496,7 @@ do
 						}
 					end
 					if b.subOrb then
-						return { Part(key == "tg" and L.UF_SZ_ORB or L.UF_SZ_HP, "main"), Part(L.UF_SZ_MP, "sub") }
+						return { Part(key ~= "hp" and L.UF_SZ_ORB or L.UF_SZ_HP, "main"), Part(L.UF_SZ_MP, "sub") }
 					end
 					return { Part(L.UF_SZ_ALL, "main") }
 				end,

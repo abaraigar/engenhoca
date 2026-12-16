@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Your frames (Orbs): the focus frame now has its small resource orb too, like the target.
+
 ## 1.0.19
 
 - Your frames (Orbs, Split orb): the small resource orb (yours and the target's) no longer fills up in beige when the resource is low. The golden damage trail now starts empty and only follows health.
