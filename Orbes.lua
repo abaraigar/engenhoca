@@ -3013,7 +3013,6 @@ local function ClearDocks()
 end
 
 local function RunLayout()
-	if NS.PersonalBar and NS.PersonalBar.ApplyPortrait then pcall(NS.PersonalBar.ApplyPortrait) end
 
 	local th = ThemeKey()
 	if th == "off" then

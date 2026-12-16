@@ -2012,6 +2012,7 @@ boot:RegisterEvent("PLAYER_REGEN_ENABLED")
 boot:SetScript("OnEvent", function(_, ev)
 	if ev == "PLAYER_LOGIN" then
 		if type(D().pos) ~= "table" then D().pos = {} end
+		NS.db.pbar = nil -- (a antiga "Sua barra" saiu: a barra do jogo embaixo de você está aqui no cartão)
 		UF.Apply()
 		-- um Modelo de interface ligado / desligado: ele manda
 		if NS.Orbs and NS.Orbs.Layout and hooksecurefunc then
@@ -2271,6 +2272,23 @@ function UF.BuildCard(body)
 			NS.Movers.Start()
 		end
 	end)
+	-- a barrinha de vida e recurso do próprio jogo embaixo de você (opção do jogo)
+	local selfBar = UI.Check(ctl, L.UF_SELFBAR, function()
+		local ok, v = pcall(GetCVar, "nameplateShowSelf")
+		return ok and v == "1"
+	end, function(v)
+		if Locked() then NS.Print(L.UF_LATER) return end
+		pcall(SetCVar, "nameplateShowSelf", v and "1" or "0")
+		NS.Refresh()
+	end)
+	selfBar:SetWidth(math.floor((selfBar.label:GetStringWidth() or 200) + 34))
+	selfBar:HookScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.UF_SELFBAR, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.UF_SELFBAR_D, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	selfBar:HookScript("OnLeave", function() GameTooltip:Hide() end)
 	local back = UI.Button(ctl, 150, 24, L.UF_BACK)
 	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
 	back:SetScript("OnClick", function()
@@ -2331,7 +2349,9 @@ function UF.BuildCard(body)
 			local yBtn = y - 4
 			mv:ClearAllPoints()
 			mv:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn)
-			local ctlH = -yBtn + 30
+			selfBar:ClearAllPoints()
+			selfBar:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn - 32)
+			local ctlH = -yBtn + 62
 			ctl:SetHeight(ctlH)
 			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and (ctlH + 4) or 0))
 			local tx = game and GameText() or (D().text or "both")
