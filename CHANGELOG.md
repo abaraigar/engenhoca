@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.16 (not released yet)
+
+- Upgrades: new **Filter** button (start of the summary line, in the character panel and in the Auction House tab). It opens an advanced filter: require stats (all of them or any of them, each with min and max), weapon minimum DPS and average damage, set pieces only, price per piece (min/max, gold), show also what isn't an upgrade, and sort by upgrade, price or the chosen stats. With it on, each slot lists up to 10 options, so it works as a stat search over the auction scan.
+- Upgrades: the item that counts in each slot is now always marked in green (Best value and Biggest upgrade too, not only Spend up to). Only items with a known price that are a real upgrade are picked there.
+- Upgrades: ranged weapons weigh by class: the Hunter's bow/gun counts a lot (melee weapon less, Intellect a little), Warriors/Rogues barely (it only pulls), casters value the wand.
+
 ## 1.0.15
 
 - Upgrades: new **Weapons** button with only the choices your class can use: Auto, Two-handed, 1-hand + shield, 1-hand + off-hand (held items like orbs and tomes, for casters and healers) and Dual wield. Each hand compares with what you already have of that kind (worn or in your bags), even while you hold a two-handed weapon, and the summary takes out the two-hander or the off-hand piece you'd swap. Classes with a single way to hold weapons don't see the button. Works in the Auction House tab, the character window and the item tooltip.

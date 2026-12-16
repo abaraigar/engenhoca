@@ -39,6 +39,10 @@ NS.DEFAULTS.up = {
 	armorMode = "best", -- "best" (só melhor armadura), "step" (+1 abaixo), "all" (até a melhor)
 	weapons = "auto", -- "auto" (segue a arma que usa), "2h" (duas mãos), "1h" (uma mão + escudo/secundária)
 	itemTip = true,  -- origem e % de melhoria na dica global de itens
+	-- Filtro avançado (botão "Filtro"): atributos exigidos (com mínimo/máximo), "qualquer um",
+	-- DPS e dano médio mínimos da arma, preço por peça (ouro), só conjunto, mostrar o que não
+	-- melhora e a ordem da lista ("gain" melhoria, "price" preço, "stat" soma dos atributos)
+	adv = { stats = {}, any = false, dps = 0, avg = 0, pmin = 0, pmax = 0, set = false, notUp = false, sort = "gain" },
 }
 local function D() return NS.db.up end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -233,11 +237,17 @@ local function SchoolShare(class)
 	end
 	return SCHOOL_SHARE[class]
 end
+-- arma de longe (DPS_R): o caçador vive dela (e a corpo a corpo vale menos); guerreiro, ladino e
+-- tank só puxam com ela; quem lança feitiços usa a varinha
+local wCache = {}
 local function WeightsFor(class, role)
+	local tree = class == "MAGE" and M.MainTree and select(2, M.MainTree()) or ""
+	local ck = tostring(class) .. ":" .. tostring(role) .. ":" .. tostring(tree)
+	local hit = wCache[ck]
+	if hit then return hit[1], hit[2] end
 	local w = WEIGHTS[role] or WEIGHTS.str
 	local hyb = role == "str" and HYBRID[class]
 	local share = role ~= "healer" and SchoolShare(class) or nil
-	if not hyb and not share then return w, role end
 	local t = {}
 	for k, v in pairs(w) do t[k] = v end
 	if hyb then for k, v in pairs(HYBRID_STR) do t[k] = v end end
@@ -245,7 +255,21 @@ local function WeightsFor(class, role)
 	if share and sp > 0 then
 		for code, f in pairs(share) do t[code] = sp * f end
 	end
-	return t, hyb and (role .. "+h") or role
+	if class == "HUNTER" then
+		t.DPS_R = 3.0
+		if role ~= "tank" then t.DPS = 0.8 end
+		t.INT = math.max(t.INT or 0, 0.25) -- (o caçador usa mana)
+		t.MP5 = math.max(t.MP5 or 0, 0.2)
+	elseif role == "caster" then
+		t.DPS_R = 0.6
+	elseif role == "healer" then
+		t.DPS_R = 0.3
+	else
+		t.DPS_R = 0.4
+	end
+	local wk = hyb and (role .. "+h") or role
+	wCache[ck] = { t, wk }
+	return t, wk
 end
 
 -- nome do atributo no jogo (ITEM_MOD_..._SHORT) -> sigla; a ordem importa
@@ -341,7 +365,7 @@ local function ItemInfo(id)
 	if hit then return hit end
 	local fn = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
 	if not fn then return nil end
-	local ok, name, link, quality, ilvl, minLv, _, _, _, loc, icon, sell, classID, subID, bind = pcall(fn, id)
+	local ok, name, link, quality, ilvl, minLv, _, _, _, loc, icon, sell, classID, subID, bind, _, setID = pcall(fn, id)
 	local nid = type(id) == "number" and id or tonumber(tostring(id):match("item:(%d+)"))
 	if not ok or type(name) ~= "string" or type(link) ~= "string" then
 		if nid and not pending[nid] then
@@ -353,7 +377,7 @@ local function ItemInfo(id)
 	end
 	local info = { id = nid or tonumber(link:match("item:(%d+)")), name = name, link = link, quality = quality or 1, ilvl = ilvl or 0,
 		minLv = minLv or 0, loc = loc or "", icon = icon, classID = classID, subID = subID, bind = bind,
-		sell = type(sell) == "number" and sell or 0 }
+		sell = type(sell) == "number" and sell or 0, setID = Plain(setID, "number") }
 	if id ~= nil then infoCache[id] = info end
 	return info
 end
@@ -370,6 +394,24 @@ local function StatsOf(link)
 	if next(t) ~= nil then statsCache[link] = t end
 	return t
 end
+local IsRangedLink
+do
+	local RANGED_LOC = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
+	local rangedCache = {}
+	IsRangedLink = function(link)
+		local c = rangedCache[link]
+		if c == nil then
+			c = false
+			local inst = (C_Item and C_Item.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
+			if inst then
+				local ok, _, _, _, loc = pcall(inst, link)
+				c = ok and RANGED_LOC[loc] or false
+			end
+			rangedCache[link] = c
+		end
+		return c
+	end
+end
 local function Score(link, weights)
 	if not link then return 0 end
 	local stats = StatsOf(link)
@@ -378,7 +420,9 @@ local function Score(link, weights)
 	for key, v in pairs(stats) do
 		local code = type(key) == "string" and StatCode(key)
 		local n = Plain(v, "number")
-		if code and n and weights[code] then s = s + n * weights[code] end
+		local w = code and weights[code]
+		if code == "DPS" and weights.DPS_R and IsRangedLink(link) then w = weights.DPS_R end
+		if n and w then s = s + n * w end
 	end
 	return s
 end
@@ -427,6 +471,229 @@ local function ClassAllowed(link, id)
 	return c
 end
 M.ClassAllowed = ClassAllowed
+
+------------------------------------------------------------------------
+-- Filtro avançado: atributos exigidos, arma, conjunto, preço por peça
+------------------------------------------------------------------------
+local AF = {}
+do
+	local ADV_STATS = { "STR", "AGI", "STA", "INT", "SPI", "AP", "SP", "HEAL", "CRIT", "HIT", "HASTE", "MP5",
+		"DEF", "DODGE", "PARRY", "BLOCK", "BLOCKV", "ARMOR" }
+	M.ADV_STATS = ADV_STATS
+	local function Adv()
+		local d = D()
+		local a = type(d.adv) == "table" and d.adv or {}
+		d.adv = a
+		if type(a.stats) ~= "table" then a.stats = {} end
+		a.dps, a.avg = tonumber(a.dps) or 0, tonumber(a.avg) or 0
+		a.pmin, a.pmax = tonumber(a.pmin) or 0, tonumber(a.pmax) or 0
+		if a.sort ~= "price" and a.sort ~= "stat" then a.sort = "gain" end
+		return a
+	end
+	M.Adv = Adv
+	-- quantas condições restringem a lista
+	local function AdvCount(a)
+		local n = 0
+		for _ in pairs(a.stats) do n = n + 1 end
+		if a.dps > 0 then n = n + 1 end
+		if a.avg > 0 then n = n + 1 end
+		if a.pmin > 0 or a.pmax > 0 then n = n + 1 end
+		if a.set then n = n + 1 end
+		return n
+	end
+	local function AdvOn(a) return AdvCount(a) > 0 or a.notUp == true or a.sort ~= "gain" end
+	local function AdvReset()
+		local a = Adv()
+		wipe(a.stats)
+		a.any, a.set, a.notUp, a.sort = false, false, false, "gain"
+		a.dps, a.avg, a.pmin, a.pmax = 0, 0, 0, 0
+	end
+	-- (o L devolve a própria chave quando falta o texto: nome curto se houver, senão o nome do atributo)
+	local function AdvLabel(code)
+		local k = "UP_AFS_" .. code
+		local v = L[k]
+		if v == nil or v == k then v = L["UP_ST_" .. code] end
+		return v or code
+	end
+	local function AdvNum(n)
+		n = tonumber(n) or 0
+		if n == math.floor(n) then return string.format("%d", n) end
+		local s = string.format("%.1f", n)
+		if L.DECIMAL == "," then s = s:gsub("%.", ",") end
+		return s
+	end
+	-- o que cada item tem, por sigla (Poder mágico conta também o de uma escola só)
+	local totCache = {}
+	local function StatTotals(link)
+		local t = link and totCache[link]
+		if t then return t end
+		local st = link and StatsOf(link)
+		if not st then return nil end
+		t = {}
+		local school = 0
+		for key, v in pairs(st) do
+			local code = type(key) == "string" and StatCode(key)
+			local n = Plain(v, "number")
+			if code and n then
+				if code:find("^SP_") then school = math.max(school, n) else t[code] = (t[code] or 0) + n end
+			end
+		end
+		if school > 0 then t.SP = (t.SP or 0) + school end
+		if next(st) ~= nil then totCache[link] = t end
+		return t
+	end
+	local function AdvValue(a, link)
+		local t = StatTotals(link)
+		if not t then return 0 end
+		local v = 0
+		for code in pairs(a.stats) do v = v + (t[code] or 0) end
+		return v
+	end
+	-- dano médio da arma ("41 - 77 Dano" na dica do jogo)
+	local avgCache, dmgPat = {}, nil
+	local function TipLines(link)
+		local TI = C_TooltipInfo
+		if not (TI and TI.GetHyperlink) then return nil end
+		local ok, data = pcall(TI.GetHyperlink, link)
+		if ok and type(data) == "table" and type(data.lines) == "table" and #data.lines > 0 then return data.lines end
+		return nil
+	end
+	local function TipPattern(fmt, capture)
+		local p = fmt:gsub("%%[sd]", "\0")
+		p = p:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+		return "^" .. p:gsub("%z", capture) .. "$"
+	end
+	local function AvgDamage(link)
+		local v = avgCache[link]
+		if v ~= nil then return v or nil end
+		local fmt = rawget(_G, "DAMAGE_TEMPLATE")
+		if type(fmt) ~= "string" then return nil end
+		dmgPat = dmgPat or TipPattern(fmt, "([%%d%%.,]+)")
+		local lines = TipLines(link)
+		if not lines then return nil end
+		v = false
+		for _, ln in ipairs(lines) do
+			local txt = Plain(ln.leftText, "string")
+			local a, b
+			if txt then a, b = txt:match(dmgPat) end
+			a = a and tonumber((a:gsub(",", ".")))
+			b = b and tonumber((b:gsub(",", ".")))
+			if a and b then
+				v = (a + b) / 2
+				break
+			end
+		end
+		avgCache[link] = v
+		return v or nil
+	end
+	-- peça de conjunto: o jogo diz o conjunto (ou a dica mostra "Nome (0/5)")
+	local setCache, setPat = {}, nil
+	local function IsSetItem(info, link)
+		if (info.setID or 0) > 0 then return true end
+		local id = info.id
+		local c = id and setCache[id]
+		if c ~= nil then return c end
+		local fmt = rawget(_G, "ITEM_SET_NAME")
+		if type(fmt) ~= "string" then return false end
+		setPat = setPat or TipPattern(fmt, "(.+)")
+		local lines = TipLines(link)
+		if not lines then return false end
+		c = false
+		for _, ln in ipairs(lines) do
+			local txt = Plain(ln.leftText, "string")
+			if txt and txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match(setPat) then
+				c = true
+				break
+			end
+		end
+		if id then setCache[id] = c end
+		return c
+	end
+	-- atributos, arma e conjunto (o preço fica na conta, que sabe de onde vem o item)
+	local function AdvMatch(a, link, info)
+		if next(a.stats) then
+			local t = StatTotals(link)
+			if not t then return false end
+			local hits = 0
+			for code, r in pairs(a.stats) do
+				local v = t[code] or 0
+				local lo = type(r) == "table" and tonumber(r.min) or 0
+				local hi = type(r) == "table" and tonumber(r.max) or 0
+				if v > 0 and v >= lo and (hi <= 0 or v <= hi) then
+					hits = hits + 1
+				elseif not a.any then
+					return false
+				end
+			end
+			if hits == 0 then return false end
+		end
+		if info.classID == 2 then
+			if a.dps > 0 then
+				local t = StatTotals(link)
+				if not (t and (t.DPS or 0) >= a.dps) then return false end
+			end
+			if a.avg > 0 then
+				local v = AvgDamage(link)
+				if not (v and v >= a.avg) then return false end
+			end
+		end
+		if a.set and not IsSetItem(info, link) then return false end
+		return true
+	end
+	-- texto curto do filtro (rodapé e dica do botão)
+	local function AdvSummary(a)
+		local AH = NS.Leilao
+		local function Money(g) return (AH and AH.Money) and AH.Money(math.floor(g * 10000 + 0.5)) or (AdvNum(g) .. "g") end
+		local stats = {}
+		for _, code in ipairs(ADV_STATS) do
+			local r = a.stats[code]
+			if r then
+				local s = AdvLabel(code)
+				local lo = type(r) == "table" and tonumber(r.min) or 0
+				local hi = type(r) == "table" and tonumber(r.max) or 0
+				if lo > 0 and hi > 0 then s = s .. " " .. AdvNum(lo) .. "-" .. AdvNum(hi)
+				elseif lo > 0 then s = s .. " " .. AdvNum(lo) .. "+"
+				elseif hi > 0 then s = s .. " " .. string.format(L.UP_ADV_UPTO, AdvNum(hi)) end
+				stats[#stats + 1] = s
+			end
+		end
+		local out = {}
+		if #stats > 0 then out[#out + 1] = table.concat(stats, a.any and L.UP_ADV_OR or ", ") end
+		if a.dps > 0 then out[#out + 1] = "DPS " .. AdvNum(a.dps) .. "+" end
+		if a.avg > 0 then out[#out + 1] = L.UP_ADV_AVG_S .. " " .. AdvNum(a.avg) .. "+" end
+		if a.pmin > 0 and a.pmax > 0 then out[#out + 1] = Money(a.pmin) .. " - " .. Money(a.pmax)
+		elseif a.pmax > 0 then out[#out + 1] = string.format(L.UP_ADV_UPTO, Money(a.pmax))
+		elseif a.pmin > 0 then out[#out + 1] = Money(a.pmin) .. "+" end
+		if a.set then out[#out + 1] = L.UP_ADV_SETW end
+		if a.notUp then out[#out + 1] = L.UP_ADV_NOTUP_S end
+		return table.concat(out, " · ")
+	end
+	local function AdvKey()
+		local a = Adv()
+		if not AdvOn(a) then return "-" end
+		local s = {}
+		for _, code in ipairs(ADV_STATS) do
+			local r = a.stats[code]
+			if r then s[#s + 1] = code .. "=" .. tostring(type(r) == "table" and r.min or 0) .. "/" .. tostring(type(r) == "table" and r.max or 0) end
+		end
+		return table.concat(s, ",") .. "|" .. tostring(a.any) .. "|" .. a.dps .. "|" .. a.avg .. "|" .. a.pmin .. "|" .. a.pmax
+			.. "|" .. tostring(a.set) .. "|" .. tostring(a.notUp) .. "|" .. a.sort
+	end
+	AF.ADV_STATS = ADV_STATS
+	AF.Adv = Adv
+	AF.AdvCount = AdvCount
+	AF.AdvOn = AdvOn
+	AF.AdvReset = AdvReset
+	AF.AdvLabel = AdvLabel
+	AF.AdvNum = AdvNum
+	AF.StatTotals = StatTotals
+	AF.AdvValue = AdvValue
+	AF.AvgDamage = AvgDamage
+	AF.IsSetItem = IsSetItem
+	AF.AdvMatch = AdvMatch
+	AF.AdvSummary = AdvSummary
+	AF.AdvKey = AdvKey
+end
 
 ------------------------------------------------------------------------
 -- Função (pela árvore de talentos do jogo, ou a escolhida)
@@ -801,13 +1068,17 @@ local function Ruler(class, level, weights)
 	return eq, total, Base, (twoHand and not ohSet) and true or false, wx
 end
 
-function M.Compute(filterOverride)
+-- useAdv: aplica o Filtro avançado (só a lista da tela; etiquetas, dicas e trocas ficam sem ele)
+function M.Compute(filterOverride, useAdv)
 	local _, class = UnitClass("player")
 	local level = UnitLevel("player") or 1
 	local role, treeName, auto = M.Role()
 	local weights, wkey = WeightsFor(class, role)
 	local res = { role = role, tree = treeName, auto = auto, level = level, bySlot = {}, none = {} }
 	local filter = filterOverride or D().filter or "all"
+	local adv = useAdv and AF.Adv() or nil
+	if adv and not AF.AdvOn(adv) then adv = nil end
+	res.adv = adv ~= nil
 	local list = Candidates(class, level)
 	if not list then
 		if filter ~= "ah" then res.noFDJ = true return res end
@@ -876,7 +1147,17 @@ function M.Compute(filterOverride)
 				if info.loc == "INVTYPE_2HWEAPON" then wOK = false
 				elseif baseSlot == 17 and not ohSet[info.loc] then wOK = false end
 			end
-			if baseSlot and wOK and CanUse(class, info, level, role) then
+			local link = c.link or info.link
+			local okUse = baseSlot and wOK and CanUse(class, info, level, role)
+			if okUse and adv then
+				-- preço por peça: só para o que se compra (no leilão sem preço conhecido, sai)
+				if (adv.pmin > 0 or adv.pmax > 0) and (isAH or src == "ah") then
+					local g = pr and pr / 10000
+					okUse = g ~= nil and g >= adv.pmin and (adv.pmax <= 0 or g <= adv.pmax)
+				end
+				okUse = okUse and AF.AdvMatch(adv, link, info)
+			end
+			if okUse then
 				local sc
 				local bothHands = info.loc == "INVTYPE_WEAPON" and dw and not twoHand and (wm == "auto" or wm == "1h_dw")
 				local trySlots = bothHands and { 16, 17 } or { baseSlot }
@@ -884,7 +1165,8 @@ function M.Compute(filterOverride)
 					if not (slot == 17 and twoHand) then
 						sc = sc or Score(c.link or info.link, weights)
 						local base, vs, bagLink = Base(slot, info.loc)
-						if sc > 0 and sc > base and sc - base >= minPts and ClassAllowed(c.link or info.link, info.id) then
+						local up = sc > 0 and sc > base and sc - base >= minPts
+						if (up or (adv and adv.notUp)) and ClassAllowed(link, info.id) then
 							if limit and pr and pr > limit then
 								-- acima do limite: guarda só o mais barato ("a partir de")
 								if not res.over[slot] or pr < res.over[slot] then res.over[slot] = pr end
@@ -903,6 +1185,7 @@ function M.Compute(filterOverride)
 									gain = total > 0 and ((sc - base) / total * 100) or nil,
 									price = pr,
 									value = pr and ((sc - base) / ((pr + floorC) / 10000)) or 0,
+									fval = adv and adv.sort == "stat" and AF.AdvValue(adv, link) or nil,
 								}
 							end
 						end
@@ -915,15 +1198,47 @@ function M.Compute(filterOverride)
 	for _, slot in ipairs(SLOT_ORDER) do
 		local s = res.bySlot[slot]
 		if s then
-			table.sort(s.list, function(a, b)
-				-- primeiro o que dá para usar agora, depois o de nível acima
-				local an, bn = a.info.minLv <= level, b.info.minLv <= level
-				if an ~= bn then return an end
-				if byValue and a.value ~= b.value then return a.value > b.value end
-				if a.score ~= b.score then return a.score > b.score end
-				if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) < (b.price or 0) end
-				return tostring(a.ahKey or a.info.id) < tostring(b.ahKey or b.info.id)
-			end)
+			-- a recomendada (leilão, sem "Gastar até"): pelo preço = a que mais melhora pelo ouro;
+			-- maior melhoria = a que mais melhora. Só as que têm preço e melhoram de verdade.
+			local rec
+			if isAH and not budget then
+				for _, it in ipairs(s.list) do
+					if it.price and it.score > it.base then
+						local better = not rec
+						if rec then
+							local an, bn = it.info.minLv <= level, rec.info.minLv <= level
+							if an ~= bn then better = an
+							elseif byValue and it.value ~= rec.value then better = it.value > rec.value
+							elseif it.score ~= rec.score then better = it.score > rec.score
+							else better = it.price < rec.price end
+						end
+						if better then rec = it end
+					end
+				end
+				if rec then rec.kind = byValue and "value" or "top" end
+			end
+			-- ordem escolhida no Filtro avançado (preço / soma dos atributos); depois a pontuação
+			local sortBy = adv and adv.sort or "gain"
+			local function Order(useValue)
+				return function(a, b)
+					-- primeiro o que dá para usar agora, depois o de nível acima
+					local an, bn = a.info.minLv <= level, b.info.minLv <= level
+					if an ~= bn then return an end
+					if sortBy == "price" then
+						local ap, bp = a.price or math.huge, b.price or math.huge
+						if ap ~= bp then return ap < bp end
+					elseif sortBy == "stat" then
+						local av, bv = a.fval or 0, b.fval or 0
+						if av ~= bv then return av > bv end
+					elseif useValue and a.value ~= b.value then
+						return a.value > b.value
+					end
+					if a.score ~= b.score then return a.score > b.score end
+					if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) < (b.price or 0) end
+					return tostring(a.ahKey or a.info.id) < tostring(b.ahKey or b.info.id)
+				end
+			end
+			table.sort(s.list, Order(byValue))
 			-- a mesma peça anunciada mais de uma vez (o link do leilão traz
 			-- detalhes que não mudam nada): fica só a primeira, a mais barata
 			local seen, uniq = {}, {}
@@ -935,23 +1250,34 @@ function M.Compute(filterOverride)
 				end
 			end
 			s.list = uniq
-			for i = #s.list, (tonumber(D().perSlot) or 3) + 1, -1 do s.list[i] = nil end
-			-- a recomendada: pelo preço = a que mais melhora pelo ouro; maior
-			-- melhoria = a que mais melhora ("no meu ouro" escolhe mais abaixo)
-			local rec = isAH and not budget and s.list[1].price and s.list[1] or nil
-			if rec then rec.kind = byValue and "value" or "top" end
-			-- na tela: a que mais melhora em cima (a de nível acima depois)
-			table.sort(s.list, function(a, b)
-				local an, bn = a.info.minLv <= level, b.info.minLv <= level
-				if an ~= bn then return an end
-				if a.score ~= b.score then return a.score > b.score end
-				if (a.price or 0) ~= (b.price or 0) then return (a.price or 0) < (b.price or 0) end
-				return tostring(a.ahKey or a.info.id) < tostring(b.ahKey or b.info.id)
-			end)
+			-- com o Filtro avançado ligado (é uma busca), até 10 opções por parte
+			local per = tonumber(D().perSlot) or 3
+			if adv then per = math.max(per, 10) end
+			for i = #s.list, per + 1, -1 do s.list[i] = nil end
+			if rec then
+				local kept = false
+				for _, it in ipairs(s.list) do if it == rec then kept = true break end end
+				if not kept then s.list[#s.list] = rec end
+			end
+			-- na tela: a que mais melhora em cima (ou a ordem do filtro)
+			table.sort(s.list, Order(false))
+			local top
 			for i, it in ipairs(s.list) do
 				if it == rec then
 					s.def, it.best = i, true
 					res.sumPrice, res.sumN = res.sumPrice + it.price, res.sumN + 1
+				end
+				if it.score > it.base and (not top or it.score > s.list[top].score) then top = i end
+			end
+			-- a que entra na conta: no leilão a recomendada (sem nenhuma com preço, nenhuma);
+			-- fora dele a que mais melhora ("Gastar até" escolhe mais abaixo)
+			if not budget then
+				if isAH then
+					if not rec then s.off = true end
+				elseif top then
+					s.def = top
+				else
+					s.off = true
 				end
 			end
 			s.using = EquippedLink(s.list[1].vs)
@@ -1052,15 +1378,22 @@ end
 
 -- "+4,7%" (abaixo de 10% com uma casa); sem nada equipado: "novo"
 local function GainText(it)
-	if not it.gain then return it.empty and L.UP_NEW or L.UP_BETTER end
+	if not it.gain then
+		-- (Filtro avançado com "mostrar também o que não melhora")
+		if it.score and it.base and it.score <= it.base then return "—" end
+		return it.empty and L.UP_NEW or L.UP_BETTER
+	end
+	local g = it.gain
+	local a = math.abs(g)
+	if g <= 0 and a < 0.05 then return "=" end
 	local s
-	if it.gain < 9.95 then
-		s = string.format("%.1f", it.gain)
+	if a < 9.95 then
+		s = string.format("%.1f", a)
 		if L.DECIMAL == "," then s = s:gsub("%.", ",") end
 	else
-		s = string.format("%d", math.floor(it.gain + 0.5))
+		s = string.format("%d", math.floor(a + 0.5))
 	end
-	return "+" .. s .. "%"
+	return (g < 0 and "-" or "+") .. s .. "%"
 end
 M.GainText = GainText
 
@@ -1964,6 +2297,7 @@ local function PaintItem(r, it, level)
 	r.gain:ClearAllPoints()
 	r.gain:SetPoint("TOPRIGHT", right, -3)
 	r.gain:SetText(GainText(it))
+	if it.score <= it.base then r.gain:SetTextColor(0.85, 0.45, 0.4) else r.gain:SetTextColor(0.35, 0.95, 0.35) end
 	r.extra:ClearAllPoints()
 	r.extra:SetPoint("BOTTOMRIGHT", right, 5)
 	r.extra:SetWordWrap(false)
@@ -1981,9 +2315,11 @@ local function PaintItem(r, it, level)
 	if sel == nil then sel = it.fit == true end
 	local dim = it.dimNow
 	if dim == nil then dim = it.dim end
-	if sel then
+	-- a que está na conta fica sempre com a faixa verde; a etiqueta diz por quê:
+	-- ESCOLHIDA (você trocou / "Gastar até") ou MELHOR (a recomendada)
+	if sel and (it.fit or it.mine) then
 		tags[#tags + 1] = { "buy", L.UP_TAG_BUY }
-	elseif it.best and not dim then
+	elseif (it.best or sel) and not dim then
 		tags[#tags + 1] = { "best", L.UP_TAG_BEST }
 	end
 	r.pickBg:SetShown(sel == true)
@@ -2980,7 +3316,7 @@ local function ComputeKey()
 	local d = D()
 	return table.concat({ panel.embedded and "ah" or "-", tostring(d.filter), tostring(d.role), tostring(d.armorMode), tostring(d.weapons), tostring(d.ahead),
 		tostring(d.perSlot), tostring(d.minTotal), tostring(d.rich), tostring(d.budget), tostring(d.spend), tostring(d.quests),
-		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or ""), tostring(select(2, MainTree())) }, "|")
+		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or ""), tostring(select(2, MainTree())), AF.AdvKey() }, "|")
 end
 function M.Paint(layoutOnly)
 	if not (panel and panel:IsShown()) then return end
@@ -2988,7 +3324,7 @@ function M.Paint(layoutOnly)
 	local key = ComputeKey()
 	if not res and not dirty and M.last and M.lastKey == key then res = M.last end
 	if not res then
-		res = M.Compute(panel.embedded and "ah" or nil)
+		res = M.Compute(panel.embedded and "ah" or nil, true)
 		dirty = false
 		M.last, M.lastKey = res, key
 	end
@@ -3000,8 +3336,11 @@ function M.Paint(layoutOnly)
 			local def = sl.off and 0 or math.min(sl.def or 1, n)
 			local k = pick[slot] or def
 			local mine = pick[slot] ~= nil
+			-- no leilão (e com o Filtro avançado, que muda a ordem) a que entra na conta fica marcada
+			local markDef = res.filter == "ah" or res.adv
 			for i, it in ipairs(sl.list) do
-				it.sel = (mine or it.fit == true) and i == k
+				it.mine = mine and i == k
+				it.sel = (mine or it.fit == true or markDef) and k > 0 and i == k
 				-- (com o ouro contado, ou depois de você escolher: as outras da parte ficam apagadas)
 				if res.budget or mine then it.dimNow = i ~= k else it.dimNow = it.dim end
 			end
@@ -3088,6 +3427,25 @@ function M.Paint(layoutOnly)
 		panel.views[1]:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 152, -50)
 	end
 	local hunt = view == "hunt"
+	-- Filtro avançado: na linha do resumo, antes do texto (não vale para a Lista)
+	if panel.advBtn then
+		local a = AF.Adv()
+		local n, on = AF.AdvCount(a), AF.AdvOn(a)
+		local b = panel.advBtn
+		b.text:SetText(n > 0 and string.format(L.UP_ADV_N, n) or L.UP_ADV)
+		b:SetWidth(math.max(56, (b.text:GetStringWidth() or 40) + 18))
+		UI.Paint(b.edge, on and C.gold or C.line)
+		local tc = on and C.gold or C.text
+		b.text:SetTextColor(tc[1], tc[2], tc[3])
+		local show = not hunt and not res.noFDJ
+		b:SetShown(show)
+		if show then
+			panel.sum:SetPoint("TOPLEFT", b, "TOPRIGHT", 8, -2)
+		else
+			panel.sum:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD + 2, -82)
+			if M.AdvHide then M.AdvHide() end
+		end
+	end
 	if not hunt then
 		huntView = nil
 		if panel.huntRole then panel.huntRole:Hide() end
@@ -3341,6 +3699,8 @@ function M.Paint(layoutOnly)
 	local msg
 	if res.noFDJ then
 		msg = L.UP_NO_FDJ
+	elseif #lines == 0 and res.adv and (res.loading or 0) == 0 then
+		msg = L.UP_ADV_EMPTY
 	elseif #lines == 0 then
 		msg = (res.loading or 0) > 0 and string.format(L.UP_LOADING, res.loading)
 			or (res.filter == "ah" and ((res.ahGear or 0) > 0 and L.UP_AH_EMPTY or L.UP_AH_NOSCAN))
@@ -3349,7 +3709,12 @@ function M.Paint(layoutOnly)
 	panel.msg:SetText(msg or "")
 	local foot = {}
 	if (res.loading or 0) > 0 and #lines > 0 then foot[#foot + 1] = string.format(L.UP_LOADING, res.loading) end
-	if #res.none > 0 and #lines > 0 and res.filter == "all" then foot[#foot + 1] = string.format(L.UP_NONE, table.concat(res.none, ", ")) end
+	local advTxt = res.adv and AF.AdvSummary(AF.Adv()) or ""
+	if advTxt ~= "" then
+		foot[#foot + 1] = string.format(L.UP_ADV_FOOT, advTxt)
+	elseif #res.none > 0 and #lines > 0 and res.filter == "all" then
+		foot[#foot + 1] = string.format(L.UP_NONE, table.concat(res.none, ", "))
+	end
 	if res.filter == "ah" and (res.ahGear or 0) > 0 then
 		local AH = NS.Leilao
 		foot[#foot + 1] = string.format(L.UP_AH_FOOT, res.ahGear, AH and AH.Ago and AH.Ago(res.ahTime) or "?")
@@ -3412,6 +3777,321 @@ local function PlacePanel()
 	panel:ClearAllPoints()
 	panel:SetPoint("TOPLEFT", cf, "TOPRIGHT", math.max(0, far - (cf:GetRight() or far)) + 8, 0)
 	panel:SetWidth(math.max(PANEL_W, tonumber(D().w) or PANEL_W))
+end
+
+------------------------------------------------------------------------
+-- Filtro avançado: o cartão que abre no botão "Filtro" (por cima da lista)
+--   ATRIBUTOS  chips (clique exige); 2+ marcados: Todos / Qualquer um; cada um ganha mín. e máx.
+--   ARMA       DPS mín. · Dano médio mín.      LEILÃO  Preço por peça: mín. · máx.
+--   OUTROS     só conjunto · mostrar o que não melhora · ordenar
+------------------------------------------------------------------------
+do
+	local f
+	local FW, CW, CH, CG = 360, 81, 20, 4
+	local function Refresh()
+		dirty = true
+		wipe(pick)
+		offset = 0
+		if M.Paint then M.Paint() end
+		if f and f:IsShown() and f.Layout then f.Layout() end
+	end
+	local function Chip(parent, w, text, isOn, onClick)
+		local b = UI.Button(parent, w, CH, text, "flat")
+		b.text:SetFontObject("GameFontHighlightSmall")
+		b:SetScript("OnClick", function()
+			onClick()
+			Refresh()
+		end)
+		b.Update = function()
+			local on = isOn() and true or false
+			UI.Paint(b.edge, on and C.gold or C.line)
+			if on then
+				b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1)
+			else
+				UI.Paint(b.fill, C.panel)
+			end
+			local c = on and C.gold or C.muted
+			b.text:SetTextColor(c[1], c[2], c[3])
+		end
+		return b
+	end
+	-- caixinha de número: Enter / clicar fora grava; Esc volta
+	local function NumBox(parent, w, get, set, decimals)
+		local box = CreateFrame("Frame", nil, parent)
+		box:SetSize(w, 18)
+		UI.Box(box, C.line, C.inset)
+		local eb = CreateFrame("EditBox", nil, box)
+		eb:SetPoint("TOPLEFT", 4, 0)
+		eb:SetPoint("BOTTOMRIGHT", -4, 0)
+		eb:SetAutoFocus(false)
+		eb:SetFontObject("GameFontHighlightSmall")
+		eb:SetJustifyH("CENTER")
+		if eb.SetMaxLetters then eb:SetMaxLetters(7) end
+		if not decimals and eb.SetNumeric then eb:SetNumeric(true) end
+		local function Show()
+			local v = tonumber(get()) or 0
+			eb:SetText(v > 0 and AF.AdvNum(v) or "")
+		end
+		box.Update = function() if not eb:HasFocus() then Show() end end
+		eb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+		eb:SetScript("OnTabPressed", function(self) self:ClearFocus() end)
+		eb:SetScript("OnEscapePressed", function(self)
+			Show()
+			self:ClearFocus()
+		end)
+		eb:SetScript("OnEditFocusGained", function() UI.Paint(box.edge, C.gold) end)
+		eb:SetScript("OnEditFocusLost", function()
+			UI.Paint(box.edge, C.line)
+			local n = tonumber(((eb:GetText() or ""):gsub(",", "."))) or 0
+			if n < 0 then n = 0 end
+			if not decimals then n = math.floor(n) end
+			if n ~= (tonumber(get()) or 0) then
+				set(n)
+				Refresh()
+			else
+				Show()
+			end
+		end)
+		box:EnableMouse(true)
+		box:SetScript("OnMouseDown", function() eb:SetFocus() end)
+		box.edit = eb
+		return box
+	end
+	-- uma linha por atributo marcado: Nome ........ mín. [  ]   máx. [  ]
+	local function Row(i)
+		local r = f.rows[i]
+		if r then return r end
+		r = CreateFrame("Frame", nil, f)
+		r:SetHeight(20)
+		r.name = UI.Label(r, "", "GameFontHighlightSmall", C.gold)
+		r.name:SetPoint("LEFT", 4, 0)
+		local function Get(k)
+			return function()
+				local e = AF.Adv().stats[r.code]
+				return type(e) == "table" and e[k] or 0
+			end
+		end
+		local function Put(k)
+			return function(n)
+				local e = AF.Adv().stats[r.code]
+				if type(e) == "table" then e[k] = n end
+			end
+		end
+		r.max = NumBox(r, 54, Get("max"), Put("max"))
+		r.max:SetPoint("RIGHT", -2, 0)
+		r.maxL = UI.Label(r, L.UP_ADV_MAX, "GameFontDisableSmall", C.muted)
+		r.maxL:SetPoint("RIGHT", r.max, "LEFT", -5, 0)
+		r.min = NumBox(r, 54, Get("min"), Put("min"))
+		r.min:SetPoint("RIGHT", r.maxL, "LEFT", -12, 0)
+		r.minL = UI.Label(r, L.UP_ADV_MIN, "GameFontDisableSmall", C.muted)
+		r.minL:SetPoint("RIGHT", r.min, "LEFT", -5, 0)
+		f.rows[i] = r
+		return r
+	end
+	local function Layout()
+		local a = AF.Adv()
+		local y = -48
+		local function Head(fs)
+			fs:ClearAllPoints()
+			fs:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
+			y = y - 16
+		end
+		-- atributos: chips 4 por linha
+		Head(f.hStats)
+		for i, b in ipairs(f.chips) do
+			local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", f, "TOPLEFT", 12 + col * (CW + CG), y - row * (CH + CG))
+			b.Update()
+		end
+		y = y - math.ceil(#f.chips / 4) * (CH + CG) - 4
+		local sel = {}
+		for _, code in ipairs(AF.ADV_STATS) do
+			if a.stats[code] then sel[#sel + 1] = code end
+		end
+		local two = #sel >= 2
+		f.needL:SetShown(two)
+		f.needAll:SetShown(two)
+		f.needAny:SetShown(two)
+		if two then
+			f.needL:ClearAllPoints()
+			f.needL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 5)
+			f.needAll:ClearAllPoints()
+			f.needAll:SetPoint("LEFT", f.needL, "RIGHT", 8, 0)
+			f.needAny:ClearAllPoints()
+			f.needAny:SetPoint("LEFT", f.needAll, "RIGHT", CG, 0)
+			f.needAll.Update()
+			f.needAny.Update()
+			y = y - (CH + 6)
+		end
+		for i, code in ipairs(sel) do
+			local r = Row(i)
+			r.code = code
+			r.name:SetText(AF.AdvLabel(code))
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
+			r:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+			r.min.Update()
+			r.max.Update()
+			r:Show()
+			y = y - 22
+		end
+		for i = #sel + 1, #f.rows do f.rows[i]:Hide() end
+		-- arma
+		y = y - 6
+		Head(f.hWpn)
+		f.dpsL:ClearAllPoints()
+		f.dpsL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 4)
+		f.dps:ClearAllPoints()
+		f.dps:SetPoint("LEFT", f.dpsL, "RIGHT", 6, 0)
+		f.avgL:ClearAllPoints()
+		f.avgL:SetPoint("LEFT", f.dps, "RIGHT", 18, 0)
+		f.avg:ClearAllPoints()
+		f.avg:SetPoint("LEFT", f.avgL, "RIGHT", 6, 0)
+		f.dps.Update()
+		f.avg.Update()
+		y = y - 26
+		-- leilão
+		Head(f.hAH)
+		f.pL:ClearAllPoints()
+		f.pL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 4)
+		f.pMinL:ClearAllPoints()
+		f.pMinL:SetPoint("LEFT", f.pL, "RIGHT", 8, 0)
+		f.pMin:ClearAllPoints()
+		f.pMin:SetPoint("LEFT", f.pMinL, "RIGHT", 5, 0)
+		f.pMaxL:ClearAllPoints()
+		f.pMaxL:SetPoint("LEFT", f.pMin, "RIGHT", 20, 0)
+		f.pMax:ClearAllPoints()
+		f.pMax:SetPoint("LEFT", f.pMaxL, "RIGHT", 5, 0)
+		f.pMin.Update()
+		f.pMax.Update()
+		y = y - 26
+		-- outros
+		Head(f.hOther)
+		f.set:ClearAllPoints()
+		f.set:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+		f.set.Update()
+		y = y - 24
+		f.notUp:ClearAllPoints()
+		f.notUp:SetPoint("TOPLEFT", f, "TOPLEFT", 14, y)
+		f.notUp.Update()
+		y = y - 26
+		f.sortL:ClearAllPoints()
+		f.sortL:SetPoint("TOPLEFT", f, "TOPLEFT", 16, y - 5)
+		local prev = f.sortL
+		for i, b in ipairs(f.sorts) do
+			-- "Atributos" só faz sentido com algum atributo marcado
+			local show = i < 3 or #sel > 0
+			b:SetShown(show)
+			if show then
+				b:ClearAllPoints()
+				b:SetPoint("LEFT", prev, "RIGHT", prev == f.sortL and 8 or CG, 0)
+				b.Update()
+				prev = b
+			end
+		end
+		y = y - (CH + 10)
+		f.note:ClearAllPoints()
+		f.note:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
+		local nh = f.note:GetStringHeight() or 24
+		if type(nh) ~= "number" or nh < 10 then nh = 24 end
+		y = y - nh - 12
+		f:SetHeight(-y)
+	end
+	local function Build()
+		f = CreateFrame("Frame", nil, panel)
+		f:SetFrameStrata("DIALOG")
+		f:SetWidth(FW)
+		f:SetHeight(400)
+		f:EnableMouse(true)
+		f:SetClampedToScreen(true)
+		UI.Box(f, C.gold, { 0.06, 0.05, 0.04, 0.98 })
+		UI.Shadow(f)
+		f:Hide()
+		f.rows = {}
+		local title = UI.Label(f, L.UP_ADV_T, "GameFontNormal", C.gold)
+		title:SetPoint("TOPLEFT", 12, -10)
+		local close = UI.CloseButton(f, 18)
+		close:SetPoint("TOPRIGHT", -6, -6)
+		close:SetScript("OnClick", function() f:Hide() end)
+		local clear = UI.Button(f, 70, 18, L.UP_ADV_CLEAR)
+		clear.text:SetFontObject("GameFontHighlightSmall")
+		clear:SetPoint("RIGHT", close, "LEFT", -6, 0)
+		clear:SetScript("OnClick", function()
+			AF.AdvReset()
+			Refresh()
+		end)
+		local sub = UI.Label(f, L.UP_ADV_SUB, "GameFontDisableSmall", C.muted)
+		sub:SetPoint("TOPLEFT", 12, -29)
+		local function Head(text) return UI.Label(f, text, "GameFontNormalSmall", C.gold) end
+		f.hStats = Head(L.UP_ADV_STATS)
+		f.chips = {}
+		for _, code in ipairs(AF.ADV_STATS) do
+			f.chips[#f.chips + 1] = Chip(f, CW, AF.AdvLabel(code),
+				function() return AF.Adv().stats[code] ~= nil end,
+				function()
+					local a = AF.Adv()
+					if a.stats[code] then a.stats[code] = nil else a.stats[code] = {} end
+					if next(a.stats) == nil and a.sort == "stat" then a.sort = "gain" end
+				end)
+		end
+		f.needL = UI.Label(f, L.UP_ADV_NEED, "GameFontHighlightSmall", C.text)
+		f.needAll = Chip(f, 92, L.UP_ADV_ALL, function() return not AF.Adv().any end, function() AF.Adv().any = false end)
+		f.needAny = Chip(f, 92, L.UP_ADV_ANY, function() return AF.Adv().any == true end, function() AF.Adv().any = true end)
+		f.hWpn = Head(L.UP_ADV_WEAPON)
+		f.dpsL = UI.Label(f, L.UP_ADV_DPS, "GameFontHighlightSmall", C.text)
+		f.dps = NumBox(f, 54, function() return AF.Adv().dps end, function(n) AF.Adv().dps = n end, true)
+		f.avgL = UI.Label(f, L.UP_ADV_AVG, "GameFontHighlightSmall", C.text)
+		f.avg = NumBox(f, 54, function() return AF.Adv().avg end, function(n) AF.Adv().avg = n end, true)
+		f.hAH = Head(L.UP_ADV_PRICE)
+		f.pL = UI.Label(f, L.UP_ADV_PRICE_L, "GameFontHighlightSmall", C.text)
+		f.pMinL = UI.Label(f, L.UP_ADV_MIN, "GameFontDisableSmall", C.muted)
+		f.pMin = NumBox(f, 58, function() return AF.Adv().pmin end, function(n) AF.Adv().pmin = n end)
+		f.pMaxL = UI.Label(f, L.UP_ADV_MAX, "GameFontDisableSmall", C.muted)
+		f.pMax = NumBox(f, 58, function() return AF.Adv().pmax end, function(n) AF.Adv().pmax = n end)
+		for _, b in ipairs({ f.pMin, f.pMax }) do
+			local coin = b:CreateTexture(nil, "OVERLAY")
+			coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+			coin:SetSize(11, 11)
+			coin:SetPoint("LEFT", b, "RIGHT", 3, 0)
+		end
+		f.hOther = Head(L.UP_ADV_OTHER)
+		f.set = UI.Check(f, L.UP_ADV_SET, function() return AF.Adv().set end, function(v)
+			AF.Adv().set = v and true or false
+			Refresh()
+		end)
+		f.notUp = UI.Check(f, L.UP_ADV_NOTUP, function() return AF.Adv().notUp end, function(v)
+			AF.Adv().notUp = v and true or false
+			Refresh()
+		end)
+		f.set:SetWidth(FW - 28)
+		f.notUp:SetWidth(FW - 28)
+		f.sortL = UI.Label(f, L.UP_ADV_SORT, "GameFontHighlightSmall", C.text)
+		f.sorts = {}
+		for _, o in ipairs({ { "gain", L.UP_ADV_S_GAIN }, { "price", L.UP_ADV_S_PRICE }, { "stat", L.UP_ADV_S_STAT } }) do
+			local key = o[1]
+			f.sorts[#f.sorts + 1] = Chip(f, 80, o[2], function() return AF.Adv().sort == key end, function() AF.Adv().sort = key end)
+		end
+		f.note = UI.Label(f, L.UP_ADV_NOTE, "GameFontDisableSmall", C.muted)
+		f.note:SetWidth(FW - 24)
+		f.note:SetJustifyH("LEFT")
+		f.Layout = Layout
+	end
+	function M.AdvToggle(btn)
+		if not panel then return end
+		if not f then Build() end
+		if f:IsShown() then
+			f:Hide()
+			return
+		end
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -4)
+		f:SetFrameLevel((panel:GetFrameLevel() or 1) + 50)
+		f:Show()
+		Layout()
+	end
+	function M.AdvHide() if f then f:Hide() end end
+	function M.AdvSummaryText() return AF.AdvSummary(AF.Adv()) end
 end
 
 local function CreatePanel()
@@ -3545,6 +4225,24 @@ local function CreatePanel()
 	panel.sum:SetPoint("TOPLEFT", PAD + 2, -82)
 	panel.sum:SetPoint("RIGHT", -PAD, 0)
 	panel.sum:SetWordWrap(false)
+	-- Filtro avançado: botão no começo da linha do resumo (abre o cartão por cima da lista)
+	local advBtn = UI.Button(panel, 60, 18, L.UP_ADV)
+	advBtn.text:SetFontObject("GameFontHighlightSmall")
+	advBtn:SetPoint("TOPLEFT", PAD, -80)
+	advBtn:SetScript("OnClick", function(self) M.AdvToggle(self) end)
+	advBtn:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.UP_ADV_T, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.UP_ADV_TT, 0.9, 0.9, 0.9, true)
+		local s = M.AdvSummaryText()
+		if s ~= "" then
+			GameTooltip:AddLine(" ")
+			GameTooltip:AddLine(s, 1, 0.82, 0.4, true)
+		end
+		GameTooltip:Show()
+	end)
+	advBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	panel.advBtn = advBtn
 	-- "atributos ›": abre, embaixo do resumo, o ganho de cada atributo um por linha
 	local more = CreateFrame("Button", nil, panel)
 	more:SetHeight(16)
@@ -3931,6 +4629,7 @@ local function CreatePanel()
 			if D().view == "hunt" then M.Paint(true) end
 		end
 	end)
+	panel:HookScript("OnHide", function() if M.AdvHide then M.AdvHide() end end)
 	return panel
 end
 M.CreatePanel = CreatePanel
