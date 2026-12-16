@@ -687,7 +687,7 @@ local ptBR = {
 	UF_XP_NOREST = "Sem bônus de descanso. Descanse numa estalagem ou cidade para ganhar.", UF_EDITMODE = "Modo de Edição",
 	UF_HOLES_TT = "O que fica no lugar das barras de você e do alvo do Modelo ligado:\nEsconder: o espaço fica vazio.\nManter: as barras do Modelo continuam, junto com este estilo.\nEfeitos no lugar: os buffs e debuffs do alvo (e os seus, com \"No quadro\") vão para esse espaço. Só nos Modelos de barras (Tático).\nNo Modelo Esfera Dividida, fora do \"Manter\", a sua esfera vira um globo de XP: roxo; azul com o bônus de descanso, e a parte azul-escura mostra até onde o descanso vai. Some no nível máximo.",
 	UF_LATER = "Muda quando o combate acabar.",
-	UF_MV_HP = "Esfera de vida", UF_MV_MP = "Esfera de recurso", UF_MV_ME = "Seu quadro", UF_MV_TG = "Quadro do alvo",
+	UF_MV_HP = "Esfera de vida", UF_MV_MP = "Esfera de recurso", UF_MV_ME = "Seu quadro", UF_MV_TG = "Quadro do alvo", UF_MV_FO = "Quadro do foco",
 	-- Quadros de grupo da Engenhoca
 	PARTY_TAB = "Quadros de grupo", PARTY_SUB = "Você e mais 4", PARTY_SHORT = "Grupo",
 	PARTY_DESC = "Quadros de grupo próprios, no estilo HealBot: barras lado a lado no meio da tela, com os seus cliques de cura. Só grupo de 5 (raide fica com o jogo).",
@@ -2148,7 +2148,7 @@ local enUS = {
 	UF_XP_NOREST = "No rested bonus. Log out in an inn or city to build it.", UF_EDITMODE = "Edit Mode",
 	UF_HOLES_TT = "What goes where the layout's you and target bars were:\nHide: the space stays empty.\nKeep: the layout's bars stay, together with this style.\nAuras there: the target's buffs and debuffs (and yours, with \"On the frame\") move into that space. Only on bar layouts (Tactical).\nOn the Split Orb layout, unless \"Keep\" is on, your orb becomes an XP globe: purple; blue with the rested bonus, and the dark blue part shows how far the rest goes. Hidden at max level.",
 	UF_LATER = "Changes when combat ends.",
-	UF_MV_HP = "Health orb", UF_MV_MP = "Resource orb", UF_MV_ME = "Your frame", UF_MV_TG = "Target frame",
+	UF_MV_HP = "Health orb", UF_MV_MP = "Resource orb", UF_MV_ME = "Your frame", UF_MV_TG = "Target frame", UF_MV_FO = "Focus frame",
 	-- Engenhoca party frames
 	PARTY_TAB = "Party frames", PARTY_SUB = "You and 4 more", PARTY_SHORT = "Party",
 	PARTY_DESC = "Engenhoca's own party frames, HealBot style: bars side by side in the middle of the screen, with your heal clicks. 5-player party only (raid stays with the game).",
@@ -3952,7 +3952,7 @@ local esES = {
 	UF_XP_NOREST = "Sin bonificación de descanso. Desconéctate en una posada o ciudad para acumularla.", UF_EDITMODE = "Modo de edición",
 	UF_HOLES_TT = "Qué va en el lugar de tus barras y las del objetivo del diseño activo:\nOcultar: el espacio queda vacío.\nMantener: las barras del diseño siguen, junto con este estilo.\nEfectos ahí: los beneficios y perjuicios del objetivo (y los tuyos, con \"En el marco\") pasan a ese espacio. Solo en diseños de barras (Táctico).\nEn el diseño Esfera Dividida, salvo con \"Mantener\", tu esfera pasa a ser un globo de XP: morado; azul con la bonificación de descanso, y la parte azul oscura muestra hasta dónde llega el descanso. Se oculta al nivel máximo.",
 	UF_LATER = "Cambia cuando termine el combate.",
-	UF_MV_HP = "Esfera de vida", UF_MV_MP = "Esfera de recurso", UF_MV_ME = "Tu marco", UF_MV_TG = "Marco del objetivo",
+	UF_MV_HP = "Esfera de vida", UF_MV_MP = "Esfera de recurso", UF_MV_ME = "Tu marco", UF_MV_TG = "Marco del objetivo", UF_MV_FO = "Marco del foco",
 	PARTY_TAB = "Marcos de grupo",
 	PARTY_SUB = "Tú y 4 más",
 	PARTY_SHORT = "Grupo",

@@ -2311,6 +2311,94 @@ function OB.ThemeName()
 	return t and L[t.label] or ""
 end
 
+-- cura chegando (a sua e a de todos) logo acima do nível da vida, como nos quadros
+-- de grupo: um líquido verde-claro que começa onde a vida termina. O jogo diz os
+-- números (mesmo secretos: vão direto para a barra). maskFile = recorte da esfera
+do
+	local INC_MINE = { 0.45, 1, 0.55, 0.85 }
+	local INC_ALL = { 0.20, 0.65, 0.30, 0.55 }
+	local function Build(bar, maskFile)
+		local fill = bar:GetStatusBarTexture()
+		if not fill then return nil end
+		local vert = bar.GetOrientation and bar:GetOrientation() == "VERTICAL"
+		local rev = bar.GetReverseFill and bar:GetReverseFill()
+		local clip = CreateFrame("Frame", nil, bar)
+		clip:SetAllPoints(bar)
+		clip:SetClipsChildren(true)
+		clip:SetFrameLevel(bar:GetFrameLevel())
+		if clip.EnableMouse then clip:EnableMouse(false) end
+		local tex = maskFile and (MEDIA .. "orb_swirl") or "Interface\\Buttons\\WHITE8X8"
+		local function One(col)
+			local s = CreateFrame("StatusBar", nil, clip)
+			s:SetStatusBarTexture(tex)
+			s:SetStatusBarColor(col[1], col[2], col[3], col[4])
+			s:SetMinMaxValues(0, 1)
+			s:SetValue(0)
+			s:SetFrameLevel(bar:GetFrameLevel())
+			if s.EnableMouse then s:EnableMouse(false) end
+			if vert then
+				s:SetOrientation("VERTICAL")
+				s:SetPoint("BOTTOMLEFT", fill, "TOPLEFT", 0, 0)
+				s:SetPoint("BOTTOMRIGHT", fill, "TOPRIGHT", 0, 0)
+			elseif rev then
+				s:SetReverseFill(true)
+				s:SetPoint("TOPRIGHT", fill, "TOPLEFT", 0, 0)
+				s:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT", 0, 0)
+			else
+				s:SetPoint("TOPLEFT", fill, "TOPRIGHT", 0, 0)
+				s:SetPoint("BOTTOMLEFT", fill, "BOTTOMRIGHT", 0, 0)
+			end
+			if maskFile then
+				local m = s:CreateMaskTexture()
+				m:SetTexture(maskFile, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				m:SetAllPoints(bar)
+				local t = s:GetStatusBarTexture()
+				if t and t.AddMaskTexture then pcall(t.AddMaskTexture, t, m) end
+			end
+			return s
+		end
+		local inc = { all = One(INC_ALL), mine = One(INC_MINE), vert = vert }
+		local function Size()
+			local w, h = bar:GetWidth(), bar:GetHeight()
+			for _, s in ipairs({ inc.all, inc.mine }) do
+				if vert then
+					if type(h) == "number" and h > 0 then s:SetHeight(h) end
+				elseif type(w) == "number" and w > 0 then
+					s:SetWidth(w)
+				end
+			end
+		end
+		Size()
+		bar:HookScript("OnSizeChanged", Size)
+		return inc
+	end
+	function OB.PaintIncoming(bar, unit, maskFile)
+		if not bar then return end
+		local fn = rawget(_G, "UnitGetIncomingHeals")
+		if not fn and not bar.engInc then return end
+		if not bar.engInc then bar.engInc = Build(bar, maskFile) or false end
+		local inc = bar.engInc
+		if not inc then return end
+		local okD, dead = pcall(UnitIsDeadOrGhost, unit)
+		local okE, exists = pcall(UnitExists, unit)
+		local off = not fn or (okD and not IsSecret(dead) and dead == true)
+			or (okE and not IsSecret(exists) and exists ~= true)
+		if off then
+			inc.all:SetValue(0)
+			inc.mine:SetValue(0)
+			return
+		end
+		local okM, max = pcall(UnitHealthMax, unit)
+		local okA, all = pcall(fn, unit)
+		local okP, mine = pcall(fn, unit, "player")
+		for _, s in ipairs({ inc.all, inc.mine }) do
+			if okM then pcall(s.SetMinMaxValues, s, 0, max) end
+		end
+		if not pcall(inc.all.SetValue, inc.all, okA and all or 0) then inc.all:SetValue(0) end
+		if not pcall(inc.mine.SetValue, inc.mine, okP and mine or 0) then inc.mine:SetValue(0) end
+	end
+end
+
 -- peças dos modelos que o "Estilo dos quadros" (Quadros.lua) também usa
 OB.Kit = {
 	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb,
@@ -2352,6 +2440,7 @@ local function UpdateHealth()
 			pcall(o.bar.SetValue, o.bar, cur)
 		end
 		TintChamber(o.ch, r, g, b)
+		OB.PaintIncoming(o.bar, "player", MEDIA .. "orb_mask")
 		FormatDualText(o.valText, o.pctText, tm, okH, cur, okM, max, UnitHealthPercent and HealthPctFn or nil)
 		if o.es then
 			local showES = false
@@ -2368,6 +2457,7 @@ local function UpdateHealth()
 			pcall(o.hpCh.bar.SetValue, o.hpCh.bar, cur)
 		end
 		TintChamber(o.hpCh, r, g, b)
+		OB.PaintIncoming(o.hpCh.bar, "player", MEDIA .. "orb_mask_left")
 		FormatDualText(o.hpVal, o.hpPct, tm, okH, cur, okM, max, UnitHealthPercent and HealthPctFn or nil)
 	elseif (th == "souls" or th == "pad_horizon") and ui.souls then
 		local s = ui.souls
@@ -2390,6 +2480,7 @@ local function UpdateHealth()
 			end
 		end
 		s.hpBar:SetStatusBarColor(r, g, b)
+		OB.PaintIncoming(s.hpBar, "player")
 		FormatSingleText(s.hpTxt, tm, okH, cur, okM, max, UnitHealthPercent and HealthPctFn or nil)
 	elseif (th == "tactical" or (th == "pad_ffxiv" and HasGamepadBar())) and ui.tactical then
 		local me = ui.tactical.me
@@ -2398,6 +2489,7 @@ local function UpdateHealth()
 			pcall(me.hp.SetValue, me.hp, cur)
 		end
 		me.hp:SetStatusBarColor(r, g, b)
+		OB.PaintIncoming(me.hp, "player")
 		FormatSingleText(me.hpTxt, tm, okH, cur, okM, max, UnitHealthPercent and HealthPctFn or nil)
 	elseif th == "pad_ffxiv" and ui.padCross then
 		local me = ui.padCross.core
@@ -2406,6 +2498,7 @@ local function UpdateHealth()
 			pcall(me.hp.SetValue, me.hp, cur)
 		end
 		me.hp:SetStatusBarColor(r, g, b)
+		OB.PaintIncoming(me.hp, "player")
 		FormatSingleText(me.hpTxt, tm, okH, cur, okM, max, UnitHealthPercent and HealthPctFn or nil)
 	end
 end
@@ -3792,7 +3885,7 @@ do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER",
-		"UNIT_DISPLAYPOWER", "UNIT_ABSORB_AMOUNT_CHANGED" }) do
+		"UNIT_DISPLAYPOWER", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_HEAL_PREDICTION" }) do
 		if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, e, "player")) then
 			pcall(ev.RegisterEvent, ev, e)
 		end
@@ -3884,7 +3977,7 @@ do
 			return
 		end
 		if IsSecret(unit) or (unit and unit ~= "player") then return end
-		if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" or event == "UNIT_ABSORB_AMOUNT_CHANGED" then
+		if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" or event == "UNIT_ABSORB_AMOUNT_CHANGED" or event == "UNIT_HEAL_PREDICTION" then
 			UpdateHealth()
 		elseif event == "UNIT_POWER_UPDATE" and not IsSecret(powerToken) and powerToken == "COMBO_POINTS" then
 			UpdateCombos()

@@ -1123,7 +1123,7 @@ local function BuildOrbs()
 	mpW:SetFrameLevel(oh:GetFrameLevel() + 10)
 	local om = FullOrb(mpW, 62, MEDIA .. "orb_ring", false)
 	S.me[#S.me + 1] = {
-		hp = oh.bar, trail = oh.trailCh.bar, hpVal = oh.valText, hpPct = oh.pctText,
+		hp = oh.bar, trail = oh.trailCh.bar, incMask = MEDIA .. "orb_mask", hpVal = oh.valText, hpPct = oh.pctText,
 		tintHp = function(r, g, b) k.TintChamber(oh.ch, r, g, b) end,
 		low = hp.halo.core, lowAG = hp.haloAG, orb = oh, orb2 = om,
 		comboF = oh.comboF, combos = oh.combos,
@@ -1154,7 +1154,7 @@ local function BuildOrbs()
 	name:SetWidth(200)
 	name:SetWordWrap(false)
 	S.tg[#S.tg + 1] = {
-		hp = ot.bar, trail = ot.trailCh.bar, hpVal = ot.valText, hpPct = ot.pctText,
+		hp = ot.bar, trail = ot.trailCh.bar, incMask = MEDIA .. "orb_mask", hpVal = ot.valText, hpPct = ot.pctText,
 		tintHp = function(r, g, b) k.TintChamber(ot.ch, r, g, b) end,
 		pow = op.bar, powWrap = tp, tintPow = function(r, g, b) k.TintChamber(op.ch, r, g, b) end,
 		name = name, low = tg.halo.core, lowAG = tg.haloAG, exec = true, orb = ot, orb2 = op,
@@ -1204,7 +1204,7 @@ local function BuildSplit()
 	me.haloAG = Pulse(me.halo, 0.35, 1, 0.45)
 	local o = SplitOrb(me.art, 136)
 	S.me[#S.me + 1] = {
-		hp = o.hpCh.bar, trail = o.trailCh.bar, hpVal = o.hpVal, hpPct = o.hpPct,
+		hp = o.hpCh.bar, trail = o.trailCh.bar, incMask = MEDIA .. "orb_mask_left", hpVal = o.hpVal, hpPct = o.hpPct,
 		tintHp = function(r, g, b) k.TintChamber(o.hpCh, r, g, b) end,
 		pow = o.powCh.bar, powVal = o.powVal, powPct = o.powPct,
 		tintPow = function(r, g, b) k.TintChamber(o.powCh, r, g, b) end,
@@ -1226,7 +1226,7 @@ local function BuildSplit()
 	name:SetWidth(200)
 	name:SetWordWrap(false)
 	S.tg[#S.tg + 1] = {
-		hp = ot.hpCh.bar, trail = ot.trailCh.bar, hpVal = ot.hpVal, hpPct = ot.hpPct,
+		hp = ot.hpCh.bar, trail = ot.trailCh.bar, incMask = MEDIA .. "orb_mask_left", hpVal = ot.hpVal, hpPct = ot.hpPct,
 		tintHp = function(r, g, b) k.TintChamber(ot.hpCh, r, g, b) end,
 		pow = ot.powCh.bar, powVal = ot.powVal, powPct = ot.powPct,
 		tintPow = function(r, g, b) k.TintChamber(ot.powCh, r, g, b) end,
@@ -1528,16 +1528,91 @@ end
 
 local BUILD = { orbs = BuildOrbs, split = BuildSplit, pulse = BuildPulse }
 
+-- o foco: o mesmo desenho do alvo (esfera, esfera dividida, gibi), menor (70% por
+-- padrão, muda em "Mover peças"), com a barra de lançamento embaixo. Some sem foco
+local FOCUS = {}
+do
+	local function Name(parent, anchor)
+		local name = parent:CreateFontString(nil, "OVERLAY")
+		name:SetFont(FONT, 12, "OUTLINE")
+		name:SetPoint("BOTTOM", anchor, "TOP", 0, 4)
+		name:SetWidth(200)
+		name:SetWordWrap(false)
+		return name
+	end
+	function FOCUS.orbs(S)
+		local k = K()
+		local fo = UnitButton("EngenhocaUFOrbFocus", "focus", 124, 124)
+		ClickArea(fo, 0.62)
+		fo.halo = Halo(fo.art, 124, { 1, 0.5, 0.05 })
+		fo.haloAG = Pulse(fo.halo, 0.3, 1, 0.35)
+		local of = FullOrb(fo.art, 124, MEDIA .. "orb_ring", false, "focus")
+		S.fo = { {
+			hp = of.bar, trail = of.trailCh.bar, incMask = MEDIA .. "orb_mask", hpVal = of.valText, hpPct = of.pctText,
+			tintHp = function(r, g, b) k.TintChamber(of.ch, r, g, b) end,
+			name = Name(fo.art, fo), low = fo.halo.core, lowAG = fo.haloAG, exec = true, orb = of,
+		} }
+		S.pieces.fo = fo
+		S.castFo = BuildCast(fo, "focus", 160, 14)
+		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -8)
+		local r = S.Restyle
+		S.Restyle = function() r(); of.Restyle() end
+	end
+	function FOCUS.split(S)
+		local k = K()
+		local fo = UnitButton("EngenhocaUFSplitFocus", "focus", 136, 136)
+		ClickArea(fo, 0.62)
+		fo.halo = Halo(fo.art, 136, { 1, 0.5, 0.05 })
+		fo.haloAG = Pulse(fo.halo, 0.3, 1, 0.35)
+		local of = SplitOrb(fo.art, 136, "focus")
+		S.fo = { {
+			hp = of.hpCh.bar, trail = of.trailCh.bar, incMask = MEDIA .. "orb_mask_left", hpVal = of.hpVal, hpPct = of.hpPct,
+			tintHp = function(r, g, b) k.TintChamber(of.hpCh, r, g, b) end,
+			pow = of.powCh.bar, powVal = of.powVal, powPct = of.powPct,
+			tintPow = function(r, g, b) k.TintChamber(of.powCh, r, g, b) end,
+			name = Name(fo.art, fo), low = fo.halo.core, lowAG = fo.haloAG, exec = true, orb = of,
+		} }
+		of.comboF:Hide()
+		S.pieces.fo = fo
+		S.castFo = BuildCast(fo, "focus", 170, 14)
+		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -8)
+		local r = S.Restyle
+		S.Restyle = function() r(); of.Restyle(); of.comboF:Hide() end
+	end
+	function FOCUS.pulse(S)
+		local fo = ComicFrame("EngenhocaUFPulseFocus", "focus", true)
+		S.fo = { {
+			hp = fo.hp.bar, trail = fo.hp.trail, hpVal = fo.val, hpPct = fo.tag.text,
+			tintHp = function(r, g, b) fo.hp.bar:SetStatusBarColor(r, g, b) end,
+			pow = fo.pw.bar, powWrap = fo.pw, powText = fo.powText,
+			tintPow = function(r, g, b) fo.pw.bar:SetStatusBarColor(r, g, b) end,
+			name = fo.name, port = fo.port, ring = fo.ring, low = fo.lowG, lowAG = fo.lowAG, exec = true,
+		} }
+		S.pieces.fo = fo
+		S.castFo = BuildCast(fo, "focus", BAR_W + 10, 14, true)
+		S.castFo:SetPoint("TOPLEFT", fo, "BOTTOMLEFT", 2, -10)
+		local r = S.Restyle
+		S.Restyle = function()
+			r()
+			local m = TextMode()
+			fo.tag:SetShown(m == "both" or m == "pct")
+		end
+	end
+end
+
 ------------------------------------------------------------------------
 -- Atualizar
 ------------------------------------------------------------------------
+local SIDE = { player = "me", target = "tg", focus = "fo" }
 local PCT = {
 	player = function(c) return UnitHealthPercent("player", true, c) end,
+	focus = function(c) return UnitHealthPercent("focus", true, c) end,
 	target = function(c) return UnitHealthPercent("target", true, c) end,
 }
 local PPCT = {
 	player = function(c) return UnitPowerPercent("player", nil, true, c) end,
 	target = function(c) return UnitPowerPercent("target", nil, true, c) end,
+	focus = function(c) return UnitPowerPercent("focus", nil, true, c) end,
 }
 
 local function Cur()
@@ -1545,22 +1620,35 @@ local function Cur()
 	return s ~= "game" and styles[s] or nil
 end
 
+-- cor da vida do foco (como a do alvo: amigo verde, neutro amarelo, inimigo vermelho)
+local function FocusColor()
+	local okA, atk = pcall(UnitCanAttack, "player", "focus")
+	if okA and not IsSecret(atk) and not atk then return 0.22, 0.78, 0.30 end
+	local okR, react = pcall(UnitReaction, "focus", "player")
+	if okR and not IsSecret(react) and react == 4 then return 0.92, 0.76, 0.18 end
+	return 0.84, 0.16, 0.14
+end
+
 local function UpdateHealth(unit, instant)
 	local S = Cur()
-	local list = S and S[unit == "player" and "me" or "tg"]
+	local list = S and SIDE[unit] and S[SIDE[unit]]
 	if not list then return end
-	if unit == "target" and not (UnitExists and UnitExists("target")) then return end
+	if unit ~= "player" and not (UnitExists and UnitExists(unit)) then return end
 	local k = K()
 	local okH, cur = pcall(UnitHealth, unit)
 	local okM, max = pcall(UnitHealthMax, unit)
 	local r, g, b
-	if unit == "player" then r, g, b = S.hpColor() else r, g, b = (S.tgColor or k.TargetColor)() end
+	if unit == "player" then r, g, b = S.hpColor()
+	elseif unit == "focus" and not S.tgColor then r, g, b = FocusColor()
+	else r, g, b = (S.tgColor or k.TargetColor)() end
 	local tm = TextMode()
 	local pf = UnitHealthPercent and PCT[unit] or nil
 	for _, w in ipairs(list) do
 		if w.hp then
 			if okH and okM then SetBar(w.hp, w.trail, cur, max, instant) end
 			if w.tintHp then w.tintHp(r, g, b) end
+			-- cura chegando: líquido verde-claro acima da vida (como nos quadros de grupo)
+			if NS.Orbs and NS.Orbs.PaintIncoming then pcall(NS.Orbs.PaintIncoming, w.hp, unit, w.incMask) end
 			if w.hpVal and w.hpPct then k.FormatDualText(w.hpVal, w.hpPct, tm, okH, cur, okM, max, pf)
 			elseif w.hpText then k.FormatSingleText(w.hpText, tm, okH, cur, okM, max, pf) end
 			if w.low then
@@ -1573,9 +1661,9 @@ end
 
 local function UpdatePower(unit)
 	local S = Cur()
-	local list = S and S[unit == "player" and "me" or "tg"]
+	local list = S and SIDE[unit] and S[SIDE[unit]]
 	if not list then return end
-	if unit == "target" and not (UnitExists and UnitExists("target")) then return end
+	if unit ~= "player" and not (UnitExists and UnitExists(unit)) then return end
 	local k = K()
 	local ok1, cur = pcall(UnitPower, unit)
 	local ok2, max = pcall(UnitPowerMax, unit)
@@ -1634,7 +1722,7 @@ end
 
 local function UpdateInfo(unit)
 	local S = Cur()
-	local list = S and S[unit == "player" and "me" or "tg"]
+	local list = S and SIDE[unit] and S[SIDE[unit]]
 	if not list then return end
 	local tint = K() and K().TintRing
 	for _, w in ipairs(list) do
@@ -1668,7 +1756,7 @@ end
 
 local function UpdatePortrait(unit)
 	local S = Cur()
-	local list = S and S[unit == "player" and "me" or "tg"]
+	local list = S and SIDE[unit] and S[SIDE[unit]]
 	if not (list and SetPortraitTexture) then return end
 	for _, w in ipairs(list) do
 		if w.port then pcall(SetPortraitTexture, w.port, unit) end
@@ -1709,7 +1797,10 @@ local function UpdateRaid()
 end
 
 local function CastShown(S, unit)
-	return S and (unit == "player" and S.castMe or S.castTg) or nil
+	if not S then return nil end
+	if unit == "player" then return S.castMe end
+	if unit == "focus" then return S.castFo end
+	return S.castTg
 end
 
 local function UpdateTarget()
@@ -1744,11 +1835,36 @@ local function UpdateTarget()
 	end
 end
 
+local function UpdateFocus()
+	local S = Cur()
+	if not (S and S.fo) then return end
+	if not (UnitExists and UnitExists("focus")) then
+		local cb = S.castFo
+		if cb then
+			cb.casting = false
+			cb:SetScript("OnUpdate", nil)
+			cb:Hide()
+		end
+		return
+	end
+	UpdateHealth("focus", true)
+	UpdatePower("focus")
+	UpdateInfo("focus")
+	UpdatePortrait("focus")
+	local cb = S.castFo
+	if cb then CastStart(cb) end
+	local fo = S.pieces.fo
+	if fo and fo.popAG and AnimOn() then
+		fo.popAG:Stop()
+		fo.popAG:Play()
+	end
+end
+
 -- animações que ficam rodando: líquido (nas esferas), avisos (só pulsam se acesos)
 local function Anims(S, on, inC)
 	local anim = on and AnimOn()
 	if inC == nil then inC = UnitAffectingCombat and UnitAffectingCombat("player") and true or false end
-	for _, side in ipairs({ S.me, S.tg }) do
+	for _, side in ipairs({ S.me, S.tg, S.fo or {} }) do
 		for _, w in ipairs(side) do
 			if w.lowAG then Play(w.lowAG, on and D().alert ~= false) end
 		end
@@ -1759,7 +1875,7 @@ local function Anims(S, on, inC)
 		Play(S.combat[2], anim and inC and true or false)
 	end
 	if not on then
-		for _, cb in ipairs({ S.castMe, S.castTg }) do
+		for _, cb in ipairs({ S.castMe, S.castTg, S.castFo or false }) do
 			if cb then
 				cb:SetScript("OnUpdate", nil)
 				cb.casting = false
@@ -1825,6 +1941,7 @@ local function RefreshAll()
 	UpdateInfo("player")
 	UpdatePortrait("player")
 	UpdateTarget()
+	UpdateFocus()
 	local cb = CastShown(S, "player")
 	if cb then CastStart(cb) end
 end
@@ -1833,9 +1950,9 @@ end
 -- Lugar, mostrar / esconder, os quadros do jogo
 ------------------------------------------------------------------------
 local DEFAULT_POS = {
-	orbs = { hp = { -280, -190 }, tg = { 280, -190 } },
-	split = { me = { -270, -190 }, tg = { 270, -190 } },
-	pulse = { me = { -260, -210 }, tg = { 260, -210 } },
+	orbs = { hp = { -280, -190 }, tg = { 280, -190 }, fo = { 430, -60 } },
+	split = { me = { -270, -190 }, tg = { 270, -190 }, fo = { 430, -60 } },
+	pulse = { me = { -260, -210 }, tg = { 260, -210 }, fo = { 300, -120 } },
 }
 local function Pos(st, key)
 	local t = NS.db and D().pos
@@ -1851,14 +1968,14 @@ local function Scale() return math.max(0.6, math.min(1.6, (tonumber(NS.db and D(
 local function PSize(st, key, part)
 	local t = NS.db and D().psize
 	local v = type(t) == "table" and type(t[st]) == "table" and type(t[st][key]) == "table" and tonumber(t[st][key][part])
-	return v and math.max(60, math.min(180, v)) or 100
+	return v and math.max(60, math.min(180, v)) or (key == "fo" and 70 or 100)
 end
 local function SetPSize(st, key, part, v)
 	if type(D().psize) ~= "table" then D().psize = {} end
 	local t = D().psize
 	if type(t[st]) ~= "table" then t[st] = {} end
 	if type(t[st][key]) ~= "table" then t[st][key] = {} end
-	t[st][key][part] = (v ~= 100) and v or nil
+	t[st][key][part] = (v ~= (key == "fo" and 70 or 100)) and v or nil
 end
 
 -- a peça está no lugar padrão (você não a moveu)?
@@ -1917,6 +2034,11 @@ local function GameFrames(hide)
 		if tf and not moved[tf] then
 			moved[tf] = tf:GetParent() or UIParent
 			pcall(tf.SetParent, tf, hiddenParent)
+		end
+		local ff = rawget(_G, "FocusFrame")
+		if ff and not moved[ff] then
+			moved[ff] = ff:GetParent() or UIParent
+			pcall(ff.SetParent, ff, hiddenParent)
 		end
 	else
 		for f, p in pairs(moved) do
@@ -2136,7 +2258,7 @@ end
 
 local driver, pending
 local UNIT_EVENTS = {
-	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
+	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_HEAL_PREDICTION", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
 	"UNIT_LEVEL", "UNIT_NAME_UPDATE", "UNIT_FACTION", "UNIT_PORTRAIT_UPDATE", "UNIT_CLASSIFICATION_CHANGED",
 	"UNIT_THREAT_SITUATION_UPDATE",
 	"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
@@ -2153,7 +2275,7 @@ local CAST_END = {
 }
 
 local function OnEvent(_, ev, unit, arg2)
-	if ev == "UNIT_HEALTH" or ev == "UNIT_MAXHEALTH" then
+	if ev == "UNIT_HEALTH" or ev == "UNIT_MAXHEALTH" or ev == "UNIT_HEAL_PREDICTION" then
 		UpdateHealth(unit, ev == "UNIT_MAXHEALTH")
 	elseif ev == "UNIT_POWER_FREQUENT" then
 		if unit == "player" and not IsSecret(arg2) and arg2 == "COMBO_POINTS" then UpdateCombos() else UpdatePower(unit) end
@@ -2175,6 +2297,8 @@ local function OnEvent(_, ev, unit, arg2)
 		UpdateHealth("player", true)
 	elseif ev == "PLAYER_TARGET_CHANGED" then
 		UpdateTarget()
+	elseif ev == "PLAYER_FOCUS_CHANGED" then
+		UpdateFocus()
 	elseif ev == "PLAYER_REGEN_DISABLED" or ev == "PLAYER_REGEN_ENABLED" then
 		local S = Cur()
 		if S then Anims(S, true, ev == "PLAYER_REGEN_DISABLED") end
@@ -2191,18 +2315,28 @@ local function OnEvent(_, ev, unit, arg2)
 	end
 end
 
+local focusDriver
 local function Events(on)
 	if not driver then
 		if not on then return end
 		driver = CreateFrame("Frame")
 		driver:SetScript("OnEvent", OnEvent)
+		-- (o jogo aceita só 2 unidades por quadro: o foco escuta num outro)
+		focusDriver = CreateFrame("Frame")
+		focusDriver:SetScript("OnEvent", OnEvent)
 	end
 	driver:UnregisterAllEvents()
+	focusDriver:UnregisterAllEvents()
 	if not on then return end
+	local plain = false
 	for _, e in ipairs(UNIT_EVENTS) do
-		if not pcall(driver.RegisterUnitEvent, driver, e, "player", "target") then pcall(driver.RegisterEvent, driver, e) end
+		if not pcall(driver.RegisterUnitEvent, driver, e, "player", "target") then
+			plain = true
+			pcall(driver.RegisterEvent, driver, e)
+		end
+		if not plain then pcall(focusDriver.RegisterUnitEvent, focusDriver, e, "focus") end
 	end
-	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD",
+	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD",
 		"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
 		driver:RegisterEvent(e)
 	end
@@ -2211,7 +2345,7 @@ end
 local function ShowStyle(S, on)
 	if not on then AurasOff(S) end
 	for key, b in pairs(S.pieces) do
-		if b.unit == "target" then
+		if b.unit ~= "player" then
 			if on then
 				if RegisterUnitWatch then RegisterUnitWatch(b) else b:Show() end
 			else
@@ -2251,6 +2385,7 @@ function UF.Apply()
 		local S = styles[st]
 		if not S then
 			S = BUILD[st]()
+			if FOCUS[st] then FOCUS[st](S) end
 			styles[st] = S
 		end
 		root:SetScale(Scale())
@@ -2315,6 +2450,7 @@ do
 			{ "orbs", "hp", "UF_MV_ME", 41 }, { "orbs", "tg", "UF_MV_TG", 43 },
 			{ "split", "me", "UF_MV_ME", 41 }, { "split", "tg", "UF_MV_TG", 43 },
 			{ "pulse", "me", "UF_MV_ME", 41 }, { "pulse", "tg", "UF_MV_TG", 43 },
+			{ "orbs", "fo", "UF_MV_FO", 44 }, { "split", "fo", "UF_MV_FO", 44 }, { "pulse", "fo", "UF_MV_FO", 44 },
 		}) do
 			local st, key = e[1], e[2]
 			M.Register({
