@@ -4,6 +4,8 @@
 
 - Upgrades: new **Weapons** button with only the choices your class can use: Auto, Two-handed, 1-hand + shield, 1-hand + off-hand (held items like orbs and tomes, for casters and healers) and Dual wield. Each hand compares with what you already have of that kind (worn or in your bags), even while you hold a two-handed weapon, and the summary takes out the two-hander or the off-hand piece you'd swap. Classes with a single way to hold weapons don't see the button. Works in the Auction House tab, the character window and the item tooltip.
 - Upgrades: a Shaman only gets one-handed weapons suggested for the off-hand when they actually know Dual Wield (or already hold a weapon there); picking Enhancement/Strength no longer assumes it.
+- Upgrades: school damage on items ("+64 Nature damage") now counts for casters, weighted by how much your class uses that school (Shaman: Nature, Warlock: Shadow/Fire, Mage: by talent tree...). The stats panel shows each school on its own line.
+- Upgrades: items restricted to another class ("Classes: Mage") are no longer suggested or shown as an upgrade.
 
 ## 1.0.14
 

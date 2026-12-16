@@ -209,17 +209,49 @@ local WEIGHTS = {
 -- xamã e paladino corpo a corpo também usam mana e feitiços
 local HYBRID = { SHAMAN = true, PALADIN = true }
 local HYBRID_STR = { INT = 0.3, SP = 0.3, MP5 = 0.3, SPI = 0.05 }
+-- dano de UMA escola ("aumenta o dano causado por feitiços e efeitos de Natureza"): vale o Poder
+-- mágico vezes o quanto a classe usa aquela escola (só para dano: bônus de dano não ajuda a cura)
+local SCHOOL_SHARE = {
+	SHAMAN = { SP_NAT = 1.0, SP_FIRE = 0.35, SP_FROST = 0.25 },
+	WARLOCK = { SP_SHADOW = 1.0, SP_FIRE = 0.6 },
+	PRIEST = { SP_SHADOW = 1.0, SP_HOLY = 0.4 },
+	DRUID = { SP_NAT = 1.0, SP_ARCANE = 0.8 },
+	PALADIN = { SP_HOLY = 1.0 },
+	DEATHKNIGHT = { SP_FROST = 0.6, SP_SHADOW = 0.6 },
+	MAGE = { SP_ARCANE = 0.7, SP_FIRE = 0.7, SP_FROST = 0.7 },
+}
+-- Mago: pela árvore (1 Arcano, 2 Fogo, 3 Gelo)
+local MAGE_TREE = {
+	{ SP_ARCANE = 1.0, SP_FIRE = 0.25, SP_FROST = 0.3 },
+	{ SP_FIRE = 1.0, SP_ARCANE = 0.25, SP_FROST = 0.2 },
+	{ SP_FROST = 1.0, SP_ARCANE = 0.25, SP_FIRE = 0.2 },
+}
+local function SchoolShare(class)
+	if class == "MAGE" and M.MainTree then
+		local _, idx = M.MainTree()
+		if MAGE_TREE[idx] then return MAGE_TREE[idx] end
+	end
+	return SCHOOL_SHARE[class]
+end
 local function WeightsFor(class, role)
 	local w = WEIGHTS[role] or WEIGHTS.str
-	if role ~= "str" or not HYBRID[class] then return w, role end
+	local hyb = role == "str" and HYBRID[class]
+	local share = role ~= "healer" and SchoolShare(class) or nil
+	if not hyb and not share then return w, role end
 	local t = {}
 	for k, v in pairs(w) do t[k] = v end
-	for k, v in pairs(HYBRID_STR) do t[k] = v end
-	return t, role .. "+h"
+	if hyb then for k, v in pairs(HYBRID_STR) do t[k] = v end end
+	local sp = t.SP or 0
+	if share and sp > 0 then
+		for code, f in pairs(share) do t[code] = sp * f end
+	end
+	return t, hyb and (role .. "+h") or role
 end
 
 -- nome do atributo no jogo (ITEM_MOD_..._SHORT) -> sigla; a ordem importa
 local STAT_KEYS = {
+	{ "NATURE_DAMAGE_DONE", "SP_NAT" }, { "FIRE_DAMAGE_DONE", "SP_FIRE" }, { "FROST_DAMAGE_DONE", "SP_FROST" },
+	{ "SHADOW_DAMAGE_DONE", "SP_SHADOW" }, { "ARCANE_DAMAGE_DONE", "SP_ARCANE" }, { "HOLY_DAMAGE_DONE", "SP_HOLY" },
 	{ "STRENGTH", "STR" }, { "AGILITY", "AGI" }, { "STAMINA", "STA" }, { "INTELLECT", "INT" },
 	{ "SPIRIT", "SPI" }, { "ATTACK_POWER", "AP" }, { "SPELL_HEALING", "HEAL" }, { "HEALING", "HEAL" },
 	{ "SPELL_POWER", "SP" }, { "SPELL_DAMAGE", "SP" }, { "CRIT", "CRIT" }, { "HIT_RATING", "HIT" },
@@ -351,6 +383,50 @@ local function Score(link, weights)
 	return s
 end
 M.Score = Score
+
+-- "Classes: Mago": item só de outra classe não serve (lê a dica do jogo uma vez por item)
+local classOK = {}
+local classPat
+local function ClassAllowed(link, id)
+	if not (link and id) then return true end
+	local c = classOK[id]
+	if c ~= nil then return c end
+	local TI = C_TooltipInfo
+	local fmt = rawget(_G, "ITEM_CLASSES_ALLOWED")
+	if not (TI and TI.GetHyperlink and type(fmt) == "string") then return true end
+	if not classPat then
+		local p = fmt:gsub("%%s", "\0")
+		p = p:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+		classPat = "^" .. p:gsub("%z", "(.+)") .. "$"
+	end
+	local ok, data = pcall(TI.GetHyperlink, link)
+	if not (ok and type(data) == "table" and type(data.lines) == "table" and #data.lines > 0) then return true end
+	local me, cls = UnitClass("player")
+	local mine = {}
+	if type(me) == "string" then mine[me] = true end
+	for _, t in ipairs({ rawget(_G, "LOCALIZED_CLASS_NAMES_MALE"), rawget(_G, "LOCALIZED_CLASS_NAMES_FEMALE") }) do
+		if type(t) == "table" and cls and t[cls] then mine[t[cls]] = true end
+	end
+	c = true
+	for _, ln in ipairs(data.lines) do
+		local txt = Plain(ln.leftText, "string")
+		if txt then
+			txt = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+			local list = txt:match(classPat)
+			if list then
+				c = false
+				for part in list:gmatch("[^,]+") do
+					local name = part:gsub("^%s+", ""):gsub("%s+$", "")
+					if mine[name] then c = true break end
+				end
+				break
+			end
+		end
+	end
+	classOK[id] = c
+	return c
+end
+M.ClassAllowed = ClassAllowed
 
 ------------------------------------------------------------------------
 -- Função (pela árvore de talentos do jogo, ou a escolhida)
@@ -808,7 +884,7 @@ function M.Compute(filterOverride)
 					if not (slot == 17 and twoHand) then
 						sc = sc or Score(c.link or info.link, weights)
 						local base, vs, bagLink = Base(slot, info.loc)
-						if sc > 0 and sc > base and sc - base >= minPts then
+						if sc > 0 and sc > base and sc - base >= minPts and ClassAllowed(c.link or info.link, info.id) then
 							if limit and pr and pr > limit then
 								-- acima do limite: guarda só o mais barato ("a partir de")
 								if not res.over[slot] or pr < res.over[slot] then res.over[slot] = pr end
@@ -2527,7 +2603,7 @@ local AP_AGI = { ROGUE = 1, HUNTER = 1 }
 local STAT_SECTIONS = {
 	{ L.UP_SEC_GENERAL, { "HP", "MANA" } },
 	{ L.UP_SEC_PRIMARY, { "STR", "AGI", "STA", "INT", "SPI" } },
-	{ L.UP_SEC_OFFENSE, { "AP", "SP", "HEAL", "CRIT", "HIT", "HASTE", "MASTERY", "VERS", "MP5", "DPS" } },
+	{ L.UP_SEC_OFFENSE, { "AP", "SP", "SP_NAT", "SP_FIRE", "SP_FROST", "SP_SHADOW", "SP_ARCANE", "SP_HOLY", "HEAL", "CRIT", "HIT", "HASTE", "MASTERY", "VERS", "MP5", "DPS" } },
 	{ L.UP_SEC_DEFENSE, { "ARMOR", "DEF", "DODGE", "PARRY", "BLOCK", "BLOCKV" } },
 }
 for _, sec in ipairs(STAT_SECTIONS) do NS.LocTrack(sec, { 1 }) end
@@ -2565,14 +2641,20 @@ local function Current()
 		local b, p, n = UnitAttackPower("player")
 		return (b or 0) + (p or 0) + (n or 0)
 	end)
-	Try("SP", function()
-		local best
-		for school = 2, 7 do
-			local v = GetSpellBonusDamage(school)
-			if type(v) == "number" and (not best or v > best) then best = v end
+	-- Poder mágico = a parte que vale para todas as escolas; a de uma escola só vai na linha dela
+	local sch = {}
+	for school = 2, 7 do
+		local ok, v = pcall(GetSpellBonusDamage, school)
+		if ok and type(v) == "number" and not IsSecret(v) then sch[school] = v end
+	end
+	local base
+	for _, v in pairs(sch) do if not base or v < base then base = v end end
+	if base then
+		cur.SP = base
+		for school, code in pairs({ [2] = "SP_HOLY", [3] = "SP_FIRE", [4] = "SP_NAT", [5] = "SP_FROST", [6] = "SP_SHADOW", [7] = "SP_ARCANE" }) do
+			if sch[school] then cur[code] = sch[school] - base end
 		end
-		return best
-	end)
+	end
 	Try("HEAL", function() return GetSpellBonusHealing() end)
 	Try("ARMOR", function() return select(2, UnitArmor("player")) end)
 	return cur
@@ -2898,7 +2980,7 @@ local function ComputeKey()
 	local d = D()
 	return table.concat({ panel.embedded and "ah" or "-", tostring(d.filter), tostring(d.role), tostring(d.armorMode), tostring(d.weapons), tostring(d.ahead),
 		tostring(d.perSlot), tostring(d.minTotal), tostring(d.rich), tostring(d.budget), tostring(d.spend), tostring(d.quests),
-		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or "") }, "|")
+		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or ""), tostring(select(2, MainTree())) }, "|")
 end
 function M.Paint(layoutOnly)
 	if not (panel and panel:IsShown()) then return end
@@ -4865,7 +4947,7 @@ do
 		local cf = rawget(_G, "CharacterFrame")
 		if not (cf and IsChildOf(owner, cf)) then
 			local snap = EqSnap()
-			if snap.total > 0 and CanUse(snap.class, info, snap.level, snap.role, true) then
+			if snap.total > 0 and CanUse(snap.class, info, snap.level, snap.role, true) and ClassAllowed(link or info.link, info.id) then
 				local sc = Score(link or info.link, snap.weights)
 				if sc > 0 or (info.quality or 0) >= 2 then
 					local slot = LOC_SLOTS[info.loc]
