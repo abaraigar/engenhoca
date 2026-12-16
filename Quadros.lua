@@ -34,6 +34,7 @@ NS.DEFAULTS.uf = {
 	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar); na Esfera dividida, fora do "keep", entra o globo de XP
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
+	buffMax = 12,    -- quantos buffs aparecem no quadro (os seus e os do alvo): 8 | 12 | 20 | 40 (todos)
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -784,6 +785,10 @@ end
 local function Flow(c, point, rel, relPoint, x, y, h, v, line, scale)
 	if not c then return end
 	c.flow = { point, rel, relPoint, x, y, h, v, scale or 1 }
+	if c.kind == "buff" then
+		local n = tonumber(NS.db and D().buffMax) or AU.buff.n
+		pcall(c.SetAuraGroupMaxFrameCount, c, "main", math.max(1, math.min(40, n)))
+	end
 	pcall(function()
 		c:SetScale(scale or 1)
 		c:ClearAllPoints()
@@ -821,10 +826,78 @@ do
 	end
 	local function Info()
 		if not GetWeaponEnchantInfo then return nil end
-		local ok, hasMH, mhExp, _, _, hasOH, ohExp = pcall(GetWeaponEnchantInfo)
+		local ok, hasMH, mhExp, _, mhID, hasOH, ohExp, _, ohID = pcall(GetWeaponEnchantInfo)
 		if not ok then return nil end
 		local function On(v) return not IsSecret(v) and (v == true or v == 1) end
-		return { [16] = On(hasMH) and (mhExp or 0) or nil, [17] = On(hasOH) and (ohExp or 0) or nil }
+		local function Id(v) return (type(v) == "number" and not IsSecret(v)) and v or nil end
+		return { [16] = On(hasMH) and (mhExp or 0) or nil, [17] = On(hasOH) and (ohExp or 0) or nil,
+			id = { [16] = Id(mhID), [17] = Id(ohID) } }
+	end
+	-- de qual magia é o encantamento (para o ícone e a dica): 1) o que o addon aprendeu ao
+	-- você lançar (Cooldowns.lua: magia -> encantamento); 2) o nome do encantamento na dica
+	-- da arma ("Fúria dos Ventos 3 (49 min)") batendo com o nome de uma magia que encanta
+	-- arma; 3) uma magia sua com esse nome. Sem nada (venenos, óleos): o ícone da arma
+	local IMBUES = { 8017, 8024, 8033, 8232 }
+	local cache = {}
+	local function SpellName(id)
+		if C_Spell and C_Spell.GetSpellName then
+			local ok, n = pcall(C_Spell.GetSpellName, id)
+			if ok and type(n) == "string" then return n end
+		end
+		if GetSpellInfo then
+			local ok, n = pcall(GetSpellInfo, id)
+			if ok and type(n) == "string" then return n end
+		end
+	end
+	local function SpellTex(id)
+		if C_Spell and C_Spell.GetSpellTexture then
+			local ok, t = pcall(C_Spell.GetSpellTexture, id)
+			if ok and t then return t end
+		end
+		if GetSpellTexture then
+			local ok, t = pcall(GetSpellTexture, id)
+			if ok and t then return t end
+		end
+	end
+	local function Norm(t) return (t:lower():gsub("%-", " "):gsub("%s+", " ")) end
+	local function EnchName(slot)
+		if not (C_TooltipInfo and C_TooltipInfo.GetInventoryItem) then return nil end
+		local ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", slot)
+		if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return nil end
+		for _, ln in ipairs(data.lines) do
+			local t, c = ln.leftText, ln.leftColor
+			if type(t) == "string" and not IsSecret(t) and type(c) == "table" and type(c.g) == "number" and not IsSecret(c.g)
+				and c.g > 0.85 and (c.r or 1) < 0.3 then
+				local base = t:match("^(.-)%s*%(%d+[^%(%)]*%)$")
+				if base and base ~= "" then return base end
+			end
+		end
+	end
+	local function Source(slot, enchID)
+		local key = (enchID or 0) .. ":" .. slot
+		local c = cache[key]
+		if c and (c.spell or c.at > GetTime() - 30) then return c end
+		c = { at = GetTime(), name = EnchName(slot) }
+		local learned = NS.db and type(NS.db.imbues) == "table" and NS.db.imbues or {}
+		if enchID then
+			for sp, e in pairs(learned) do
+				if e == enchID then c.spell = sp break end
+			end
+		end
+		if not c.spell and c.name then
+			local want = Norm((c.name:gsub("%s*%d+$", "")))
+			local cands = {}
+			for _, x in ipairs(IMBUES) do cands[#cands + 1] = x end
+			for sp in pairs(learned) do cands[#cands + 1] = sp end
+			for _, sp in ipairs(cands) do
+				local n = type(sp) == "number" and SpellName(sp)
+				if n and Norm(n):find(want, 1, true) then c.spell = sp break end
+			end
+			if not c.spell then c.tex = SpellTex((c.name:gsub("%s*%d+$", ""))) end
+		end
+		if c.spell then c.tex = SpellTex(c.spell) end
+		cache[key] = c
+		return c
 	end
 	-- acende / apaga e o tempo (fora de combate também arruma: só os que existem, colados)
 	function ENCH.Paint(row)
@@ -836,8 +909,14 @@ do
 			local b = row.btns[i]
 			local exp = inf[slot]
 			if exp then
-				local okT, tex = pcall(GetInventoryItemTexture, "player", slot)
-				b.icon:SetTexture(okT and tex or 134400)
+				local src = Source(slot, inf.id and inf.id[slot])
+				b.src, b.left = src, exp
+				local tex = src.tex
+				if not tex then
+					local okT, t = pcall(GetInventoryItemTexture, "player", slot)
+					tex = okT and t or 134400
+				end
+				b.icon:SetTexture(tex)
 				b.time:SetText(Left(exp))
 			end
 			b:SetAlpha(exp and 1 or 0)
@@ -874,9 +953,18 @@ do
 			b.time = b:CreateFontString(nil, "OVERLAY")
 			b.time:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
 			b.time:SetPoint("CENTER", 0, 0)
+			-- a dica: a magia do encantamento (ou o nome dele), o tempo e a arma; sem a dica
+			-- do item (ela abria a comparação com o equipado)
 			b:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-				pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", slot)
+				local src = self.src or {}
+				if not (src.spell and pcall(GameTooltip.SetSpellByID, GameTooltip, src.spell)) then
+					GameTooltip:SetText(src.name or L.UF_ENCH_T, 0.3, 1, 0.3)
+				end
+				local okL, link = pcall(GetInventoryItemLink, "player", slot)
+				if okL and type(link) == "string" then GameTooltip:AddLine(link, 1, 1, 1) end
+				local tl = Left(self.left)
+				if tl ~= "" then GameTooltip:AddLine(string.format(L.UF_ENCH_LEFT, tl), 1, 0.82, 0.2) end
 				GameTooltip:AddLine(L.UF_ENCH_TIP, 0.6, 0.6, 0.6, true)
 				GameTooltip:Show()
 			end)
@@ -2524,6 +2612,7 @@ function UF.BuildCard(body)
 	end
 	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "center", L.UF_CS_MID }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
+	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
@@ -2593,6 +2682,13 @@ function UF.BuildCard(body)
 			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rAur.Paint(MyAuras() and "frame" or "game")
 			y = y - 28
+			-- quantos buffs: só quando há buffs nossos na tela
+			local bufOn = (not game) or MyAuras()
+			rBuf:SetShown(bufOn)
+			rBuf:ClearAllPoints()
+			rBuf:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rBuf.Paint(tonumber(D().buffMax) or 12)
+			if bufOn then y = y - 28 end
 			rHole:SetShown(hud)
 			rHole:ClearAllPoints()
 			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
