@@ -34,7 +34,7 @@ NS.DEFAULTS.cooldowns = {
 	bar = {              -- barra de destaque (opcional)
 		enabled = false,
 		click = false,     -- false = só visual (o clique passa direto) | "buffs" = só os lembretes | true = usa tudo
-		when = "always",   -- "always" | "combat"
+		when = "always",   -- "always" | "combat" | "buffs" (skills só em combate, buffs sempre)
 		size = 44,
 		gap = 4,           -- espaço entre os botões
 		cdLook = "normal", -- em recarga: "normal" | "dim" (apagado) | "hide" (some)
@@ -323,6 +323,19 @@ CD.SpellIcon = SpellIcon
 -- estão na tela, na ordem deles; depois as das outras páginas da barra
 -- principal (posturas do guerreiro, formas do druida, furtividade...), que
 -- só aparecem nos botões quando você está naquela postura
+local function KnowsSpell(id)
+	if type(id) ~= "number" or IsSecret(id) then return false end
+	local tried = false
+	for _, fn in ipairs({ rawget(_G, "IsPlayerSpell"), rawget(_G, "IsSpellKnown"), C_SpellBook and C_SpellBook.IsSpellKnown }) do
+		if fn then
+			tried = true
+			local ok, v = pcall(fn, id)
+			if ok and not IsSecret(v) and v == true then return true end
+		end
+	end
+	return not tried
+end
+
 local ACTION_SLOTS = 180
 function CD.BarSpells()
 	-- (patentes do mesmo feitiço contam como uma só: fica a primeira achada,
@@ -338,6 +351,21 @@ function CD.BarSpells()
 	end
 	for _, b in ipairs(Buttons()) do Add(SpellOfSlot(ButtonSlot(b))) end
 	for slot = 1, ACTION_SLOTS do Add(SpellOfSlot(slot)) end
+	-- habilidades ligadas na aba Cliques (ex.: Contracorrente / curas de talento sem botão na barra)
+	local guid = UnitGUID and UnitGUID("player")
+	local ch = guid and not IsSecret(guid) and NS.db and NS.db.chars and NS.db.chars[guid]
+	if type(ch) == "table" then
+		for _, side in ipairs({ "help", "harm" }) do
+			local tbl = ch[side]
+			if type(tbl) == "table" then
+				for _, b in pairs(tbl) do
+					if type(b) == "table" and b.kind == "spell" and type(b.id) == "number" and KnowsSpell(b.id) then
+						Add(b.id)
+					end
+				end
+			end
+		end
+	end
 	return list
 end
 
@@ -2013,7 +2041,8 @@ driver:SetScript("OnUpdate", function(_, e)
 	acc = 0
 	-- a árvore de talentos apareceu (o jogo só diz uns instantes depois de
 	-- entrar) ou mudou: refaz a barra e os desenhos com as escolhas dela
-	local spec, _, pkey = CD.CurrentSpec and CD.CurrentSpec()
+	local spec, _, pkey
+	if CD.CurrentSpec then spec, _, pkey = CD.CurrentSpec() end
 	local skey = pkey or spec
 	if skey ~= CD.lastSpec then
 		local first = CD.lastSpec == nil and not CD.specSeen
@@ -2332,11 +2361,11 @@ local function Changed()
 end
 
 -- grupo "Combate" no menu lateral: Recargas | Procs e DoTs | Barra | Desenhos
-NS.AddGroup({ key = "combat", order = 45, title = L.GROUP_COMBAT, sub = L.GROUP_COMBAT_SUB,
+NS.AddGroup({ key = "combat", order = 20, title = L.GROUP_COMBAT, sub = L.GROUP_COMBAT_SUB,
 	icon = "Interface\\Icons\\Spell_Nature_TimeStop" })
 
 NS.AddPage({
-	key = "cooldowns", order = 45, title = L.CD_TAB, sub = L.CD_SUB, group = "combat", short = L.CD_SHORT,
+	key = "cooldowns", order = 20.1, title = L.CD_TAB, sub = L.CD_SUB, group = "combat", short = L.CD_SHORT,
 	icon = "Interface\\Icons\\Spell_Nature_TimeStop", desc = L.CD_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return D().enabled end, function(v)
@@ -2460,8 +2489,11 @@ NS.AddPage({
 					if on then n = n + 1 end
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
+				local rows = math.max(1, math.ceil(#list / perRow))
+				pick:SetHeight(math.max(190, 56 + rows * (ICON + GAP) + 48))
 				empty:SetShown(#list == 0)
-				local _, sname = CD.CurrentSpec and CD.CurrentSpec()
+				local _, sname
+				if CD.CurrentSpec then _, sname = CD.CurrentSpec() end
 				count:SetText(L.CD_COUNT:format(n) .. (sname and ("  ·  " .. sname) or ""))
 			end,
 		}
@@ -2890,7 +2922,7 @@ local function FillRow(row, r, isSug)
 end
 
 NS.AddPage({
-	key = "buffglow", order = 46, title = L.BG_TAB, sub = L.BG_SUB, group = "combat",
+	key = "buffglow", order = 20.2, title = L.BG_TAB, sub = L.BG_SUB, group = "combat",
 	icon = "Interface\\Icons\\Spell_Nature_Lightning", desc = L.BG_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return D().buffGlow end, function(v)
@@ -3279,6 +3311,16 @@ local function Visibility(state)
 	end
 end
 
+local function ButtonVisibility(b, state)
+	if not b then return end
+	if state and RegisterStateDriver then
+		RegisterStateDriver(b, "visibility", state)
+	else
+		if UnregisterStateDriver then UnregisterStateDriver(b, "visibility") end
+		if state == "hide" then b:Hide() elseif state == "show" then b:Show() end
+	end
+end
+
 -- monta a barra (fora de combate); em combate, deixa para depois
 function CD.LayoutBar()
 	if not NS.db then return end
@@ -3297,6 +3339,7 @@ function CD.LayoutBar()
 		end
 		for _, b in ipairs(barButtons) do
 			b.tioSpell, b.tioRemind = nil, nil
+			ButtonVisibility(b, nil)
 			b:Hide()
 		end
 		Map()
@@ -3308,6 +3351,7 @@ function CD.LayoutBar()
 	local R = d.remindSmall and math.max(22, math.floor(S * 0.75 + 0.5)) or S
 	local GAP = math.max(0, math.min(20, tonumber(d.gap) or BAR_GAP))
 	local pos, W, H = CD.BarGeometry(nMain, remRows, S, GAP, d.remindAt, R)
+	local splitCombat = (not unlocked) and d.when == "buffs"
 	for i, id in ipairs(list) do
 		local b = BarButton(i)
 		local sz = pos[i][3] or S
@@ -3321,17 +3365,31 @@ function CD.LayoutBar()
 		local click = d.click == true or (d.click == "buffs" and b.tioRemind == true)
 		b:EnableMouse(click)
 		b.tioMouse = click
-		b:Show()
+		if splitCombat and not b.tioRemind then
+			ButtonVisibility(b, "[combat] show; hide")
+		else
+			ButtonVisibility(b, nil)
+			b:Show()
+		end
 	end
 	for i = #list + 1, #barButtons do
 		barButtons[i].tioSpell, barButtons[i].tioRemind = nil, nil
+		ButtonVisibility(barButtons[i], nil)
 		barButtons[i]:Hide()
 	end
 	-- destravada e vazia: mostra o espaço de 4 botões para poder posicionar
 	if #list == 0 then W, H = unlocked and (4 * S + 3 * GAP) or S, S end
 	hbar:SetSize(W, H)
 	hbar:ClearAllPoints()
-	hbar:SetPoint("CENTER", UIParent, "CENTER", d.x or 0, d.y or -190)
+	local hx, hy
+	if (not unlocked) and NS.Orbs and NS.Orbs.HighlightDockPos then
+		hx, hy = NS.Orbs.HighlightDockPos()
+	end
+	if hx and hy then
+		hbar:SetPoint("BOTTOM", UIParent, "BOTTOM", hx, hy)
+	else
+		hbar:SetPoint("CENTER", UIParent, "CENTER", d.x or 0, d.y or -190)
+	end
 	if unlocked then
 		Visibility("show")
 	elseif #list == 0 then
@@ -3400,6 +3458,14 @@ function CD.TestBar()
 	if not B().enabled then
 		NS.Print(L.HB_OFF)
 		return
+	end
+	if not Locked() and B().when == "buffs" then
+		for _, b in ipairs(barButtons) do
+			if b.tioSpell then ButtonVisibility(b, nil); b:Show() end
+		end
+		if C_Timer and C_Timer.After then
+			C_Timer.After(4.2, function() if not Locked() then CD.LayoutBar() end end)
+		end
 	end
 	CD.Test()
 	CD.AuraTest()
@@ -3575,7 +3641,7 @@ end
 -- Aba Barra de destaque
 ------------------------------------------------------------------------
 NS.AddPage({
-	key = "hbar", order = 47, title = L.HB_TAB, sub = L.HB_SUB, group = "combat", short = L.HB_SHORT,
+	key = "hbar", order = 20.3, title = L.HB_TAB, sub = L.HB_SUB, group = "combat", short = L.HB_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Spyglass_03", desc = L.HB_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return B().enabled end, function(v)
@@ -3604,7 +3670,7 @@ NS.AddPage({
 				end)
 		end
 		ChipRow(-36, L.HB_CLICK, 108, { { false, L.HB_VISUAL }, { "buffs", L.HB_BUFFS }, { true, L.HB_USE } }, "click")
-		ChipRow(-68, L.HB_WHEN, 150, { { "always", L.HB_ALWAYS }, { "combat", L.HB_COMBAT } }, "when")
+		ChipRow(-68, L.HB_WHEN, 108, { { "always", L.HB_ALWAYS }, { "combat", L.HB_COMBAT }, { "buffs", L.HB_COMBAT_BUFFS } }, "when")
 		ChipRow(-100, L.HB_CD, 100, { { "normal", L.HB_CD_NORMAL }, { "dim", L.HB_CD_DIM }, { "hide", L.HB_CD_HIDE } }, "cdLook")
 		ChipRow(-132, L.HB_PROCS, 150, { { "always", L.HB_PROCS_ALWAYS }, { "lit", L.HB_PROCS_LIT } }, "procs")
 		ChipRow(-164, L.HB_RANGE, 100, { { "normal", L.HB_CD_NORMAL }, { "dim", L.HB_CD_DIM }, { "hide", L.HB_CD_HIDE } }, "rangeLook")

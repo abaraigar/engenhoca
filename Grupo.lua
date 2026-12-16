@@ -69,15 +69,21 @@ local function ManaH()
 	return 6
 end
 local function IsVert() return NS.db and D().orient == "v" or false end
+local THEME_TEX = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\hud_bar"
 local function StyleKey()
 	local st = NS.db and D().barStyle
-	if st == "flat" or st == "toon" then return st end
+	if st == "flat" or st == "toon" or st == "theme" then return st end
 	return "blizz"
 end
 local function BarTex()
 	local st = StyleKey()
+	if st == "theme" then return THEME_TEX end
 	if st == "flat" or st == "toon" then return NS.FLAT end
 	return BAR_TEX
+end
+local function ThemePalette()
+	if NS.Orbs and NS.Orbs.ThemePalette then return NS.Orbs.ThemePalette() end
+	return { border = { 0.48, 0.38, 0.22, 0.95 }, accent = { 0.78, 0.62, 0.26, 0.75 }, bg = { 0.05, 0.045, 0.04, 0.92 } }
 end
 local function ApplyStyle(b)
 	local tex = BarTex()
@@ -91,6 +97,20 @@ local function ApplyStyle(b)
 	end
 	if b.toonGloss then b.toonGloss:SetShown(st == "toon") end
 	if b.toonEdge then b.toonEdge:SetShown(st == "toon") end
+	local isTh = st == "theme"
+	if b.themeFrame then
+		b.themeFrame:SetShown(isTh)
+		if isTh then
+			local pal = ThemePalette()
+			for _, e in ipairs(b.themeEdges) do
+				e:SetColorTexture(pal.border[1], pal.border[2], pal.border[3], pal.border[4])
+			end
+			b.themeTop:SetColorTexture(pal.accent[1], pal.accent[2], pal.accent[3], pal.accent[4])
+			if b.bgTex then b.bgTex:SetColorTexture(pal.bg[1], pal.bg[2], pal.bg[3], pal.bg[4]) end
+		elseif b.bgTex then
+			b.bgTex:SetColorTexture(0.05, 0.05, 0.05, 0.85)
+		end
+	end
 end
 local function Bool(v, default)
 	if v == nil or IsSecret(v) then return default end
@@ -118,7 +138,20 @@ local function BuildVisual(b)
 	local bg = c:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
 	bg:SetColorTexture(0.05, 0.05, 0.05, 0.85)
+	b.bgTex = bg
 	UI.Border(c, { 0, 0, 0, 1 }, 0, "BORDER")
+	-- moldura fina + filete superior do Modelo ativo ("Do modelo")
+	local thF = CreateFrame("Frame", nil, c)
+	thF:SetAllPoints()
+	thF:SetFrameLevel(c:GetFrameLevel() + 2)
+	local eT = thF:CreateTexture(nil, "OVERLAY"); eT:SetHeight(1); eT:SetPoint("TOPLEFT"); eT:SetPoint("TOPRIGHT")
+	local eB = thF:CreateTexture(nil, "OVERLAY"); eB:SetHeight(1); eB:SetPoint("BOTTOMLEFT"); eB:SetPoint("BOTTOMRIGHT")
+	local eL = thF:CreateTexture(nil, "OVERLAY"); eL:SetWidth(1); eL:SetPoint("TOPLEFT"); eL:SetPoint("BOTTOMLEFT")
+	local eR = thF:CreateTexture(nil, "OVERLAY"); eR:SetWidth(1); eR:SetPoint("TOPRIGHT"); eR:SetPoint("BOTTOMRIGHT")
+	local thTop = thF:CreateTexture(nil, "ARTWORK")
+	thTop:SetHeight(2); thTop:SetPoint("TOPLEFT", 1, -1); thTop:SetPoint("TOPRIGHT", -1, -1)
+	thF:Hide()
+	b.themeFrame, b.themeEdges, b.themeTop = thF, { eT, eB, eL, eR }, thTop
 	-- borda grossa extra + brilho no topo para o estilo "Estilizada"
 	local te = CreateFrame("Frame", nil, c)
 	te:SetAllPoints()
@@ -990,18 +1023,68 @@ local function Stash(f, mode)
 end
 G.Stash = Stash
 
-local function GameFrames(hide)
+local function GameFramesMode()
+	local d = D()
+	local m = d.gameFrames
+	if m == "hide" or m == "combat" or m == "keep" then return m end
+	if d.gameCombat then return "combat" end
+	if d.keepGame then return "keep" end
+	return "hide"
+end
+
+local function GameFrames(oursActive)
 	if not hider then
 		hider = CreateFrame("Frame")
 		hider:Hide()
 	end
-	local combat = D().gameCombat and "combat" or nil
-	local mode = hide and "hide" or combat
-	Stash(_G.PartyFrame, mode)
-	Stash(_G.CompactPartyFrame, mode)
-	for i = 1, 4 do Stash(_G["PartyMemberFrame" .. i], mode) end
-	-- o painel do grupo na borda esquerda (marcadores, conferir prontidão): só some em combate
-	Stash(_G.CompactRaidFrameManager, combat)
+	local m = GameFramesMode()
+	local eff
+	if oursActive then
+		eff = (m == "hide" and "hide") or (m == "combat" and "combat") or nil
+	else
+		eff = (m == "combat" and "combat") or nil
+	end
+	Stash(_G.PartyFrame, eff)
+	Stash(_G.CompactPartyFrame, eff)
+	for i = 1, 4 do Stash(_G["PartyMemberFrame" .. i], eff) end
+	-- o painel do grupo na borda esquerda (marcadores, conferir prontidão): some em combate se escolhido
+	Stash(_G.CompactRaidFrameManager, m == "combat" and "combat" or nil)
+end
+
+local function PresentCount()
+	if mover and mover:IsShown() then return #UNITS end
+	if IsInGroup and IsInGroup() then
+		local n = GetNumSubgroupMembers and GetNumSubgroupMembers() or 0
+		return math.min(#UNITS, math.max(1, n + 1))
+	end
+	return 1
+end
+
+function G.RefreshStyle()
+	if not NS.db then return end
+	for _, b in ipairs(buttons) do ApplyStyle(b) end
+	for _, b in ipairs(demo) do ApplyStyle(b) end
+end
+
+function G.IsDockable()
+	if not NS.db then return false end
+	local d = D()
+	if d.kind ~= "tio" or IsVert() then return false end
+	local inRaid = IsInRaid and IsInRaid()
+	if inRaid then return false end
+	local shown = false
+	if d.when == "always" then
+		shown = true
+	elseif d.when == "heal" then
+		shown = G.IsHealerNow() and (IsInGroup and IsInGroup() or false)
+	else
+		shown = IsInGroup and IsInGroup() or false
+	end
+	if not shown then return false end
+	local w, h = Size()
+	local gap = Gap()
+	local count = PresentCount()
+	return true, anchor, h, count * w + (count - 1) * gap
 end
 
 local byUnit = {}
@@ -1014,21 +1097,30 @@ function G.Layout()
 	pending = false
 	local d = D()
 	local ours = d.kind == "tio"
-	-- os do jogo só saem quando os nossos podem aparecer (e o usuário não pediu para manter juntos)
-	GameFrames(ours and not d.keepGame and (d.when ~= "heal" or G.IsHealerNow()))
-	if not ours and not anchor then return end
+	GameFrames(ours and (d.when ~= "heal" or G.IsHealerNow()))
+	if not ours and not anchor then
+		if NS.Orbs and NS.Orbs.OnPartyChanged then NS.Orbs.OnPartyChanged() end
+		return
+	end
 	if not Build() then return end
 	local w, h = Size()
 	local vert = IsVert()
 	local gap = Gap()
+	local count = PresentCount()
 	if vert then
-		anchor:SetSize(w, #UNITS * h + (#UNITS - 1) * gap)
+		anchor:SetSize(w, count * h + (count - 1) * gap)
 	else
-		anchor:SetSize(#UNITS * w + (#UNITS - 1) * gap, h)
+		anchor:SetSize(count * w + (count - 1) * gap, h)
 	end
-	local x, y = Pos()
+	local dx, dy
+	if NS.Orbs and NS.Orbs.PartyDockPos then dx, dy = NS.Orbs.PartyDockPos() end
 	anchor:ClearAllPoints()
-	anchor:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	if dx and dy and not vert then
+		anchor:SetPoint("BOTTOM", UIParent, "BOTTOM", dx, dy)
+	else
+		local x, y = Pos()
+		anchor:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	end
 	local slot = Order(function(i) return RoleOf(UNITS[i]) end, function(i)
 		if i == 1 then return true end
 		local ok, e = pcall(UnitExists, UNITS[i])
@@ -1061,6 +1153,7 @@ function G.Layout()
 		UpdateButton(b)
 	end
 	if G.PlaceMover then G.PlaceMover() end
+	if NS.Orbs and NS.Orbs.OnPartyChanged then NS.Orbs.OnPartyChanged() end
 end
 G.IsPending = function() return pending end
 
@@ -1475,7 +1568,7 @@ local function PosPreview(card)
 end
 
 NS.AddPage({
-	key = "party", order = 22, title = L.PARTY_TAB, sub = L.PARTY_SUB, group = "frames", short = L.PARTY_SHORT,
+	key = "party", order = 10.4, title = L.PARTY_TAB, sub = L.PARTY_SUB, group = "frames", short = L.PARTY_SHORT,
 	icon = "Interface\\Icons\\Spell_Holy_PrayerOfHealing", desc = L.PARTY_DESC,
 	build = function(body, f)
 		local function Changed()
@@ -1564,34 +1657,18 @@ NS.AddPage({
 				end
 			end,
 		}
-		local gc = UI.Check(card, L.PARTY_GAMECOMBAT, function() return D().gameCombat == true end, function(v)
-			D().gameCombat = v and true or false
+		local gfLbl = UI.Label(card, L.PARTY_GAME_FRAMES, "GameFontHighlightSmall", C.muted)
+		gfLbl:SetPoint("TOPLEFT", 14, -142)
+		local gfChips = UI.Chips(card, 90, -134, 108, {
+			{ "hide", L.PB_P_HIDE }, { "combat", L.PB_P_COMBAT }, { "keep", L.PB_P_KEEP },
+		}, GameFramesMode, function(v)
+			D().gameFrames = v
+			D().gameCombat = (v == "combat")
+			D().keepGame = (v == "keep")
 			Changed()
 		end)
-		gc:SetPoint("TOPLEFT", 14, -136)
-		gc:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
-		gc:HookScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetText(L.PARTY_GAMECOMBAT, 1, 0.82, 0.2)
-			GameTooltip:AddLine(L.PARTY_GAMECOMBAT_TT, 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		gc:HookScript("OnLeave", function() GameTooltip:Hide() end)
-		local kg = UI.Check(card, L.PARTY_KEEP_GAME, function() return D().keepGame == true end, function(v)
-			D().keepGame = v and true or false
-			Changed()
-		end)
-		kg:SetPoint("TOPLEFT", 14, -162)
-		kg:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
-		kg:HookScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetText(L.PARTY_KEEP_GAME, 1, 0.82, 0.2)
-			GameTooltip:AddLine(L.PARTY_KEEP_GAME_TT, 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		kg:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		local how = UI.Label(card, L.PARTY_HOW, "GameFontHighlightSmall", C.muted)
-		how:SetPoint("TOPLEFT", 14, -196)
+		how:SetPoint("TOPLEFT", 14, -176)
 		how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		how:SetSpacing(2)
 		local ag = UI.Check(card, L.PARTY_AGGRO, function() return D().aggro end, function(v)
@@ -1600,7 +1677,7 @@ NS.AddPage({
 			if DemoShown() then G.ShowDemo() end
 			NS.Refresh()
 		end)
-		ag:SetPoint("TOPLEFT", 14, -288)
+		ag:SetPoint("TOPLEFT", 14, -274)
 		ag:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		ag:HookScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1612,7 +1689,7 @@ NS.AddPage({
 		UI.track[#UI.track + 1] = { Update = function()
 			local tio = D().kind == "tio"
 			ag:SetShown(tio)
-			kg:SetShown(tio)
+			gfChips[1]:SetShown(tio) -- "Esconder" só faz sentido quando os quadros da Engenhoca estão ativos
 		end }
 		PartyPreview(card)
 
@@ -1627,8 +1704,8 @@ NS.AddPage({
 			function() return ManaH() end,
 			function(v) D().manaH = v; Changed() end)
 		UI.Label(showIn, L.PARTY_STYLE, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, -140)
-		UI.Chips(showIn, 90, -132, 100, {
-			{ "blizz", L.PARTY_ST_BLIZZ }, { "flat", L.PARTY_ST_FLAT }, { "toon", L.PARTY_ST_TOON },
+		UI.Chips(showIn, 90, -132, 82, {
+			{ "blizz", L.PARTY_ST_BLIZZ }, { "flat", L.PARTY_ST_FLAT }, { "toon", L.PARTY_ST_TOON }, { "theme", L.PARTY_ST_THEME },
 		}, StyleKey, function(v) D().barStyle = v; Changed() end)
 		ChipRow(showIn, -164, L.PARTY_ORIENT, 100, { { "h", L.PARTY_OR_H }, { "v", L.PARTY_OR_V } }, "orient")
 		local lv = UI.Check(showIn, L.PARTY_LEVEL, function() return D().showLevel ~= false end, function(v)

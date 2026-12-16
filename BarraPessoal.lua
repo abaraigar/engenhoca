@@ -122,11 +122,8 @@ local function PortraitBox()
 	return combatBox
 end
 
-local function ApplyPortrait()
-	local pf = rawget(_G, "PlayerFrame")
-	if not pf or Locked() then return end
-	local d = D()
-	local mode = (d.enabled and d.portrait) or "keep"
+local function SetFramePortraitMode(uf, mode)
+	if not uf or Locked() then return end
 	local want
 	if mode == "hide" then
 		if not hider then
@@ -137,16 +134,28 @@ local function ApplyPortrait()
 	elseif mode == "combat" then
 		want = PortraitBox()
 	end
-	local cur = pf:GetParent()
+	local cur = uf:GetParent()
 	if want then
 		if cur == want then return end
-		if cur ~= hider and cur ~= combatBox then pf.engPBarParent = cur end
-		pcall(pf.SetParent, pf, want)
-	elseif (cur == hider or (combatBox and cur == combatBox)) and pf.engPBarParent then
-		pcall(pf.SetParent, pf, pf.engPBarParent)
-		pf.engPBarParent = nil
+		if cur ~= hider and cur ~= combatBox then uf.engPBarParent = cur end
+		pcall(uf.SetParent, uf, want)
+	elseif (cur == hider or (combatBox and cur == combatBox)) and uf.engPBarParent then
+		pcall(uf.SetParent, uf, uf.engPBarParent)
+		uf.engPBarParent = nil
 	end
 end
+
+local function ApplyPortrait()
+	if Locked() then return end
+	local d = D()
+	local m1 = (d.enabled and d.portrait) or "keep"
+	local m2 = (NS.Orbs and NS.Orbs.PortraitMode and NS.Orbs.PortraitMode()) or "keep"
+	local mode = (m1 == "hide" or m2 == "hide") and "hide" or ((m1 == "combat" or m2 == "combat") and "combat" or "keep")
+	SetFramePortraitMode(rawget(_G, "PlayerFrame"), mode)
+	local tm = (NS.Orbs and NS.Orbs.TargetPortraitMode and NS.Orbs.TargetPortraitMode()) or "keep"
+	SetFramePortraitMode(rawget(_G, "TargetFrame"), tm)
+end
+PB.ApplyPortrait = ApplyPortrait
 
 ------------------------------------------------------------------------
 -- Construção e estilo (compartilhado entre a barra real e o preview)
@@ -447,7 +456,7 @@ local function PBPreview(card)
 end
 
 NS.AddPage({
-	key = "pbar", order = 20.5, title = L.PB_TAB, sub = L.PB_SUB, group = "frames", short = L.PB_SHORT,
+	key = "pbar", order = 10.3, title = L.PB_TAB, sub = L.PB_SUB, group = "frames", short = L.PB_SHORT,
 	icon = "Interface\\Icons\\Spell_Holy_PowerWordShield", desc = L.PB_DESC,
 	build = function(body, f)
 		local function Changed()

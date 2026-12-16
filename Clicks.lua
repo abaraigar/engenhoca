@@ -1036,8 +1036,10 @@ local function CountSide(side)
 	return n
 end
 
+NS.AddGroup({ key = "actions", order = 30, title = L.GROUP_ACTIONS, sub = L.GROUP_ACTIONS_SUB,
+	icon = "Interface\\Icons\\Spell_Holy_FlashHeal" })
 NS.AddPage({
-	key = "clicks", order = 30, title = L.CLICKS_TAB, sub = L.CLICKS_SUB,
+	key = "clicks", order = 30.1, title = L.CLICKS_TAB, sub = L.CLICKS_SUB, group = "actions", short = L.CLICKS_TAB,
 	icon = "Interface\\Icons\\Spell_Holy_FlashHeal", desc = L.CLICKS_DESC,
 	build = function(body, f)
 		local db = NS.db

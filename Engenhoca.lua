@@ -6,7 +6,23 @@
 -- Botão flutuante: clique abre a janela, direito liga/desliga o contorno.
 local ADDON, NS = ...
 local L = NS.L
-NS.VERSION = "1.0.5" -- (igual ao "## Version" do .toc: mudar os dois juntos)
+NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
+	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
+	or "1.0.9"
+
+-- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
+function NS.IsGamepadActive()
+	if C_GamePad and C_GamePad.IsEnabled then
+		local ok, en = pcall(C_GamePad.IsEnabled)
+		if ok and en then return true end
+	end
+	if GetCVarBool then
+		local ok, en = pcall(GetCVarBool, "GamePadEnable")
+		if ok and en then return true end
+	end
+	if rawget(_G, "ConsolePort") ~= nil then return true end
+	return false
+end
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local ICON = "Interface\\Icons\\Trade_Engineering" -- (engrenagem: "Engenhoca")
@@ -429,6 +445,7 @@ function UI.Slider(parent, text, min, max, step, get, set, fmt)
 		Show(v)
 	end
 	f.slider = s
+	f._padSlider = { s = s, min = min, max = max, step = step }
 	return Track(f)
 end
 
@@ -912,8 +929,14 @@ local function PlacePerf()
 	local p = db.perf
 	perf:SetScale(PerfScale())
 	perf:ClearAllPoints()
+	local isDefault = (not p.point or p.point == "TOPLEFT") and (p.x == nil or p.x == 12) and (p.y == nil or p.y == -12)
+	if isDefault and NS.IsGamepadActive and NS.IsGamepadActive() then
+		perf:SetPoint("TOP", UIParent, "TOP", 0, -6)
+		return
+	end
 	perf:SetPoint(p.point or "TOPLEFT", UIParent, p.rel or p.point or "TOPLEFT", p.x or 12, p.y or -12)
 end
+NS.PlacePerf = PlacePerf
 
 local function BuildPerf()
 	perf = CreateFrame("Button", nil, UIParent)
@@ -1243,11 +1266,17 @@ local function PlaceSwing()
 		swing:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 6)
 		swing:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 6)
 	else
-		local sp = db.swingPos
-		if type(sp) == "table" and type(sp.x) == "number" and type(sp.y) == "number" then
-			swing:SetPoint("CENTER", UIParent, "CENTER", sp.x, sp.y)
+		local ox, oy
+		if NS.Orbs and NS.Orbs.CastDockPos then ox, oy = NS.Orbs.CastDockPos() end
+		if ox and oy then
+			swing:SetPoint("BOTTOM", UIParent, "BOTTOM", ox, oy + 26)
 		else
-			swing:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 220)
+			local sp = db.swingPos
+			if type(sp) == "table" and type(sp.x) == "number" and type(sp.y) == "number" then
+				swing:SetPoint("CENTER", UIParent, "CENTER", sp.x, sp.y)
+			else
+				swing:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 220)
+			end
 		end
 		swing:SetWidth(220)
 	end
@@ -1575,11 +1604,60 @@ NS.GameCastHidden = function() return gameHidden end
 
 local function CastScale() return math.max(0.6, math.min(2.5, tonumber(db.barScale) or 1)) end
 
+local origGameCastPts
+local gameCastHooked = false
 local function PlaceCastHold()
 	if not myHold then return end
-	local p = db.castPos or CAST_POS
+	local ox, oy
+	if NS.Orbs and NS.Orbs.CastDockPos then ox, oy = NS.Orbs.CastDockPos() end
 	myHold:ClearAllPoints()
-	myHold:SetPoint("CENTER", UIParent, "CENTER", tonumber(p.x) or CAST_POS.x, tonumber(p.y) or CAST_POS.y)
+	if ox and oy then
+		myHold:SetPoint("BOTTOM", UIParent, "BOTTOM", ox, oy)
+	else
+		local p = db.castPos or CAST_POS
+		myHold:SetPoint("CENTER", UIParent, "CENTER", tonumber(p.x) or CAST_POS.x, tonumber(p.y) or CAST_POS.y)
+	end
+end
+
+function NS.PlaceCastAbove(ox, oy)
+	PlaceCastHold()
+	local gb = GameCastBar()
+	if gb and not (InCombatLockdown and InCombatLockdown()) and (not db or db.castbar ~= "tio") then
+		if not gameCastHooked and gb.HookScript then
+			gameCastHooked = true
+			pcall(gb.HookScript, gb, "OnShow", function()
+				local cx, cy
+				if NS.Orbs and NS.Orbs.CastDockPos then cx, cy = NS.Orbs.CastDockPos() end
+				if cx and cy and not (InCombatLockdown and InCombatLockdown()) then
+					local s = (gb:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+					if s <= 0 then s = 1 end
+					pcall(gb.ClearAllPoints, gb)
+					pcall(gb.SetPoint, gb, "BOTTOM", UIParent, "BOTTOM", cx / s, cy / s)
+					if swing and PlaceSwing then PlaceSwing() end
+				end
+			end)
+		end
+		if ox and oy then
+			if not origGameCastPts and gb.GetNumPoints then
+				origGameCastPts = {}
+				for i = 1, gb:GetNumPoints() or 0 do
+					local p, rt, rp, x, y = gb:GetPoint(i)
+					if p then origGameCastPts[#origGameCastPts + 1] = { p, rt, rp, x, y } end
+				end
+			end
+			local s = (gb:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			if s <= 0 then s = 1 end
+			pcall(gb.ClearAllPoints, gb)
+			pcall(gb.SetPoint, gb, "BOTTOM", UIParent, "BOTTOM", ox / s, oy / s)
+		elseif origGameCastPts then
+			pcall(gb.ClearAllPoints, gb)
+			for _, pt in ipairs(origGameCastPts) do
+				pcall(gb.SetPoint, gb, pt[1], pt[2], pt[3], pt[4], pt[5])
+			end
+			origGameCastPts = nil
+		end
+	end
+	if swing and PlaceSwing then PlaceSwing() end
 end
 
 -- tamanho: 260 x 22 vezes o "Tamanho" das barras de combate
@@ -2089,6 +2167,7 @@ local function BuildPage(p)
 			if Total(font, pad) > room then pad = 12 end
 		end
 		local x = 0
+		f.subTabs = {}
 		for _, q in ipairs(pages) do
 			local b = CreateFrame("Button", nil, f)
 			local lbl = Label(b, q.short or q.title, font, q == p and C.gold or C.muted)
@@ -2107,6 +2186,7 @@ local function BuildPage(p)
 				hl:SetAllPoints()
 				b:SetScript("OnClick", function() NS.ShowPage(q) end)
 			end
+			f.subTabs[#f.subTabs + 1] = { btn = b, page = q }
 			x = x + w + 4
 		end
 	else
@@ -2182,6 +2262,8 @@ local function BuildPage(p)
 		ScrollTo(sf:GetVerticalScroll() or 0)
 	end
 	f.FitBody = Fit
+	f.ScrollTo = ScrollTo
+	f.GetMaxScroll = function() return maxScroll end
 	sf:EnableMouseWheel(true)
 	sf:SetScript("OnMouseWheel", function(_, d)
 		if maxScroll > 0 then ScrollTo((sf:GetVerticalScroll() or 0) - d * 50) end
@@ -2231,6 +2313,7 @@ local function ShowPage(p)
 	end
 	for _, t in ipairs(win.tabs) do PaintTab(t) end
 	NS.Refresh()
+	if NS.PadNavOnPage then NS.PadNavOnPage(p) end
 end
 NS.ShowPage = ShowPage
 
@@ -2487,17 +2570,24 @@ local function BuildWindow()
 	local edit = Button(win, SIDE_W - 36, 26, L.EDIT_BTN)
 	edit:SetPoint("BOTTOMLEFT", 18, 34)
 	edit:SetScript("OnClick", function() if NS.Movers then NS.Movers.Start() end end)
+	win.editBtn = edit
 
 	local close = UI.CloseButton(win, 24)
 	close:SetPoint("TOPRIGHT", -10, -10)
 	close:SetFrameLevel(win:GetFrameLevel() + 20)
 	close:SetScript("OnClick", function() win:Hide() end)
+	win.closeBtn = close
 
-	win:SetScript("OnShow", function() NS.Refresh() end)
+	win:SetScript("OnShow", function()
+		NS.Refresh()
+		if NS.PadNavSync then NS.PadNavSync(true) end
+	end)
 	win:SetScript("OnHide", function()
+		if NS.PadNavSync then NS.PadNavSync(false) end
 		if NS.CastPlaceholder then NS.CastPlaceholder(false) end
 		if NS.OnMenuHide then NS.OnMenuHide() end
 	end)
+	if NS.AttachPadNav then NS.AttachPadNav(win) end
 end
 
 local function FindPage(key)
@@ -2534,7 +2624,578 @@ end
 function NS.HeaderSwitch(frame, get, set)
 	local sw = UI.Switch(frame, get, set)
 	sw:SetPoint("TOPRIGHT", -26, 0)
+	frame.headerSwitch = sw
 	return sw
+end
+
+------------------------------------------------------------------------
+-- Navegação completa pelo Controle (GamePad) em TODOS os menus da Engenhoca
+-- Descoberta espacial 2D automática: funciona na lateral, sub-abas, idioma,
+-- checkboxes, chips, chaves, sliders, caixas de texto e rolagem (R-Stick).
+------------------------------------------------------------------------
+do
+	local padWin, padCursor, padBar, padHint
+	local focused = nil -- { obj, kind, zone }
+	local stickTick = CreateFrame("Frame")
+	stickTick:Hide()
+	local lsDir, lsNext = nil, 0
+	local rsY = 0
+	local pulseAcc = 0
+
+	local HINTS = {
+		pt = {
+			normal = "|cffffd447[D-Pad]|r Navegar   |cffffd447[A]|r Selecionar   |cffffd447[B]|r Voltar/Fechar   |cffffd447[LB/RB]|r Sub-abas   |cffffd447[LT/RT]|r Categorias   |cffffd447[Y]|r Ligar/Desligar   |cffffd447[R-Stick]|r Rolar",
+			slider = "|cffffd447[Esq/Dir]|r Ajustar valor   |cffffd447[Cima/Baixo]|r Outra opção   |cffffd447[B]|r Voltar   |cffffd447[LB/RB]|r Sub-abas   |cffffd447[LT/RT]|r Categorias",
+		},
+		en = {
+			normal = "|cffffd447[D-Pad]|r Navigate   |cffffd447[A]|r Select   |cffffd447[B]|r Back/Close   |cffffd447[LB/RB]|r Sub-tabs   |cffffd447[LT/RT]|r Categories   |cffffd447[Y]|r Toggle   |cffffd447[R-Stick]|r Scroll",
+			slider = "|cffffd447[Left/Right]|r Adjust value   |cffffd447[Up/Down]|r Next option   |cffffd447[B]|r Back   |cffffd447[LB/RB]|r Sub-tabs   |cffffd447[LT/RT]|r Categories",
+		},
+		es = {
+			normal = "|cffffd447[D-Pad]|r Navegar   |cffffd447[A]|r Seleccionar   |cffffd447[B]|r Volver/Cerrar   |cffffd447[LB/RB]|r Sub-pestañas   |cffffd447[LT/RT]|r Categorías   |cffffd447[Y]|r Activar   |cffffd447[R-Stick]|r Desplazar",
+			slider = "|cffffd447[Izq/Der]|r Ajustar valor   |cffffd447[Arriba/Abajo]|r Otra opción   |cffffd447[B]|r Volver   |cffffd447[LB/RB]|r Sub-pestañas   |cffffd447[LT/RT]|r Categorías",
+		},
+	}
+
+	local function HintText(kind)
+		local lang = (NS.LANG == "en" or NS.LANG == "es") and NS.LANG or "pt"
+		local t = HINTS[lang] or HINTS.pt
+		return (kind == "slider") and t.slider or t.normal
+	end
+
+	local function PadSound(id)
+		if PlaySound then pcall(PlaySound, id or 856) end
+	end
+
+	local function ObjVisible(f)
+		if not f or not f.IsVisible or not f:IsVisible() then return false end
+		local a = f.GetEffectiveAlpha and f:GetEffectiveAlpha() or 1
+		if a < 0.08 then return false end
+		local w, h = f.GetWidth and f:GetWidth() or 0, f.GetHeight and f:GetHeight() or 0
+		return w >= 14 and h >= 14
+	end
+
+	local function RectOf(f)
+		if not (f and f.GetRect) then return nil end
+		local ok, l, b, w, h = pcall(f.GetRect, f)
+		if not (ok and l and b and w and h and w > 0 and h > 0) then return nil end
+		local sc = (f.GetEffectiveScale and f:GetEffectiveScale()) or 1
+		l, b, w, h = l * sc, b * sc, w * sc, h * sc
+		return l, b, l + w, b + h, l + w * 0.5, b + h * 0.5
+	end
+
+	local function AddItem(list, seen, obj, kind, zone)
+		if not obj or seen[obj] or not ObjVisible(obj) then return end
+		local l, b, r, t, cx, cy = RectOf(obj)
+		if not l then return end
+		seen[obj] = true
+		list[#list + 1] = { obj = obj, kind = kind, zone = zone, l = l, b = b, r = r, t = t, cx = cx, cy = cy }
+	end
+
+	local function WalkBody(frame, list, seen, depth)
+		if not frame or depth > 8 or not frame.IsVisible or not frame:IsVisible() then return end
+		if (frame.GetEffectiveAlpha and frame:GetEffectiveAlpha() or 1) < 0.08 then return end
+		if frame._padSlider then
+			AddItem(list, seen, frame, "slider", "body")
+			return
+		end
+		local ot = frame.GetObjectType and frame:GetObjectType() or ""
+		if ot == "Button" then
+			local en = (not frame.IsEnabled) or frame:IsEnabled()
+			local hasClick = frame.GetScript and (frame:GetScript("OnClick") or frame:GetScript("OnMouseDown"))
+			if en and hasClick then
+				AddItem(list, seen, frame, "button", "body")
+				return
+			end
+		elseif ot == "EditBox" then
+			local en = (not frame.IsEnabled) or frame:IsEnabled()
+			if en then
+				AddItem(list, seen, frame, "edit", "body")
+				return
+			end
+		end
+		if frame.GetChildren then
+			for _, ch in ipairs({ frame:GetChildren() }) do
+				WalkBody(ch, list, seen, depth + 1)
+			end
+		end
+	end
+
+	local function CollectFocusables()
+		local list, seen = {}, {}
+		if not (padWin and padWin:IsShown()) then return list end
+		-- Se o menu suspenso de idioma estiver aberto, foca exclusivamente nele!
+		if padWin.lang and padWin.lang.menu and padWin.lang.menu:IsShown() then
+			local m = padWin.lang.menu
+			for _, r in ipairs(m.rows or {}) do AddItem(list, seen, r, "button", "popup") end
+			if m.reload and m.reload:IsShown() then AddItem(list, seen, m.reload, "button", "popup") end
+			return list
+		end
+		-- 1) Lateral: idioma, categorias e "Mover peças na tela"
+		if padWin.lang then AddItem(list, seen, padWin.lang, "button", "sidebar") end
+		for _, t in ipairs(padWin.tabs or {}) do AddItem(list, seen, t, "button", "sidebar") end
+		if padWin.editBtn then AddItem(list, seen, padWin.editBtn, "button", "sidebar") end
+		-- 2) Cabeçalho da página ativa: sub-abas e chave Ligado/Desligado
+		local pf = current and current.frame
+		if pf and pf:IsShown() then
+			for _, st in ipairs(pf.subTabs or {}) do
+				AddItem(list, seen, st.btn, "button", "header")
+			end
+			if pf.headerSwitch then AddItem(list, seen, pf.headerSwitch, "button", "header") end
+			-- 3) Corpo da página ativa (todos os cartões, caixas, chips, sliders e botões)
+			if pf.body then WalkBody(pf.body, list, seen, 0) end
+		end
+		return list
+	end
+
+	local function EnsureInView(item)
+		if not (item and item.zone == "body" and current and current.frame) then return end
+		local pf = current.frame
+		local sf = pf.scroll
+		if not (sf and pf.ScrollTo and pf.GetMaxScroll) then return end
+		local maxS = pf.GetMaxScroll() or 0
+		if maxS <= 1 then return end
+		local _, sb, _, st = RectOf(sf)
+		local _, ib, _, it = RectOf(item.obj)
+		if not (sb and st and ib and it) then return end
+		local sc = (sf:GetEffectiveScale() or 1)
+		local cur = sf:GetVerticalScroll() or 0
+		local pad = 22 * sc
+		if it > st - pad then
+			pf.ScrollTo(cur - (it - (st - pad)) / sc)
+		elseif ib < sb + pad then
+			pf.ScrollTo(cur + ((sb + pad) - ib) / sc)
+		end
+	end
+
+	local function PaintCursor()
+		if not padCursor then return end
+		if not (padWin and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive() and focused and ObjVisible(focused.obj)) then
+			padCursor:Hide()
+			return
+		end
+		local obj = focused.obj
+		local pad = (focused.zone == "sidebar" and obj ~= padWin.lang) and 1 or 3
+		padCursor:ClearAllPoints()
+		padCursor:SetPoint("TOPLEFT", obj, "TOPLEFT", -pad, pad)
+		padCursor:SetPoint("BOTTOMRIGHT", obj, "BOTTOMRIGHT", pad, -pad)
+		padCursor:Show()
+		if padHint then padHint:SetText(HintText(focused.kind)) end
+	end
+
+	local function SetFocusItem(item, silent)
+		focused = item
+		if item then
+			EnsureInView(item)
+			PaintCursor()
+			if not silent then PadSound(856) end
+		else
+			if padCursor then padCursor:Hide() end
+		end
+	end
+
+	local function ActiveSidebarItem(list)
+		for _, it in ipairs(list) do
+			if it.zone == "sidebar" then
+				local t = it.obj
+				if (t.page and t.page == current) or (t.group and current and current.group == t.group.key) then
+					return it
+				end
+			end
+		end
+		for _, it in ipairs(list) do
+			if it.zone == "sidebar" and it.obj ~= padWin.lang then return it end
+		end
+		return list[1]
+	end
+
+	local function FirstBodyItem(list)
+		local best = nil
+		for _, it in ipairs(list) do
+			if it.zone == "body" then
+				if not best or it.t > best.t + 12 or (math.abs(it.t - best.t) <= 12 and it.l < best.l) then
+					best = it
+				end
+			end
+		end
+		return best
+	end
+
+	local function FindEntry(list, obj)
+		for _, it in ipairs(list) do
+			if it.obj == obj then return it end
+		end
+		return nil
+	end
+
+	local function StepSlider(item, dir)
+		local ps = item and item.obj and item.obj._padSlider
+		if not (ps and ps.s) then return false end
+		local cur = ps.s:GetValue() or ps.min
+		local nxt = math.min(ps.max, math.max(ps.min, cur + dir * ps.step))
+		ps.s:SetValue(nxt)
+		PadSound(856)
+		return true
+	end
+
+	local function MoveFocus(dx, dy)
+		local list = CollectFocusables()
+		if #list == 0 then return end
+		local cur = focused and FindEntry(list, focused.obj) or nil
+		if not cur then
+			SetFocusItem(ActiveSidebarItem(list), false)
+			return
+		end
+		-- Slider: esquerda/direita ajusta direto o valor!
+		if cur.kind == "slider" and dx ~= 0 and dy == 0 then
+			StepSlider(cur, dx)
+			return
+		end
+		-- Lateral -> Direita: entra direto no primeiro controle da página!
+		if cur.zone == "sidebar" and dx > 0 then
+			local target = FirstBodyItem(list)
+			if not target then
+				for _, it in ipairs(list) do
+					if it.zone == "header" then target = it; break end
+				end
+			end
+			if target then SetFocusItem(target, false); return end
+		end
+		-- Busca espacial 2D na direção (dx, dy)
+		local function BestIn(zoneFilter)
+			local best, bestScore = nil, math.huge
+			for _, it in ipairs(list) do
+				if it.obj ~= cur.obj and (not zoneFilter or zoneFilter(it)) then
+					local vx, vy = it.cx - cur.cx, it.cy - cur.cy
+					local primary = vx * dx + vy * dy
+					if primary > 4 then
+						local perp = math.abs(vx * dy - vy * dx)
+						local score = primary + perp * 2.6
+						if score < bestScore then
+							bestScore = score
+							best = it
+						end
+					end
+				end
+			end
+			return best
+		end
+		-- Primeiro tenta dentro da mesma zona; se for header/body permite cruzar verticalmente entre header <-> body
+		local nxt = BestIn(function(it) return it.zone == cur.zone end)
+		if not nxt and dy ~= 0 and (cur.zone == "body" or cur.zone == "header") then
+			nxt = BestIn(function(it) return it.zone == "body" or it.zone == "header" end)
+		end
+		-- Corpo/Cabeçalho -> Esquerda sem mais controles: volta limpo para a categoria ativa na lateral!
+		if not nxt and dx < 0 and (cur.zone == "body" or cur.zone == "header") then
+			nxt = ActiveSidebarItem(list)
+		end
+		if nxt then SetFocusItem(nxt, false) end
+	end
+
+	local function CycleSidebar(dir)
+		if not (padWin and padWin.tabs and #padWin.tabs > 0) then return end
+		local idx = 1
+		for i, t in ipairs(padWin.tabs) do
+			if (t.page and t.page == current) or (t.group and current and current.group == t.group.key) then
+				idx = i; break
+			end
+		end
+		local n = #padWin.tabs
+		local nxt = ((idx - 1 + dir) % n) + 1
+		local btn = padWin.tabs[nxt]
+		if btn and btn:GetScript("OnClick") then
+			pcall(btn:GetScript("OnClick"), btn, "LeftButton")
+			PadSound(841)
+		end
+	end
+
+	local function CycleSubTab(dir)
+		if not (current and current.group) then
+			CycleSidebar(dir)
+			return
+		end
+		local gp = GroupPages(current.group)
+		if #gp <= 1 then
+			CycleSidebar(dir)
+			return
+		end
+		local idx = 1
+		for i, q in ipairs(gp) do
+			if q == current then idx = i; break end
+		end
+		local nxt = ((idx - 1 + dir) % #gp) + 1
+		ShowPage(gp[nxt])
+		PadSound(841)
+	end
+
+	local function ActivateFocused()
+		local list = CollectFocusables()
+		local cur = focused and FindEntry(list, focused.obj) or nil
+		if not cur then
+			SetFocusItem(ActiveSidebarItem(list), false)
+			return
+		end
+		local obj = cur.obj
+		if cur.kind == "slider" then
+			local ps = obj._padSlider
+			if ps and ps.s then
+				local v = (ps.s:GetValue() or ps.min) + ps.step
+				if v > ps.max then v = ps.min end
+				ps.s:SetValue(v)
+				PadSound(856)
+			end
+			return
+		elseif cur.kind == "edit" then
+			if obj.SetFocus then pcall(obj.SetFocus, obj) end
+			PadSound(856)
+			return
+		end
+		-- Botão / Check / Chip / Switch / Aba / Sub-aba
+		if obj.Click then
+			pcall(obj.Click, obj, "LeftButton")
+		elseif obj.GetScript then
+			local fn = obj:GetScript("OnClick") or obj:GetScript("OnMouseDown")
+			if fn then pcall(fn, obj, "LeftButton") end
+		end
+		PadSound(856)
+		-- Se abriu o dropdown de idioma, foca o primeiro item dele imediatamente
+		if padWin.lang and padWin.lang.menu and padWin.lang.menu:IsShown() then
+			local mlist = CollectFocusables()
+			if mlist[1] then SetFocusItem(mlist[1], true) end
+		else
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0, PaintCursor)
+			else
+				PaintCursor()
+			end
+		end
+	end
+
+	local function HandleBack()
+		-- 1) Se alguma caixa de texto tem foco, tira o foco dela
+		local curFocus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus() or nil
+		if curFocus and curFocus.ClearFocus then
+			pcall(curFocus.ClearFocus, curFocus)
+			PadSound(856)
+			return
+		end
+		-- 2) Se o menu de idioma está aberto, fecha ele primeiro
+		if padWin.lang and padWin.lang.menu and padWin.lang.menu:IsShown() then
+			padWin.lang.menu:Hide()
+			local list = CollectFocusables()
+			SetFocusItem(FindEntry(list, padWin.lang) or ActiveSidebarItem(list), false)
+			return
+		end
+		-- 3) Se está dentro do conteúdo da página, volta 1 nível para a lateral; se já na lateral, fecha a janela!
+		if focused and (focused.zone == "body" or focused.zone == "header") then
+			local list = CollectFocusables()
+			SetFocusItem(ActiveSidebarItem(list), false)
+			return
+		end
+		PadSound(856)
+		padWin:Hide()
+	end
+
+	local function OnPadButton(_, btn)
+		if not (padWin and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive()) then return end
+		if btn == "PADDUP" then
+			MoveFocus(0, 1)
+		elseif btn == "PADDDOWN" then
+			MoveFocus(0, -1)
+		elseif btn == "PADDLEFT" then
+			MoveFocus(-1, 0)
+		elseif btn == "PADDRIGHT" then
+			MoveFocus(1, 0)
+		elseif btn == "PAD1" then
+			ActivateFocused()
+		elseif btn == "PAD2" then
+			HandleBack()
+		elseif btn == "PADLSHOULDER" then
+			CycleSubTab(-1)
+		elseif btn == "PADRSHOULDER" then
+			CycleSubTab(1)
+		elseif btn == "PADLTRIGGER" then
+			CycleSidebar(-1)
+		elseif btn == "PADRTRIGGER" then
+			CycleSidebar(1)
+		elseif btn == "PAD4" then
+			local sw = current and current.frame and current.frame.headerSwitch
+			if sw and ObjVisible(sw) then
+				if sw.Click then pcall(sw.Click, sw, "LeftButton") end
+				PadSound(856)
+			end
+		end
+	end
+
+	local function OnPadStick(_, stick, x, y, len)
+		if not (padWin and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive()) then return end
+		if stick == "Left" or stick == "Movement" then
+			if (len or 0) < 0.55 then
+				lsDir = nil
+			else
+				local dir
+				if math.abs(x) >= math.abs(y) then
+					dir = (x > 0) and "R" or "L"
+				else
+					dir = (y > 0) and "U" or "D"
+				end
+				if dir ~= lsDir then
+					lsDir = dir
+					lsNext = (GetTime and GetTime() or 0) + 0.30
+					if dir == "U" then MoveFocus(0, 1)
+					elseif dir == "D" then MoveFocus(0, -1)
+					elseif dir == "L" then MoveFocus(-1, 0)
+					elseif dir == "R" then MoveFocus(1, 0) end
+				end
+			end
+		elseif stick == "Right" or stick == "Camera" or stick == "Look" then
+			rsY = ((len or 0) >= 0.28) and (y or 0) or 0
+		end
+	end
+
+	stickTick:SetScript("OnUpdate", function(_, el)
+		if not (padWin and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive()) then
+			stickTick:Hide()
+			return
+		end
+		-- Pulso suave do anel dourado de foco
+		if padCursor and padCursor:IsShown() then
+			pulseAcc = pulseAcc + el * 4.2
+			local a = 0.72 + 0.28 * math.sin(pulseAcc)
+			padCursor:SetAlpha(a)
+		end
+		-- Repetição confortável no analógico esquerdo
+		if lsDir then
+			local now = GetTime and GetTime() or 0
+			if now >= lsNext then
+				lsNext = now + 0.14
+				if lsDir == "U" then MoveFocus(0, 1)
+				elseif lsDir == "D" then MoveFocus(0, -1)
+				elseif lsDir == "L" then MoveFocus(-1, 0)
+				elseif lsDir == "R" then MoveFocus(1, 0) end
+			end
+		end
+		-- Rolagem suave no analógico direito
+		if rsY ~= 0 and current and current.frame and current.frame.scroll and current.frame.ScrollTo then
+			local maxS = current.frame.GetMaxScroll and current.frame.GetMaxScroll() or 0
+			if maxS > 1 then
+				local cur = current.frame.scroll:GetVerticalScroll() or 0
+				current.frame.ScrollTo(cur - rsY * 360 * el)
+				PaintCursor()
+			end
+		end
+	end)
+
+	function NS.PadNavOnPage()
+		if not (padWin and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive()) then return end
+		local keepZone = focused and focused.zone or "sidebar"
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0, function()
+				if not (padWin and padWin:IsShown()) then return end
+				local list = CollectFocusables()
+				if keepZone == "body" or keepZone == "header" then
+					SetFocusItem(FirstBodyItem(list) or ActiveSidebarItem(list), true)
+				else
+					SetFocusItem(ActiveSidebarItem(list), true)
+				end
+			end)
+		end
+	end
+
+	function NS.PadNavSync(shown)
+		if not padWin then return end
+		local on = shown and padWin:IsShown() and NS.IsGamepadActive and NS.IsGamepadActive() or false
+		-- em combate não captura o controle (o jogador precisa das habilidades!)
+		if on and InCombatLockdown and InCombatLockdown() then on = false end
+		if padWin.EnableGamePadButton then pcall(padWin.EnableGamePadButton, padWin, on) end
+		if padWin.EnableGamePadStick then pcall(padWin.EnableGamePadStick, padWin, on) end
+		if padBar then padBar:SetShown(on) end
+		lsDir, rsY = nil, 0
+		if on then
+			stickTick:Show()
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0, function()
+					if padWin and padWin:IsShown() then
+						local list = CollectFocusables()
+						SetFocusItem(ActiveSidebarItem(list), true)
+					end
+				end)
+			end
+		else
+			stickTick:Hide()
+			focused = nil
+			if padCursor then padCursor:Hide() end
+		end
+	end
+
+	function NS.AttachPadNav(w)
+		padWin = w
+		if not padCursor then
+			padCursor = CreateFrame("Frame", nil, w)
+			padCursor:SetFrameStrata("TOOLTIP")
+			padCursor:SetFrameLevel(200)
+			padCursor:EnableMouse(false)
+			local fill = padCursor:CreateTexture(nil, "BACKGROUND")
+			fill:SetAllPoints()
+			fill:SetColorTexture(1.0, 0.84, 0.25, 0.12)
+			UI.Border(padCursor, { 1.0, 0.84, 0.25, 1.0 }, 0, "OVERLAY", 7)
+			UI.Border(padCursor, { 0.0, 0.0, 0.0, 0.85 }, -2, "BORDER", 6)
+			padCursor:Hide()
+		end
+		if not padBar then
+			padBar = CreateFrame("Frame", nil, w)
+			padBar:SetSize(WIN_W, 26)
+			padBar:SetPoint("TOP", w, "BOTTOM", 0, -4)
+			padBar:SetFrameStrata("DIALOG")
+			UI.Box(padBar, C.gold, { 0.05, 0.04, 0.035, 0.96 })
+			padHint = Label(padBar, HintText("normal"), "GameFontHighlightSmall", C.text)
+			padHint:SetPoint("CENTER", 0, 0)
+			padBar:Hide()
+		end
+		if w.SetScript then
+			pcall(w.SetScript, w, "OnGamePadButtonDown", OnPadButton)
+			pcall(w.SetScript, w, "OnGamePadStick", OnPadStick)
+		end
+		local gpEv = CreateFrame("Frame")
+		pcall(gpEv.RegisterEvent, gpEv, "GAME_PAD_ACTIVE_CHANGED")
+		pcall(gpEv.RegisterEvent, gpEv, "GAME_PAD_CONNECTED")
+		pcall(gpEv.RegisterEvent, gpEv, "GAME_PAD_DISCONNECTED")
+		pcall(gpEv.RegisterEvent, gpEv, "PLAYER_REGEN_DISABLED")
+		pcall(gpEv.RegisterEvent, gpEv, "PLAYER_REGEN_ENABLED")
+		gpEv:SetScript("OnEvent", function(_, ev)
+			if not (padWin and padWin:IsShown()) then return end
+			if ev == "PLAYER_REGEN_DISABLED" then
+				-- entrou em luta com o menu aberto: solta o controle na hora
+				if padWin.EnableGamePadButton then pcall(padWin.EnableGamePadButton, padWin, false) end
+				if padWin.EnableGamePadStick then pcall(padWin.EnableGamePadStick, padWin, false) end
+				if padBar then padBar:Hide() end
+				if padCursor then padCursor:Hide() end
+				stickTick:Hide()
+				return
+			end
+			NS.PadNavSync(true)
+		end)
+	end
+end
+
+-- Diagnóstico leve (0% CPU parado): se o cliente bloquear alguma ação da Engenhoca,
+-- registra o nome exato da função para corrigirmos na hora.
+do
+	local tf = CreateFrame("Frame")
+	local lastAt = 0
+	pcall(tf.RegisterEvent, tf, "ADDON_ACTION_FORBIDDEN")
+	pcall(tf.RegisterEvent, tf, "ADDON_ACTION_BLOCKED")
+	tf:SetScript("OnEvent", function(_, ev, addon, fn)
+		if addon ~= ADDON then return end
+		local now = GetTime and GetTime() or 0
+		NS._lastTaint = { ev = ev, fn = tostring(fn or "?"), at = now }
+		if now - lastAt >= 8 then
+			lastAt = now
+			if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+				DEFAULT_CHAT_FRAME:AddMessage("|cffffcc00Engenhoca [diag]:|r " .. tostring(ev) .. " -> " .. tostring(fn or "?"))
+			end
+		end
+	end)
 end
 
 ------------------------------------------------------------------------
@@ -2958,7 +3619,7 @@ local function Dec(v, fmt)
 end
 
 NS.AddPage({
-	key = "outline", order = 10, title = L.PERSON_TAB, sub = L.PERSON_SUB, icon = ICON, desc = L.PERSON_DESC,
+	key = "outline", order = 70.3, title = L.PERSON_TAB, sub = L.PERSON_SUB, group = "screen", short = L.PERSON_SHORT, icon = ICON, desc = L.PERSON_DESC,
 	build = function(body)
 		-- Contorno: chave no próprio cartão
 		local card = CardAt(body, L.OUTLINE, 0, 194)
@@ -3192,9 +3853,9 @@ local function LeavePreview(card, y)
 end
 
 -- "Barras e FPS" virou grupo: Geral + Barras da classe
-NS.AddGroup({ key = "screen", order = 40, title = L.GROUP_SCREEN, sub = L.GROUP_SCREEN_SUB, icon = "Interface\\Icons\\INV_Misc_PocketWatch_01" })
+NS.AddGroup({ key = "screen", order = 70, title = L.GROUP_SCREEN, sub = L.GROUP_SCREEN_SUB, icon = "Interface\\Icons\\INV_Misc_PocketWatch_01" })
 NS.AddPage({
-	key = "screen", order = 40, title = L.SCREEN_TAB, sub = L.SCREEN_SUB, group = "screen", short = L.SCREEN_SHORT,
+	key = "screen", order = 70.2, title = L.SCREEN_TAB, sub = L.SCREEN_SUB, group = "screen", short = L.SCREEN_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", desc = L.SCREEN_DESC,
 	build = function(body)
 		-- tamanho (controle deslizante) logo abaixo das opções do cartão
@@ -3857,30 +4518,40 @@ do
 						local pt = { self:GetPoint(1) }
 						if pt[1] then self.tioGame = pt end
 					end
-					if db and db.lootPos then
+					if (db and db.lootPos) or (NS.Orbs and NS.Orbs.LootDockPos and NS.Orbs.LootDockPos()) then
 						if C_Timer and C_Timer.After then C_Timer.After(0, NS.PlaceLoot) else NS.PlaceLoot() end
 					end
 				end)
 				if rawget(_G, "GroupLootContainer_Update") then
 					hooksecurefunc("GroupLootContainer_Update", function()
-						if db and db.lootPos then NS.PlaceLoot() end
+						if (db and db.lootPos) or (NS.Orbs and NS.Orbs.LootDockPos and NS.Orbs.LootDockPos()) then NS.PlaceLoot() end
 					end)
 				end
 				local af = rawget(_G, "AlertFrame")
 				if type(af) == "table" and af.UpdateAnchors then
 					hooksecurefunc(af, "UpdateAnchors", function()
-						if db and db.lootPos then NS.PlaceLoot() end
+						if (db and db.lootPos) or (NS.Orbs and NS.Orbs.LootDockPos and NS.Orbs.LootDockPos()) then NS.PlaceLoot() end
 					end)
 				end
 			end
 			if f.HookScript then
 				f:HookScript("OnShow", function()
-					if db and db.lootPos then NS.PlaceLoot() end
+					if (db and db.lootPos) or (NS.Orbs and NS.Orbs.LootDockPos and NS.Orbs.LootDockPos()) then NS.PlaceLoot() end
 				end)
 			end
 		end
+		local dlx, dly, dlpt
+		if NS.Orbs and NS.Orbs.LootDockPos then dlx, dly, dlpt = NS.Orbs.LootDockPos() end
 		local lp = db.lootPos
-		if not (type(lp) == "table" and Num(lp.x) and Num(lp.y)) then return end
+		if not (dlx and dly) and not (type(lp) == "table" and Num(lp.x) and Num(lp.y)) then
+			if f.tioMoved and f.tioGame then
+				lootBusy = true
+				pcall(function() f:ClearAllPoints(); f:SetPoint(unpack(f.tioGame)) end)
+				f.tioMoved = nil
+				lootBusy = false
+			end
+			return
+		end
 		if not f.tioMoved and not f.tioGame then
 			local pt = { f:GetPoint(1) }
 			if pt[1] then f.tioGame = pt end
@@ -3890,7 +4561,15 @@ do
 		lootBusy = true
 		pcall(function()
 			f:ClearAllPoints()
-			f:SetPoint("BOTTOM", UIParent, "CENTER", lp.x / s, (lp.y - LOOT_H / 2) / s)
+			if dlx and dly then
+				if dlpt == "BOTTOMRIGHT" then
+					f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", dlx / s, dly / s)
+				else
+					f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", dlx / s, dly / s)
+				end
+			else
+				f:SetPoint("BOTTOM", UIParent, "CENTER", lp.x / s, (lp.y - LOOT_H / 2) / s)
+			end
 		end)
 		f.tioMoved = true
 		lootBusy = false
@@ -3938,6 +4617,19 @@ end
 do
 	local TIP_W, TIP_H = 220, 64
 	local function TipAnchor(t)
+		local dtx, dty, dtpt
+		if NS.Orbs and NS.Orbs.TipDockPos then dtx, dty, dtpt = NS.Orbs.TipDockPos() end
+		if dtx and dty then
+			local s = (t.GetScale and t:GetScale()) or 1
+			if not Num(s) or s <= 0 then s = 1 end
+			t:ClearAllPoints()
+			if dtpt == "BOTTOMRIGHT" then
+				t:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", dtx / s, dty / s)
+			else
+				t:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", dtx / s, dty / s)
+			end
+			return
+		end
 		local pos = db and db.tipPos
 		if not (pos and Num(pos.x) and Num(pos.y)) then return end
 		local v = pos.y < 0 and "BOTTOM" or "TOP"
@@ -4538,7 +5230,7 @@ local function CBPreview(card)
 end
 
 NS.AddPage({
-	key = "classbars", order = 41, title = L.CB_TAB, sub = L.CB_SUB, group = "screen", short = L.CB_SHORT,
+	key = "classbars", order = 70.4, title = L.CB_TAB, sub = L.CB_SUB, group = "screen", short = L.CB_SHORT,
 	icon = "Interface\\Icons\\Spell_Nature_GuardianWard", desc = L.CB_DESC,
 	build = function(body)
 		-- postura, totens e mascote: quem move é o Modo de Edição do jogo
@@ -4848,7 +5540,7 @@ local function WinPreview(card)
 end
 
 NS.AddPage({
-	key = "windows", order = 42, title = L.WM_TAB, sub = L.WM_SUB, group = "screen", short = L.WM_SHORT,
+	key = "windows", order = 70.5, title = L.WM_TAB, sub = L.WM_SUB, group = "screen", short = L.WM_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Book_09", desc = L.WM_DESC,
 	build = function(body)
 		local card = CardAt(body, L.WM_SEC, 0, 210)

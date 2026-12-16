@@ -2149,9 +2149,9 @@ end
 
 -- Automação virou grupo: Missões e vendedor + Leilão
 -- "Itens": leilão e melhorias (ouro e equipamento; a Automação fica só com o que é automático)
-NS.AddGroup({ key = "items", order = 61, title = L.GROUP_ITEMS, sub = L.GROUP_ITEMS_SUB, icon = "Interface\\Icons\\INV_Misc_Coin_02" })
+NS.AddGroup({ key = "items", order = 50, title = L.GROUP_ITEMS, sub = L.GROUP_ITEMS_SUB, icon = "Interface\\Icons\\INV_Misc_Coin_02" })
 NS.AddPage({
-	key = "ah", order = 62, title = L.AH_TAB, sub = L.AH_SUB, group = "items", short = L.AH_TAB,
+	key = "ah", order = 50.2, title = L.AH_TAB, sub = L.AH_SUB, group = "items", short = L.AH_TAB,
 	icon = "Interface\\Icons\\INV_Misc_Coin_02", desc = L.AH_DESC,
 	build = function(body)
 		-- preços

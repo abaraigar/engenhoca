@@ -1473,7 +1473,7 @@ end
 ------------------------------------------------------------------------
 -- Página Missões (grupo Mapa)
 ------------------------------------------------------------------------
-NS.AddGroup({ key = "map", order = 50, title = L.MAP_TAB, sub = L.GROUP_MAP_SUB,
+NS.AddGroup({ key = "map", order = 60, title = L.GROUP_MAP, sub = L.GROUP_MAP_SUB,
 	icon = "Interface\\Icons\\INV_Misc_Map_01" })
 
 -- Exemplo 1: placa de monstro com o ícone trocando (matar / pegar item)
@@ -1706,7 +1706,7 @@ do
 end
 
 NS.AddPage({
-	key = "quests", order = 51, title = L.QS_TAB, sub = L.QS_SUB, group = "map", short = L.QS_SHORT,
+	key = "quests", order = 60.2, title = L.QS_TAB, sub = L.QS_SUB, group = "map", short = L.QS_SHORT,
 	icon = "Interface\\GossipFrame\\AvailableQuestIcon", desc = L.QS_DESC,
 	build = function(body)
 		-- 1) ícone na placa

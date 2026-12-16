@@ -1457,7 +1457,8 @@ end)
 -- onde a barra do topo está na tela (0..1, de cima para baixo), para o exemplo
 function Frames.WidgetSpot()
 	local f = (active and holder) or Widget()
-	local x, y = f and f:GetCenter()
+	local x, y
+	if f and f.GetCenter then x, y = f:GetCenter() end
 	local w, h = UIParent:GetWidth(), UIParent:GetHeight()
 	if not (x and y and w and h and w > 0 and h > 0) then return 0.5, 0.06 end
 	local fs, us = f:GetEffectiveScale(), UIParent:GetEffectiveScale()
@@ -1924,7 +1925,7 @@ end
 UI.TipLabel = TipLabel
 
 NS.AddPage({
-	key = "plates", order = 21, title = L.NP_TAB, sub = L.NP_SUB, group = "frames", short = L.NP_SHORT,
+	key = "plates", order = 10.5, title = L.NP_TAB, sub = L.NP_SUB, group = "frames", short = L.NP_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", desc = L.NP_DESC,
 	build = function(body)
 		-- Um cartão só, com o exemplo alto à direita. À esquerda, três blocos
@@ -2076,11 +2077,11 @@ NS.AddPage({
 })
 
 -- grupo "Quadros" no menu lateral: Seus quadros | Placas
-NS.AddGroup({ key = "frames", order = 20, title = L.FRAMES_TAB, sub = L.GROUP_FRAMES_SUB,
+NS.AddGroup({ key = "frames", order = 10, title = L.GROUP_FRAMES, sub = L.GROUP_FRAMES_SUB,
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01" })
 
 NS.AddPage({
-	key = "frames", order = 20, title = L.FRAMES_TAB, sub = L.FRAMES_SUB, group = "frames", short = L.FRAMES_SHORT,
+	key = "frames", order = 10.2, title = L.FRAMES_TAB, sub = L.FRAMES_SUB, group = "frames", short = L.FRAMES_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", desc = L.FRAMES_DESC,
 	build = function(body)
 		local cc = NS.CardAt(body, L.SEC_CLASSCOLOR, 0, 236)

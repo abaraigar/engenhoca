@@ -670,7 +670,7 @@ local function ArtPreview(card)
 end
 
 NS.AddPage({
-	key = "screenart", order = 48, title = L.ART_TAB, sub = L.ART_SUB, group = "combat", short = L.ART_SHORT,
+	key = "screenart", order = 20.5, title = L.ART_TAB, sub = L.ART_SUB, group = "combat", short = L.ART_SHORT,
 	icon = "Interface\\Icons\\Spell_Nature_StormReach", desc = L.ART_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return A().enabled end, function(v)
@@ -1343,7 +1343,7 @@ NS.Previews = NS.Previews or {}
 NS.Previews.cut = CutPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
-	key = "cut", order = 46.5, title = L.CUT_TAB, sub = L.CUT_SUB, group = "combat", short = L.CUT_SHORT,
+	key = "cut", order = 20.4, title = L.CUT_TAB, sub = L.CUT_SUB, group = "combat", short = L.CUT_SHORT,
 	icon = "Interface\\Icons\\Ability_Kick", desc = L.CUT_DESC,
 	build = function(body, f)
 		Learn()

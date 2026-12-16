@@ -4952,7 +4952,7 @@ NS.Previews = NS.Previews or {}
 NS.Previews.up = UPPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
-	key = "upgrades", order = 63, title = L.UP_TITLE, sub = L.UP_SUB_TAB, group = "items", short = L.UP_TITLE,
+	key = "upgrades", order = 50.3, title = L.UP_TITLE, sub = L.UP_SUB_TAB, group = "items", short = L.UP_TITLE,
 	icon = "Interface\\Icons\\INV_Chest_Chain_05", desc = L.UP_DESC,
 	build = function(body)
 		local card = NS.CardAt(body, L.UP_TITLE, 0, 512)

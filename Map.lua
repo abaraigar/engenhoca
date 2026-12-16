@@ -3118,7 +3118,7 @@ local function Opt(key)
 end
 
 NS.AddPage({
-	key = "map", order = 50, title = L.MAP_TAB, sub = L.MAP_SUB, group = "map", short = L.MAP_SHORT,
+	key = "map", order = 60.1, title = L.MAP_TAB, sub = L.MAP_SUB, group = "map", short = L.MAP_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Map_01", desc = L.MAP_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return D().enabled end, function(v)

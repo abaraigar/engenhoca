@@ -1848,7 +1848,7 @@ end
 
 page.W = W
 NS.AddPage({
-	key = "prof", order = 64, title = L.PROF_TAB, sub = L.PROF_SUB, group = "items", short = L.PROF_TAB,
+	key = "prof", order = 50.4, title = L.PROF_TAB, sub = L.PROF_SUB, group = "items", short = L.PROF_TAB,
 	icon = "Interface\\Icons\\Trade_Alchemy", desc = L.PROF_DESC,
 	build = function(body, f)
 		BuildView(page, body)

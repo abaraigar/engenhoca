@@ -652,7 +652,7 @@ NS.Previews = NS.Previews or {}
 NS.Previews.autov = MerchantPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
-	key = "auto", order = 60, title = L.AUTO_TAB, sub = L.AUTO_SUB,
+	key = "auto", order = 80, title = L.AUTO_TAB, sub = L.AUTO_SUB,
 	icon = "Interface\\Icons\\INV_Gizmo_01", desc = L.AUTO_DESC,
 	build = function(body)
 		local quests = CardAt(body, L.SEC_QUESTS, 0, 248)

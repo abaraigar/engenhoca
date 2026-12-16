@@ -161,7 +161,7 @@ local REASON = { combat = "MC_ERR_COMBAT", nospell = "MC_ERR_NOSPELL", long = "M
 local COLS, ROWS, CELL = 14, 3, 28
 
 NS.AddPage({
-	key = "macros", order = 31, title = L.MC_TAB, sub = L.MC_SUB,
+	key = "macros", order = 30.2, title = L.MC_TAB, sub = L.MC_SUB, group = "actions", short = L.MC_TAB,
 	icon = "Interface\\Icons\\INV_Scroll_03", desc = L.MC_DESC,
 	build = function(body)
 		local card = NS.CardAt(body, L.MC_SEC_BUILD, 0, 340)

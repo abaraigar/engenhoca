@@ -524,16 +524,159 @@ local function SlotButton(parent, bag, i)
 	return s
 end
 
+local function BankBagInvOf(idx, bag)
+	if BankButtonIDToInvSlotID then
+		local ok, inv = pcall(BankButtonIDToInvSlotID, idx, 1)
+		if ok and type(inv) == "number" then return inv end
+	end
+	return InvOf(bag)
+end
+
+local function BankBagList()
+	local n = tonumber(rawget(_G, "NUM_BANKBAGSLOTS")) or 7
+	local first = (Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1)
+		or ((tonumber(rawget(_G, "NUM_BAG_SLOTS")) or 4) + 1)
+	local out = {}
+	for i = 1, n do out[i] = first + i - 1 end
+	return out
+end
+
+local function BankSlotButton(parent, bag, idx)
+	local s = CreateFrame("Button", "EngenhocaBankBagSlot" .. idx, parent)
+	s:SetSize(26, 26)
+	s.bag, s.idx = bag, idx
+	UI.Box(s, C.line, { 0.08, 0.07, 0.06, 0.95 })
+	s.icon = s:CreateTexture(nil, "ARTWORK")
+	s.icon:SetPoint("TOPLEFT", 1, -1); s.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	s.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	s.num = s:CreateFontString(nil, "OVERLAY")
+	s.num:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
+	s.num:SetPoint("BOTTOMRIGHT", -2, 2)
+	s.num:SetTextColor(1, 1, 1)
+	local hl = s:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.16)
+	if s.RegisterForDrag then s:RegisterForDrag("LeftButton") end
+	if s.RegisterForClicks then s:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+	local function IsOwned()
+		if not GetNumBankSlots then return true end
+		local ok, n = pcall(GetNumBankSlots)
+		return ok and type(n) == "number" and s.idx <= n
+	end
+	local function Put()
+		if not IsOwned() then return end
+		local inv = BankBagInvOf(s.idx, s.bag)
+		if inv and PutItemInBag then pcall(PutItemInBag, inv) end
+	end
+	local function Take()
+		if not IsOwned() then return end
+		local inv = BankBagInvOf(s.idx, s.bag)
+		if inv and PickupBagFromSlot then pcall(PickupBagFromSlot, inv) end
+	end
+	s:SetScript("OnClick", function()
+		if not IsOwned() then
+			if PurchaseSlot then
+				local okN, num, full = pcall(GetNumBankSlots)
+				if okN and not full then
+					local cost = GetBankSlotCost and GetBankSlotCost(num) or 0
+					if BankFrame then BankFrame.nextSlotCost = cost end
+					if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT then
+						StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
+					else
+						pcall(PurchaseSlot)
+					end
+				end
+			end
+			return
+		end
+		if CursorHasItem and CursorHasItem() then Put() else Take() end
+	end)
+	s:SetScript("OnReceiveDrag", Put)
+	s:SetScript("OnDragStart", Take)
+	s:SetScript("OnEnter", function(self)
+		if IsOwned() then
+			PK.hoverBag = self.bag
+			ApplyAlpha(PK)
+		end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		if not IsOwned() then
+			GameTooltip:AddLine(string.format(L.BANK_SLOT_LOCKED, self.idx), 1, 0.35, 0.35)
+			if GetNumBankSlots and GetBankSlotCost then
+				local okN, num, full = pcall(GetNumBankSlots)
+				if okN and not full then
+					local cost = GetBankSlotCost(num) or 0
+					local fmt = GetCoinTextureString or function(c) return math.floor(c / 10000) .. "g" end
+					GameTooltip:AddLine(string.format(L.BANK_SLOT_BUY_TT, fmt(cost)), 1, 0.85, 0.3, true)
+				end
+			end
+		else
+			local inv = BankBagInvOf(self.idx, self.bag)
+			local has = inv and GetInventoryItemTexture and GetInventoryItemTexture("player", inv)
+			if has and GameTooltip.SetInventoryItem then
+				GameTooltip:SetInventoryItem("player", inv)
+			else
+				GameTooltip:AddLine(string.format(L.BAG_SLOT_N, self.idx), 1, 0.82, 0)
+				GameTooltip:AddLine(L.BAG_SLOT_EMPTY, 0.7, 0.7, 0.7)
+			end
+			GameTooltip:AddLine(L.BAG_SLOT_TT, 0.6, 0.8, 1, true)
+		end
+		GameTooltip:Show()
+	end)
+	s:SetScript("OnLeave", function()
+		PK.hoverBag = nil
+		ApplyAlpha(PK)
+		GameTooltip:Hide()
+	end)
+	return s
+end
+
 function PaintSlots()
 	local win = PB.win
-	if not (win and win.slots) then return end
-	for _, s in ipairs(win.slots) do
-		local inv = InvOf(s.bag)
-		local tex = inv and GetInventoryItemTexture and GetInventoryItemTexture("player", inv)
-		s.icon:SetTexture(tex or EMPTY_BAG)
-		s.icon:SetDesaturated(not tex)
-		local n = NumSlots(s.bag)
-		s.num:SetText(n > 0 and tostring(n) or "")
+	if win and win.slots then
+		for _, s in ipairs(win.slots) do
+			local inv = InvOf(s.bag)
+			local tex = inv and GetInventoryItemTexture and GetInventoryItemTexture("player", inv)
+			s.icon:SetTexture(tex or EMPTY_BAG)
+			s.icon:SetDesaturated(not tex)
+			local n = NumSlots(s.bag)
+			s.num:SetText(n > 0 and tostring(n) or "")
+		end
+	end
+	local bwin = PK.win
+	if bwin and bwin.slots then
+		local numOwned, full = #bwin.slots, true
+		if GetNumBankSlots then
+			local ok, n, f = pcall(GetNumBankSlots)
+			if ok and type(n) == "number" then numOwned, full = n, f and true or false end
+		end
+		for _, s in ipairs(bwin.slots) do
+			local owned = s.idx <= numOwned
+			local inv = owned and BankBagInvOf(s.idx, s.bag) or nil
+			local tex = inv and GetInventoryItemTexture and GetInventoryItemTexture("player", inv)
+			s.icon:SetTexture(tex or EMPTY_BAG)
+			s.icon:SetDesaturated(not tex)
+			if owned then
+				s.icon:SetVertexColor(1, 1, 1, 1)
+				local n = NumSlots(s.bag)
+				s.num:SetText(n > 0 and tostring(n) or "")
+			else
+				s.icon:SetVertexColor(0.85, 0.25, 0.25, 0.75)
+				s.num:SetText("X")
+			end
+		end
+		if bwin.buyBtn then
+			local showBuy = (not full) and GetNumBankSlots ~= nil and PurchaseSlot ~= nil
+			bwin.buyBtn:SetShown(showBuy)
+			if showBuy and GetBankSlotCost then
+				local cost = GetBankSlotCost(numOwned) or 0
+				local fmt = GetCoinTextureString or function(c) return math.floor(c / 10000) .. "g" end
+				bwin.buyBtn:SetText(L.BANK_BUY .. " " .. fmt(cost))
+			end
+			if bwin.fly then
+				local baseW = #bwin.slots * 30 + 14
+				bwin.fly:SetSize(showBuy and (baseW + 132) or baseW, 38)
+			end
+		end
 	end
 end
 BG.PaintSlots = PaintSlots
@@ -706,8 +849,57 @@ local function Build(p)
 		end)
 		win.slotsBtn = bb
 	else
-		-- banco: guardar materiais
-		so:SetPoint("RIGHT", close, "LEFT", -8, 0)
+		-- banco: ícone de bolsas do banco (trocar/comprar espaço) + vassoura + guardar materiais
+		local bb = CreateFrame("Button", "EngenhocaBankSlotsToggle", win)
+		bb:SetSize(18, 18)
+		bb:SetPoint("RIGHT", close, "LEFT", -8, 0)
+		so:SetPoint("RIGHT", bb, "LEFT", -6, 0)
+		bb.icon = bb:CreateTexture(nil, "ARTWORK")
+		bb.icon:SetAllPoints()
+		bb.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
+		local bhl = bb:CreateTexture(nil, "HIGHLIGHT")
+		bhl:SetAllPoints()
+		bhl:SetColorTexture(1, 1, 1, 0.2)
+		Tip(bb, L.BANK_SLOTS, L.BANK_SLOTS_TT)
+		local fly = CreateFrame("Frame", nil, win)
+		fly:SetFrameStrata("DIALOG")
+		UI.Box(fly, C.line, { 0.05, 0.045, 0.04, 0.97 })
+		fly:SetPoint("BOTTOMRIGHT", win, "TOPRIGHT", 0, 4)
+		fly:Hide()
+		win.fly = fly
+		win.slots = {}
+		local bList = BankBagList()
+		local prev
+		for i, bag in ipairs(bList) do
+			local s = BankSlotButton(fly, bag, i)
+			if prev then s:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+			else s:SetPoint("LEFT", fly, "LEFT", 8, 0) end
+			win.slots[i] = s
+			prev = s
+		end
+		local buy = UI.Button(fly, 124, 22, L.BANK_BUY, "primary")
+		if prev then buy:SetPoint("LEFT", prev, "RIGHT", 8, 0) else buy:SetPoint("LEFT", fly, "LEFT", 8, 0) end
+		buy:SetScript("OnClick", function()
+			if not (GetNumBankSlots and PurchaseSlot) then return end
+			local okN, num, full = pcall(GetNumBankSlots)
+			if not (okN and not full) then return end
+			local cost = GetBankSlotCost and GetBankSlotCost(num) or 0
+			if BankFrame then BankFrame.nextSlotCost = cost end
+			if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT then
+				StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
+			else
+				pcall(PurchaseSlot)
+			end
+		end)
+		buy:Hide()
+		win.buyBtn = buy
+		fly:SetSize(#bList * 30 + 14, 38)
+		bb:SetScript("OnClick", function()
+			fly:SetShown(not fly:IsShown())
+			if fly:IsShown() then PaintSlots() end
+		end)
+		win.slotsBtn = bb
+
 		local dep = UI.Button(win, 140, 20, L.BANK_DEPOSIT, "primary")
 		dep:SetPoint("BOTTOMLEFT", PAD - 4, 5)
 		dep:SetScript("OnClick", function() BG.Deposit() end)
@@ -1109,7 +1301,7 @@ do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "QUEST_ACCEPTED",
 		"QUEST_REMOVED", "PLAYER_MONEY", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "GET_ITEM_INFO_RECEIVED", "BAG_NEW_ITEMS_UPDATED",
-		"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "BANK_TABS_CHANGED", "BAG_CONTAINER_UPDATE",
+		"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED", "BAG_CONTAINER_UPDATE",
 		"UNIT_INVENTORY_CHANGED", "EQUIPMENT_SETS_CHANGED" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
@@ -1145,6 +1337,12 @@ do
 		if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
 		if event == "PLAYER_MONEY" then
 			if PB.win and PB.win:IsShown() then BG.PaintFoot() end
+			if PK.win and PK.win.fly and PK.win.fly:IsShown() then PaintSlots() end
+			return
+		end
+		if event == "PLAYERBANKBAGSLOTS_CHANGED" then
+			PaintSlots()
+			Soon()
 			return
 		end
 		if event == "PLAYER_REGEN_ENABLED" then
@@ -1163,7 +1361,7 @@ end
 -- Página (grupo Itens)
 ------------------------------------------------------------------------
 NS.AddPage({
-	key = "bags", order = 61.5, title = L.BAG_TAB, sub = L.BAG_SUB, group = "items", short = L.BAG_TAB,
+	key = "bags", order = 50.1, title = L.BAG_TAB, sub = L.BAG_SUB, group = "items", short = L.BAG_TAB,
 	icon = "Interface\\Icons\\INV_Misc_Bag_08", desc = L.BAG_DESC,
 	build = function(body, f)
 		NS.HeaderSwitch(f, function() return D().on ~= false end, function(v)

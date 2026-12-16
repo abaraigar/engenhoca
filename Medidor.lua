@@ -443,9 +443,33 @@ local function ShouldShow()
 end
 MT.ShouldShow = ShouldShow
 
+-- posição por modelo de HUD (cada tema guarda o seu lugar; "off" usa D().pos)
+local function HudKey()
+	if NS.Orbs and NS.Orbs.ActiveTheme then return NS.Orbs.ActiveTheme() end
+	return "off"
+end
+local function GetPos()
+	local d = D()
+	local k = HudKey()
+	if k ~= "off" and type(d.themePos) == "table" and d.themePos[k] then
+		return d.themePos[k]
+	end
+	return d.pos
+end
+local function SetPos(val)
+	local d = D()
+	local k = HudKey()
+	if k ~= "off" then
+		if type(d.themePos) ~= "table" then d.themePos = {} end
+		d.themePos[k] = val
+	else
+		d.pos = val
+	end
+end
+
 -- centro da janela em relação ao centro da tela
 local function Center()
-	local p = D().pos
+	local p = GetPos()
 	return p and p.x or 520, p and p.y or -230
 end
 
@@ -482,6 +506,7 @@ local function Place()
 	win:SetPoint("CENTER", UIParent, "CENTER", x, y)
 	PlaceIcon()
 end
+MT.RefreshPos = Place
 
 -- minimizado agora? (botão –, ou "fora de combate" sem o mouse em cima)
 local hold, holdUntil = false, 0
@@ -600,7 +625,7 @@ local function Build()
 		local x, y = win:GetCenter()
 		local ux, uy = UIParent:GetCenter()
 		if x and ux then
-			D().pos = { x = math.floor(x - ux + 0.5), y = math.floor(y - uy + 0.5) }
+			SetPos({ x = math.floor(x - ux + 0.5), y = math.floor(y - uy + 0.5) })
 		end
 	end
 	local function DragStart() win:StartMoving() end
@@ -1057,15 +1082,14 @@ if NS.Movers then
 		frame = function() return win end,
 		size = function() return D().w, D().h end,
 		get = function()
-			local p = D().pos
-			return p and p.x or 520, p and p.y or -230
+			return Center()
 		end,
 		set = function(x, y)
-			D().pos = { x = x, y = y }
+			SetPos({ x = x, y = y })
 			Place()
 		end,
 		reset = function()
-			D().pos = nil
+			SetPos(nil)
 			Place()
 		end,
 	})
@@ -1161,9 +1185,9 @@ end
 NS.Previews = NS.Previews or {}
 NS.Previews.meter = MeterPreview -- (o guia mostra o mesmo exemplo)
 
-NS.AddGroup({ key = "meter", order = 49.9, title = L.MT_TAB, sub = L.MT_SUB, icon = "Interface\\Icons\\Ability_DualWield" })
+NS.AddGroup({ key = "meter", order = 40, title = L.MT_TAB, sub = L.MT_SUB, icon = "Interface\\Icons\\Ability_DualWield" })
 NS.AddPage({
-	key = "meter", order = 49.9, title = L.MT_TAB, sub = L.MT_SUB, group = "meter", short = L.MT_TAB,
+	key = "meter", order = 40.1, title = L.MT_TAB, sub = L.MT_SUB, group = "meter", short = L.MT_TAB,
 	icon = "Interface\\Icons\\Ability_DualWield", desc = L.MT_DESC,
 	build = function(body)
 		-- 1) o medidor
@@ -1218,7 +1242,7 @@ NS.AddPage({
 		lg:SetWidth(200)
 		local rs = UI.Button(c2, 190, 26, L.MT_RESETPOS)
 		rs:SetPoint("TOPLEFT", 246, -218)
-		rs:SetScript("OnClick", function() D().pos = nil MT.Apply() end)
+		rs:SetScript("OnClick", function() SetPos(nil) MT.Apply() end)
 
 		-- 3) histórico das masmorras (gravação)
 		local c3 = NS.CardAt(body, L.MT_SEC_HIST, -514, 132)

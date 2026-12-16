@@ -31,6 +31,7 @@ NS.DEFAULTS.chat = {
 	peekGroup = true,     -- grupo, raide e masmorra aparecem sozinhos
 	peekGuild = true,
 	peekSay = true,       -- dizer e gritar
+	peekSkill = true,     -- subida de profissão e habilidade (CHAT_MSG_SKILL)
 	combat = "important", -- em combate: "important" (sussurro e grupo), "all" ou "none"
 	friendAlerts = "flap", -- amigo entrou/saiu: "all", "flap" (só o 1º de quem fica entrando e saindo) ou "none"
 	rollTab = true,       -- aba "Rolagens" no chat
@@ -44,6 +45,7 @@ NS.DEFAULTS.chat = {
 	pvFont = 12,          -- tamanho da fonte da faixa de prévia (10..22)
 	pvPad = 6,            -- espaço interno vertical da faixa de prévia (4..20)
 	pvColor = "white",    -- cor do texto/borda da faixa de prévia: "white" | "gold" | "green" | "cyan"
+	themePos = {},        -- posição salva do chat por modelo de HUD ([th] = { x, y })
 }
 
 local function D() return NS.db.chat end
@@ -199,7 +201,7 @@ local function CreateBackdrop()
 	if not cf then return end
 	backdrop = CreateFrame("Frame", "EngenhocaChatBackdrop", UIParent)
 	backdrop:SetFrameStrata("BACKGROUND")
-	backdrop:SetPoint("TOPLEFT", cf, "TOPLEFT", -6, 30)
+	backdrop:SetPoint("TOPLEFT", cf, "TOPLEFT", -6, 34)
 	backdrop:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", 6, -34)
 	-- corpo: o degradê das janelas da Engenhoca, um pouco transparente
 	local bg = backdrop:CreateTexture(nil, "BACKGROUND")
@@ -258,6 +260,7 @@ local CHAT_TEX = rawget(_G, "CHAT_FRAME_TEXTURES") or { "Background", "TopLeftTe
 local muted = setmetatable({}, { __mode = "k" })
 local tabSkins = setmetatable({}, { __mode = "k" })
 local boxSkins = setmetatable({}, { __mode = "k" })
+local padBoxes = setmetatable({}, { __mode = "k" })
 
 local function Mute(obj)
 	if not obj or not obj.SetAlpha then return end
@@ -274,7 +277,7 @@ end
 local function MuteTextures(frame, keep)
 	if not (frame and frame.GetRegions) then return end
 	for _, r in ipairs({ frame:GetRegions() }) do
-		if r.GetObjectType and r:GetObjectType() == "Texture" and not (keep and keep[r]) then Mute(r) end
+		if r.GetObjectType and r:GetObjectType() == "Texture" and not r._engKeep and not (keep and keep[r]) then Mute(r) end
 	end
 end
 
@@ -315,12 +318,80 @@ local function SkinTab(tab)
 	return sk
 end
 
+-- No modo Controle o jogo põe [X] Canais / [Y] Config / [B] Voltar na linha de baixo do chat, onde a
+-- caixa de digitar fica: digitando com o controle, a caixa sobe para cima das abas (a linha dos botões
+-- fica livre) e volta para o lugar dela quando termina.
+local function PadBoxUp(eb, cf)
+	if not (eb and cf and eb.GetNumPoints) then return end
+	local pb = padBoxes[eb]
+	if pb.pts then return end
+	pb.pts = {}
+	for i = 1, eb:GetNumPoints() or 0 do
+		local pt, rel, rp, x, y = eb:GetPoint(i)
+		if pt then pb.pts[#pb.pts + 1] = { pt, rel, rp, x, y } end
+	end
+	local tab = Part(cf, "Tab")
+	local up = ((tab and tab.GetHeight and tab:GetHeight()) or 24) + 6
+	pcall(function()
+		eb:ClearAllPoints()
+		eb:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -2, up)
+		eb:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 2, up)
+	end)
+end
+local function PadBoxBack(eb)
+	local pb = padBoxes[eb]
+	if not (pb and pb.pts) then return end
+	local pts = pb.pts
+	pb.pts = nil
+	pcall(function()
+		eb:ClearAllPoints()
+		for _, q in ipairs(pts) do eb:SetPoint(q[1], q[2], q[3], q[4], q[5]) end
+	end)
+end
+
+local function EnsurePadEditBox(eb, cf)
+	if not eb then return nil end
+	local pb = padBoxes[eb]
+	if pb then
+		if cf and not pb.cf then pb.cf = cf end
+		return pb
+	end
+	local bg = UI.Tex(eb, "BACKGROUND", { 0.06, 0.05, 0.05, 1.0 }, -6)
+	bg._engKeep = true
+	bg:SetPoint("TOPLEFT", eb, "TOPLEFT", 2, -2)
+	bg:SetPoint("BOTTOMRIGHT", eb, "BOTTOMRIGHT", -2, 2)
+	bg:Hide()
+	pb = { bg = bg, cf = cf }
+	function pb.apply(self, focused)
+		local padOn = active and NS.IsGamepadActive and NS.IsGamepadActive()
+		if padOn and focused then
+			Force(self, 1)
+			bg:Show()
+			PadBoxUp(self, pb.cf or rawget(_G, "ChatFrame1"))
+			if not pb.origStrata and self.GetFrameStrata then pb.origStrata = self:GetFrameStrata() end
+			if self.SetFrameStrata then pcall(self.SetFrameStrata, self, "TOOLTIP") end
+		else
+			bg:Hide()
+			PadBoxBack(self)
+			if pb.origStrata and self.SetFrameStrata then
+				pcall(self.SetFrameStrata, self, pb.origStrata)
+				pb.origStrata = nil
+			end
+			if padOn then Force(self, 0) end
+		end
+	end
+	eb:HookScript("OnEditFocusGained", function(self) pb.apply(self, true) end)
+	eb:HookScript("OnEditFocusLost", function(self) pb.apply(self, false) end)
+	padBoxes[eb] = pb
+	return pb
+end
+
 local function SkinBox(eb)
 	if boxSkins[eb] then return boxSkins[eb] end
 	local sk = {}
-	sk.bg = UI.Tex(eb, "BACKGROUND", A(C.inset, 0.92), -7)
-	sk.bg:SetPoint("TOPLEFT", eb, "TOPLEFT", 4, -5)
-	sk.bg:SetPoint("BOTTOMRIGHT", eb, "BOTTOMRIGHT", -4, 5)
+	sk.bg = UI.Tex(eb, "BACKGROUND", A(C.inset, 1.0), -7)
+	sk.bg:SetPoint("TOPLEFT", eb, "TOPLEFT", 2, -2)
+	sk.bg:SetPoint("BOTTOMRIGHT", eb, "BOTTOMRIGHT", -2, 2)
 	-- borda de 1 px em volta do fundo (dourada acesa quando está digitando)
 	local function Edge() return UI.Tex(eb, "BORDER", C.dim, 7) end
 	local t, b, l, r = Edge(), Edge(), Edge(), Edge()
@@ -590,8 +661,18 @@ local function ApplyState(isOpen)
 		Force(tab, closedOnly)
 		if isOpen and tab then tab:SetAlpha(1) end
 		local eb = EditBoxOf(f)
-		Force(eb, closedOnly)
-		if isOpen and eb then eb:SetAlpha(1) end
+		local padOn = NS.IsGamepadActive and NS.IsGamepadActive()
+		local ebFocused = eb and eb.HasFocus and eb:HasFocus()
+		local pb = eb and EnsurePadEditBox(eb, f) or nil
+		if padOn and not ebFocused then
+			-- No modo Controle, o jogo mostra [X] Canais / [Y] Config / [B] Voltar embaixo do chat:
+			-- mantém a EditBox invisível até realmente começar a digitar (zero sobreposição!)
+			if pb then pb.apply(eb, false) else Force(eb, 0) end
+		else
+			Force(eb, closedOnly)
+			if isOpen and eb then eb:SetAlpha(1) end
+			if pb then pb.apply(eb, ebFocused and true or false) end
+		end
 		-- botões do lado: aberto = à vista (o jogo os tinha deixado invisíveis
 		-- com o chat fechado e não os trazia de volta); fechado ou "esconder" = 0
 		local showBtns = isOpen and not d.hideButtons
@@ -716,6 +797,7 @@ local EVENTS = {
 	CHAT_MSG_OFFICER = { "guild", 10, false, "OFFICER" },
 	CHAT_MSG_SAY = { "say", 8, false, "SAY" },
 	CHAT_MSG_YELL = { "say", 8, false, "YELL" },
+	CHAT_MSG_SKILL = { "skill", 8, false, "SKILL" },
 }
 
 local function GuidHex(guid)
@@ -734,6 +816,7 @@ local function IsMe(sender)
 end
 
 local function Format(info, msg, sender, guid)
+	if info[1] == "skill" then return Plain(msg, "string") end
 	local name = sender
 	local plain = Plain(sender, "string")
 	if plain then
@@ -757,6 +840,7 @@ local function Allowed(info)
 	if kind == "group" and not d.peekGroup then return false end
 	if kind == "guild" and not d.peekGuild then return false end
 	if kind == "say" and not d.peekSay then return false end
+	if kind == "skill" and d.peekSkill == false then return false end
 	if InCombat() then
 		if d.combat == "none" then return false end
 		if d.combat ~= "all" and not info[3] then return false end
@@ -766,7 +850,7 @@ end
 
 function CH.OnMessage(event, msg, sender, guid)
 	local info = EVENTS[event]
-	if not info or IsMe(sender) then return end
+	if not info or (info[1] ~= "skill" and IsMe(sender)) then return end
 	if open then return end -- aberto: o próprio chat já mostra
 	if info[3] then
 		unread = unread + 1
@@ -1398,31 +1482,151 @@ function CH.HookTermTips()
 end
 
 ------------------------------------------------------------------------
--- Lugar do chat escolhido no "Mover peças na tela": guarda o canto de
--- baixo à esquerda (o chat cresce para cima e para a direita, como no jogo).
--- O jogo recoloca o chat quando quer (Modo de Edição, docas): põe de volta.
--- O chat não é quadro protegido: dá para mover até em combate.
+-- Lugar do chat (único dono de ChatFrame1: "Mover peças na tela", arraste
+-- manual e modelos de HUD). Guarda separado por modelo de HUD em
+-- NS.db.chat.themePos[th] (e NS.db.chat.pos no "Padrão do jogo").
+-- Anti-loop: só move se estiver fora de 1,5 px do alvo e coalesce timers.
 ------------------------------------------------------------------------
-local chatBusy, chatHooked = false, false
+local chatBusy, chatHooked, chatDragging, chatQueued, placedByTheme = false, false, false, false, false
+local origChatClamp = nil
+
+local function ChatThemeKey()
+	if NS.Orbs and NS.Orbs.ActiveTheme then
+		local th = NS.Orbs.ActiveTheme()
+		if th and th ~= "off" then return th end
+	end
+	return "off"
+end
+
+local function TargetChatPos(th)
+	local d = D()
+	if th ~= "off" then
+		local tp = type(d.themePos) == "table" and d.themePos[th] or nil
+		if type(tp) == "table" and tonumber(tp.x) and tonumber(tp.y) then
+			return tonumber(tp.x), tonumber(tp.y), true
+		end
+		if NS.Orbs and NS.Orbs.ChatDefaultPos then
+			local dx, dy = NS.Orbs.ChatDefaultPos()
+			if dx and dy then return dx, dy, false end
+		end
+		return nil, nil, false
+	end
+	local p = d.pos
+	if type(p) == "table" and tonumber(p.x) and tonumber(p.y) then
+		return tonumber(p.x), tonumber(p.y), true
+	end
+	return nil, nil, false
+end
+
+local function SaveChatPos(th, x, y)
+	local d = D()
+	if th ~= "off" then
+		if type(d.themePos) ~= "table" then d.themePos = {} end
+		d.themePos[th] = { x = x, y = y }
+	else
+		d.pos = { x = x, y = y }
+	end
+end
+
+local function QueuePlaceChat()
+	if chatBusy or chatDragging or chatQueued or not (NS.db and NS.db.chat) then return end
+	local tx, ty = TargetChatPos(ChatThemeKey())
+	if not (tx and ty) then return end
+	if C_Timer and C_Timer.After then
+		chatQueued = true
+		C_Timer.After(0, function()
+			chatQueued = false
+			CH.PlaceChat()
+		end)
+	else
+		CH.PlaceChat()
+	end
+end
+
 function CH.PlaceChat()
 	local cf = rawget(_G, "ChatFrame1")
-	local pos = NS.db and NS.db.chat and NS.db.chat.pos
-	if not cf or chatBusy then return end
+	if not cf or chatBusy or chatDragging or not (NS.db and NS.db.chat) then return end
 	if not chatHooked and hooksecurefunc then
 		chatHooked = true
-		hooksecurefunc(cf, "SetPoint", function()
-			if chatBusy or not (NS.db and NS.db.chat and NS.db.chat.pos) then return end
-			if C_Timer and C_Timer.After then C_Timer.After(0, CH.PlaceChat) end
-		end)
+		if cf.StartMoving then
+			hooksecurefunc(cf, "StartMoving", function() chatDragging = true end)
+		end
+		if cf.StopMovingOrSizing then
+			hooksecurefunc(cf, "StopMovingOrSizing", function(self)
+				chatDragging = false
+				if chatBusy or not (NS.db and NS.db.chat) then return end
+				local l, b = self.GetLeft and self:GetLeft(), self.GetBottom and self:GetBottom()
+				if l and b then
+					local k = (self:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+					SaveChatPos(ChatThemeKey(), math.floor(l * k + 0.5), math.floor(b * k + 0.5))
+				end
+			end)
+		end
+		hooksecurefunc(cf, "SetPoint", QueuePlaceChat)
+		for _, fn in ipairs({ "FCF_RestorePositionAndDimensions", "FCF_UpdateDockPosition", "FCF_DockUpdate" }) do
+			if rawget(_G, fn) then hooksecurefunc(fn, QueuePlaceChat) end
+		end
 	end
-	if type(pos) ~= "table" or not tonumber(pos.x) or not tonumber(pos.y) then return end
+	local th = ChatThemeKey()
+	local tx, ty = TargetChatPos(th)
+	if not (tx and ty) then
+		if origChatClamp and cf.SetClampRectInsets then
+			pcall(cf.SetClampRectInsets, cf, origChatClamp[1], origChatClamp[2], origChatClamp[3], origChatClamp[4])
+			origChatClamp = nil
+		end
+		if placedByTheme then
+			placedByTheme = false
+			chatBusy = true
+			if cf.ApplySystemAnchor then pcall(cf.ApplySystemAnchor, cf)
+			elseif rawget(_G, "FCF_RestorePositionAndDimensions") then pcall(FCF_RestorePositionAndDimensions, cf) end
+			chatBusy = false
+		end
+		return
+	end
+	if ty < 80 then
+		if not origChatClamp and cf.GetClampRectInsets then
+			local ok, l, r, t, b = pcall(cf.GetClampRectInsets, cf)
+			if ok and l then origChatClamp = { l, r, t, b } end
+		end
+		if cf.SetClampRectInsets then pcall(cf.SetClampRectInsets, cf, -6, 6, 30, -36) end
+	end
+	local k = (cf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+	if k <= 0 then k = 1 end
+	local curL, curB = cf.GetLeft and cf:GetLeft(), cf.GetBottom and cf:GetBottom()
+	if curL and curB and math.abs(curL * k - tx) < 1.5 and math.abs(curB * k - ty) < 1.5 then
+		placedByTheme = (th ~= "off")
+		return
+	end
 	chatBusy = true
 	pcall(function()
-		local k = (cf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+		if cf.SetUserPlaced then cf:SetUserPlaced(true) end
 		cf:ClearAllPoints()
-		cf:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", pos.x / k, pos.y / k)
+		cf:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", tx / k, ty / k)
 	end)
 	chatBusy = false
+	placedByTheme = (th ~= "off")
+end
+
+function CH.ResetThemePos(th)
+	if not (NS.db and NS.db.chat) then return end
+	th = th or ChatThemeKey()
+	local d = D()
+	if th ~= "off" then
+		if type(d.themePos) == "table" then d.themePos[th] = nil end
+		CH.PlaceChat()
+	else
+		d.pos = nil
+		local cf = rawget(_G, "ChatFrame1")
+		if not cf then return end
+		if origChatClamp and cf.SetClampRectInsets then
+			pcall(cf.SetClampRectInsets, cf, origChatClamp[1], origChatClamp[2], origChatClamp[3], origChatClamp[4])
+			origChatClamp = nil
+		end
+		chatBusy = true
+		if cf.ApplySystemAnchor then pcall(cf.ApplySystemAnchor, cf)
+		elseif rawget(_G, "FCF_RestorePositionAndDimensions") then pcall(FCF_RestorePositionAndDimensions, cf) end
+		chatBusy = false
+	end
 end
 do
 	local ev2 = CreateFrame("Frame")
@@ -1444,18 +1648,11 @@ if NS.Movers then
 			local k = (cf:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
 			local w, h = (cf:GetWidth() or 0) * k, (cf:GetHeight() or 0) * k
 			local uw, uh = UIParent:GetWidth() or 1366, UIParent:GetHeight() or 768
-			D().pos = { x = math.floor(x + uw / 2 - w / 2 + 0.5), y = math.floor(y + uh / 2 - h / 2 + 0.5) }
+			SaveChatPos(ChatThemeKey(), math.floor(x + uw / 2 - w / 2 + 0.5), math.floor(y + uh / 2 - h / 2 + 0.5))
 			CH.PlaceChat()
 		end,
 		reset = function()
-			D().pos = nil
-			local cf = rawget(_G, "ChatFrame1")
-			if not cf then return end
-			-- volta para o lugar do jogo (Modo de Edição / posição gravada do chat)
-			chatBusy = true
-			if cf.ApplySystemAnchor then pcall(cf.ApplySystemAnchor, cf)
-			elseif rawget(_G, "FCF_RestorePositionAndDimensions") then pcall(FCF_RestorePositionAndDimensions, cf) end
-			chatBusy = false
+			CH.ResetThemePos(ChatThemeKey())
 		end,
 	})
 end
@@ -1566,6 +1763,14 @@ local function Disable()
 	driver:Hide()
 	ev:UnregisterAllEvents()
 	Unstyle()
+	for eb, pb in pairs(padBoxes) do
+		pb.bg:Hide()
+		PadBoxBack(eb)
+		if pb.origStrata and eb.SetFrameStrata then
+			pcall(eb.SetFrameStrata, eb, pb.origStrata)
+			pb.origStrata = nil
+		end
+	end
 	-- tudo de volta como o jogo deixa
 	for obj in pairs(want) do want[obj] = nil end
 	for _, f in ipairs(ChatFrames()) do
@@ -1880,7 +2085,7 @@ TermsPreview = function(card)
 end
 
 NS.AddPage({
-	key = "chat", order = 43, title = L.CHAT_TAB, sub = L.CHAT_SUB, group = "screen", short = L.CHAT_SHORT,
+	key = "chat", order = 70.1, title = L.CHAT_TAB, sub = L.CHAT_SUB, group = "screen", short = L.CHAT_SHORT,
 	icon = "Interface\\Icons\\INV_Letter_15", desc = L.CHAT_DESC,
 	build = function(body)
 		local function Changed() CH.Apply() NS.Refresh() end
@@ -1931,14 +2136,21 @@ NS.AddPage({
 		LookPreview(c2)
 
 		-- 3) o que aparece sozinho com o chat fechado
-		local c3 = NS.CardAt(body, L.CHAT_SEC_PEEK, -418, 222)
+		local c3 = NS.CardAt(body, L.CHAT_SEC_PEEK, -418, 246)
 		local note = UI.Label(c3, L.CHAT_PEEK_NOTE, "GameFontHighlightSmall", C.muted)
 		note:SetPoint("TOPLEFT", 14, -34)
 		note:SetPoint("RIGHT", c3, "RIGHT", -14, 0)
 		y = -56
-		for _, o in ipairs({ { "peekGroup", L.CHAT_PEEK_GROUP }, { "peekGuild", L.CHAT_PEEK_GUILD }, { "peekSay", L.CHAT_PEEK_SAY } }) do
-			g, s = Flag(o[1])
-			local ck = UI.Check(c3, o[2], g, s)
+		for _, o in ipairs({
+			{ "peekGroup", L.CHAT_PEEK_GROUP },
+			{ "peekGuild", L.CHAT_PEEK_GUILD },
+			{ "peekSay", L.CHAT_PEEK_SAY },
+			{ "peekSkill", L.CHAT_PEEK_SKILL },
+		}) do
+			local key = o[1]
+			local ck = UI.Check(c3, o[2],
+				function() return key == "peekSkill" and D().peekSkill ~= false or D()[key] end,
+				function(v) D()[key] = v and true or false; Changed() end)
 			ck:SetPoint("TOPLEFT", 14, y)
 			ck:SetPoint("RIGHT", c3, "RIGHT", -14, 0)
 			y = y - 24
@@ -1953,7 +2165,7 @@ NS.AddPage({
 			function() return D().friendAlerts end, function(v) D().friendAlerts = v; wipe(friendSeen); Changed() end)
 
 		-- 4) rolagens
-		local c4 = NS.CardAt(body, L.CHAT_SEC_ROLLS, -650, 176)
+		local c4 = NS.CardAt(body, L.CHAT_SEC_ROLLS, -674, 176)
 		local tabCk = UI.Check(c4, L.CHAT_ROLLTAB, function() return CH.RollFrame() ~= nil end, function(v)
 			D().rollTab = v and true or false
 			if v then CH.MakeRollTab() else CH.CloseRollTab() end
@@ -1968,7 +2180,7 @@ NS.AddPage({
 		RollPreview(c4)
 
 		-- 5) outras línguas: termos, sentido das mensagens, frases prontas, copiar
-		local c5 = NS.CardAt(body, L.CHAT_SEC_TERMS, -836, 464)
+		local c5 = NS.CardAt(body, L.CHAT_SEC_TERMS, -860, 464)
 		y = -36
 		for _, o in ipairs({
 			{ "terms", L.CHAT_TERMS, L.CHAT_TERMS_DESC },

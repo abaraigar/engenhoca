@@ -2742,7 +2742,7 @@ end
 -- As abas do grupo "Medidor": Medidor | Histórico | Recordes
 ------------------------------------------------------------------------
 NS.AddPage({
-	key = "history", order = 49.91, title = L.HW_TITLE, sub = L.MT_SUB, group = "meter", short = L.HW_TITLE,
+	key = "history", order = 40.2, title = L.HW_TITLE, sub = L.MT_SUB, group = "meter", short = L.HW_TITLE,
 	icon = "Interface\\Icons\\INV_Misc_Book_09", desc = L.HW_DESC,
 	build = function(body)
 		HW.Host("runs", body)
@@ -2750,7 +2750,7 @@ NS.AddPage({
 	end,
 })
 NS.AddPage({
-	key = "records", order = 49.92, title = L.HW_TAB_RECORDS, sub = L.MT_SUB, group = "meter", short = L.HW_TAB_RECORDS,
+	key = "records", order = 40.3, title = L.HW_TAB_RECORDS, sub = L.MT_SUB, group = "meter", short = L.HW_TAB_RECORDS,
 	icon = "Interface\\Icons\\INV_Misc_Book_09", desc = L.HW_R_DESC,
 	build = function(body)
 		HW.Host("records", body)

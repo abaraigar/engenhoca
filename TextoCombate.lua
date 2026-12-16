@@ -968,7 +968,7 @@ local function CheckCVar(card, text, cvars, desc)
 end
 
 NS.AddPage({
-	key = "ctext", order = 49.5, title = L.CT_TAB, sub = L.CT_SUB, group = "combat", short = L.CT_SHORT,
+	key = "ctext", order = 20.6, title = L.CT_TAB, sub = L.CT_SUB, group = "combat", short = L.CT_SHORT,
 	icon = "Interface\\Icons\\Ability_Warrior_Rampage", desc = L.CT_DESC,
 	build = function(body)
 		-- 1) números sobre o alvo

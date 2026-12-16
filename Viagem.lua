@@ -3238,7 +3238,7 @@ NS.Previews = NS.Previews or {}
 NS.Previews.find = FindPreview -- (o guia mostra o mesmo exemplo)
 
 NS.AddPage({
-	key = "find", order = 52, title = LL.FIND_TAB, sub = LL.FIND_SUB, group = "map", short = LL.FIND_SHORT,
+	key = "find", order = 60.3, title = LL.FIND_TAB, sub = LL.FIND_SUB, group = "map", short = LL.FIND_SHORT,
 	icon = "Interface\\Icons\\INV_Misc_Spyglass_03", desc = LL.FIND_DESC,
 	build = function(body)
 		local card = NS.CardAt(body, LL.FIND_TITLE, 0, 330)
