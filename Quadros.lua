@@ -29,7 +29,7 @@ NS.DEFAULTS.uf = {
 	alert = true,    -- pouca vida (você) e faixa de executar (alvo)
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
-	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar)
+	holes = "xp",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 }
 
@@ -118,6 +118,7 @@ local function Halo(owner, size, col)
 	-- (o pulso anima o de fora; o aceso / apagado fica no de dentro)
 	f.core = CreateFrame("Frame", nil, f)
 	f.core:SetAllPoints()
+	f.core:SetAlpha(0)
 	f.discs = {}
 	for i, a in ipairs({ 0.42, 0.26, 0.14, 0.06 }) do
 		local t = f.core:CreateTexture(nil, "BACKGROUND")
@@ -136,39 +137,50 @@ local function Halo(owner, size, col)
 	return f
 end
 
--- curva "abaixo de x": 1 abaixo, 0 acima (o jogo avalia, até com o valor secreto)
+-- curva "abaixo de x": 1 abaixo, 0 acima (o jogo avalia, até com o valor secreto).
+-- Pontos em degrau que dão certo em linha reta ou em escada; e a curva é conferida
+-- (Evaluate com número comum) antes de valer: se não bater, o aviso fica apagado.
 local curves = {}
 local function StepCurve(limit)
 	local c = curves[limit]
 	if c ~= nil then return c or nil end
 	curves[limit] = false
-	if C_CurveUtil and C_CurveUtil.CreateCurve then
-		local ok, cv = pcall(function()
-			local x = C_CurveUtil.CreateCurve()
-			x:AddPoint(0, 1)
-			x:AddPoint(limit, 1)
-			x:AddPoint(limit + 0.002, 0)
-			x:AddPoint(1, 0)
-			return x
-		end)
-		if ok then curves[limit] = cv end
+	if not (C_CurveUtil and C_CurveUtil.CreateCurve) then return nil end
+	local ok, cv = pcall(C_CurveUtil.CreateCurve)
+	if not (ok and cv) then return nil end
+	local step = Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step
+	if step and cv.SetType then pcall(cv.SetType, cv, step) end
+	for _, pt in ipairs({ { 0, 1 }, { limit, 1 }, { limit + 0.002, 0 }, { 1, 0 } }) do
+		if not pcall(cv.AddPoint, cv, pt[1], pt[2]) then
+			if not (CreateVector2D and pcall(cv.AddPoint, cv, CreateVector2D(pt[1], pt[2]))) then return nil end
+		end
 	end
-	return curves[limit] or nil
+	if cv.Evaluate then
+		local okA, full = pcall(cv.Evaluate, cv, 1)
+		local okB, low = pcall(cv.Evaluate, cv, limit * 0.5)
+		if not (okA and okB and Plain(full) and Plain(low) and full < 0.05 and low > 0.95) then return nil end
+	end
+	curves[limit] = cv
+	return cv
 end
 -- liga a textura (alpha 1) quando a vida está abaixo do limite; 0 quando não dá para saber
 local function GateLow(tex, unit, limit, okH, cur, okM, max)
 	if not tex then return end
-	if not (NS.db and D().alert ~= false) then tex:SetAlpha(0) return end
+	tex:SetAlpha(0) -- (apagado por padrão: se o jogo ignorar o valor abaixo, não acende à toa)
+	if not (NS.db and D().alert ~= false) then return end
 	if okH and okM and Plain(cur) and Plain(max) then
 		tex:SetAlpha((max > 0 and cur > 0 and cur / max < limit) and 1 or 0)
 		return
 	end
 	local cv = StepCurve(limit)
-	if cv and UnitHealthPercent then
-		local ok, v = pcall(UnitHealthPercent, unit, true, cv)
-		if ok and pcall(tex.SetAlpha, tex, v) then return end
+	if not (cv and UnitHealthPercent) then return end
+	local ok, v = pcall(UnitHealthPercent, unit, true, cv)
+	if not ok or type(v) ~= "number" then return end
+	if Plain(v) then
+		tex:SetAlpha(v > 0.5 and 1 or 0)
+	elseif not pcall(tex.SetAlpha, tex, v) then
+		tex:SetAlpha(0)
 	end
-	tex:SetAlpha(0)
 end
 
 -- rastro do dano: a barra clara de trás segura um instante e desce devagar
@@ -459,6 +471,18 @@ local function UnitButton(name, unit, w, h)
 	end
 	return b
 end
+-- o miolo recebe os seus cliques de "Cliques e Macros" (curar etc.); a borda da
+-- esfera / a foto continuam: esquerdo seleciona, direito abre o menu do jogo
+local function ClickArea(b, frac, region)
+	if not region then
+		region = CreateFrame("Frame", nil, b)
+		local sz = math.floor(math.min(b:GetWidth(), b:GetHeight()) * frac + 0.5)
+		region:SetSize(sz, sz)
+		region:SetPoint("CENTER")
+	end
+	b.clickRegion = region
+	if NS.Clicks and NS.Clicks.AddUnitFrame then NS.Clicks.AddUnitFrame(b) end
+end
 
 -- nome do alvo com o nível na cor da dificuldade (e "+" para elite)
 local function PaintName(fs, unit)
@@ -507,7 +531,7 @@ local AU = { buff = { px = 22, n = 12, line = 10 }, debuff = { px = 28, n = 8, l
 local function MyAuras() return NS.db ~= nil and D().auras == "frame" end
 local function HoleMode()
 	local h = NS.db and D().holes
-	return (h == "keep" or h == "auras") and h or "hide"
+	return (h == "keep" or h == "auras" or h == "xp") and h or "hide"
 end
 local auraFmt
 local function AuraFmt()
@@ -607,7 +631,8 @@ local function BuildAuras(S)
 	S.auraBox = {}
 	for side, spec in pairs(S.auras) do
 		local unit = side == "me" and "player" or "target"
-		S.auraBox[side] = { buff = AuraBox(spec.piece.art, unit, "buff"), debuff = AuraBox(spec.piece.art, unit, "debuff") }
+		local par = spec.parent or spec.piece.art
+		S.auraBox[side] = { buff = AuraBox(par, unit, "buff"), debuff = AuraBox(par, unit, "debuff") }
 	end
 end
 local function AurasOff(S)
@@ -700,6 +725,7 @@ local function BuildOrbs()
 	local S = { key = "orbs", pieces = {}, me = {}, tg = {} }
 	-- sua vida
 	local hp = UnitButton("EngenhocaUFOrbHealth", "player", 124, 124)
+	ClickArea(hp, 0.62)
 	hp.halo = Halo(hp.art, 124, { 1, 0.1, 0.08 })
 	hp.haloAG = Pulse(hp.halo, 0.35, 1, 0.45)
 	local oh = FullOrb(hp.art, 124, MEDIA .. "orb_diablo", false)
@@ -711,6 +737,7 @@ local function BuildOrbs()
 	S.pieces.hp = hp
 	-- seu recurso (com os pontos de combo em arco)
 	local mp = UnitButton("EngenhocaUFOrbPower", "player", 108, 108)
+	ClickArea(mp, 0.62)
 	local om = FullOrb(mp.art, 108, MEDIA .. "orb_diablo", true)
 	S.me[#S.me + 1] = {
 		pow = om.bar, powVal = om.valText, powPct = om.pctText,
@@ -723,6 +750,7 @@ local function BuildOrbs()
 	S.castMe:SetPoint("TOP", hp, "BOTTOM", 9, -8)
 	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
 	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 124, 124)
+	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 124, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
 	local ot = FullOrb(tg.art, 124, MEDIA .. "orb_diablo", false)
@@ -778,6 +806,7 @@ local function BuildSplit()
 	local k = K()
 	local S = { key = "split", pieces = {}, me = {}, tg = {} }
 	local me = UnitButton("EngenhocaUFSplitMe", "player", 136, 136)
+	ClickArea(me, 0.62)
 	me.halo = Halo(me.art, 136, { 1, 0.1, 0.08 })
 	me.haloAG = Pulse(me.halo, 0.35, 1, 0.45)
 	local o = SplitOrb(me.art, 136)
@@ -792,6 +821,7 @@ local function BuildSplit()
 	S.castMe = BuildCast(me, "player", 170, 14)
 	S.castMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
 	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
+	ClickArea(tg, 0.62)
 	tg.halo = Halo(tg.art, 136, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
 	local ot = SplitOrb(tg.art, 136)
@@ -946,6 +976,7 @@ local function ComicFrame(name, unit, mirror)
 		end
 	end
 	b.box = box
+	ClickArea(b, nil, box)
 	-- brilhos: combate (dourado, respirando) e pouca vida / executar (pulsando)
 	b.combat = Glow(box, { 1, 0.8, 0.2 })
 	b.combat:SetAlpha(0)
@@ -1440,6 +1471,169 @@ local function MuteHud(st)
 	if NS.Orbs and NS.Orbs.MuteUnits then NS.Orbs.MuteUnits(st ~= "game" and HoleMode() ~= "keep") end
 end
 
+------------------------------------------------------------------------
+-- Globo de XP: no lugar da sua peça do Modelo ("Barras do Modelo" = Globo de XP).
+-- Roxo; azul com o bônus de descanso. Some no nível máximo.
+-- E o estilo "Do jogo": os seus efeitos perto do quadro do jogo.
+------------------------------------------------------------------------
+local XpGlobe, GameExtras
+do
+	local xpG
+	local XP_PURPLE, XP_BLUE = { 0.58, 0.22, 0.86 }, { 0.16, 0.45, 1 }
+	local function Num(n)
+		return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+	end
+	local function XpNums()
+		local okX, xp = pcall(UnitXP, "player")
+		local okM, mx = pcall(UnitXPMax, "player")
+		if not (okX and okM and Plain(xp) and Plain(mx) and mx > 0) then return nil end
+		local rest = 0
+		if GetXPExhaustion then
+			local ok, r = pcall(GetXPExhaustion)
+			if ok and Plain(r) and r > 0 then rest = r end
+		end
+		return xp, mx, rest
+	end
+	local function Capped()
+		local ok, off = pcall(function() return IsXPUserDisabled and IsXPUserDisabled() end)
+		if ok and off == true then return true end
+		local okA, top = pcall(function() return GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion() end)
+		local okB, lv = pcall(UnitLevel, "player")
+		return okA and okB and Plain(top) and Plain(lv) and top > 0 and lv >= top or false
+	end
+	local function Paint()
+		if not (xpG and xpG:IsShown()) then return end
+		local xp, mx, rest = XpNums()
+		if not xp then return end
+		local o = xpG.orb
+		o.bar:SetMinMaxValues(0, mx)
+		if not (T_EASE and pcall(o.bar.SetValue, o.bar, xp, T_EASE)) then o.bar:SetValue(xp) end
+		local c = rest > 0 and XP_BLUE or XP_PURPLE
+		K().TintChamber(o.ch, c[1], c[2], c[3])
+		local okL, lv = pcall(UnitLevel, "player")
+		o.valText:SetText(string.format(L.UF_XP_LV, (okL and Plain(lv)) and lv or 0))
+		o.pctText:SetText(math.floor(xp / mx * 100) .. "%")
+	end
+	local function Tip(self)
+		local xp, mx, rest = XpNums()
+		if not xp then return end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.UF_XP_T, 1, 0.82, 0.2)
+		GameTooltip:AddLine(string.format("%s / %s  (%d%%)", Num(xp), Num(mx), math.floor(xp / mx * 100)), 1, 1, 1)
+		GameTooltip:AddLine(string.format(L.UF_XP_NEED, Num(mx - xp)), 0.85, 0.85, 0.85)
+		if rest > 0 then
+			GameTooltip:AddLine(string.format(L.UF_XP_REST, Num(rest), math.floor(rest / mx * 100)), 0.45, 0.68, 1, true)
+		else
+			GameTooltip:AddLine(L.UF_XP_NOREST, 0.75, 0.55, 0.95, true)
+		end
+		GameTooltip:Show()
+	end
+	local function Build()
+		if xpG then return end
+		xpG = CreateFrame("Frame", "EngenhocaXPGlobe", UIParent)
+		xpG:SetFrameStrata("LOW")
+		xpG:Hide()
+		local o = CreateFrame("Frame", nil, xpG)
+		o:SetPoint("CENTER")
+		K().BuildFullOrb(o, { combo = false })
+		xpG.orb = o
+		xpG:EnableMouse(true)
+		xpG:SetScript("OnEnter", Tip)
+		xpG:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		xpG:SetScript("OnEvent", function(_, ev)
+			if ev == "PLAYER_LEVEL_UP" then XpGlobe() else Paint() end
+		end)
+	end
+	XpGlobe = function()
+		local hole
+		if NS.db and Style() ~= "game" and HoleMode() == "xp" and NS.Orbs and NS.Orbs.MeHole and K() then
+			local ok, h = pcall(NS.Orbs.MeHole)
+			if ok then hole = h end
+		end
+		if hole and Capped() then hole = nil end
+		if not hole then
+			if xpG then
+				xpG:Hide()
+				xpG:UnregisterAllEvents()
+			end
+			return
+		end
+		Build()
+		local ratio = (hole:GetEffectiveScale() or 1) / math.max(0.01, xpG:GetEffectiveScale() or 1)
+		local w, h = hole:GetWidth(), hole:GetHeight()
+		if type(w) ~= "number" or w <= 0 then w = 100 end
+		if type(h) ~= "number" or h <= 0 then h = 100 end
+		local sz = math.floor(math.max(48, math.min(118, math.min(w, h) * ratio)) + 0.5)
+		xpG:SetSize(sz, sz)
+		xpG:ClearAllPoints()
+		xpG:SetPoint("CENTER", hole, "CENTER", 0, 0)
+		xpG:SetFrameLevel((hole:GetFrameLevel() or 0) + 5)
+		K().StyleFullOrb(xpG.orb, sz, MEDIA .. "orb_diablo", 0.70, AnimOn(), "both")
+		for _, e in ipairs({ "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_LEVEL_UP", "PLAYER_UPDATE_RESTING" }) do
+			pcall(xpG.RegisterEvent, xpG, e)
+		end
+		xpG:Show()
+		Paint()
+	end
+
+	-- "Do jogo": buffs em cima do quadro do jogo (embaixo se não couber), debuffs à
+	-- esquerda (ou embaixo, colado na borda da tela)
+	local GS, hookedEdit
+	local function PF()
+		local pf = rawget(_G, "PlayerFrame")
+		if pf and not moved[pf] and pf.IsVisible and pf:IsVisible() and pf:GetTop() and pf:GetLeft() then return pf end
+	end
+	local function Layout(pf)
+		local A = GS.auraBox and GS.auraBox.me
+		if not A then return false end
+		local k = (pf:GetEffectiveScale() or 1) / math.max(0.01, UIParent:GetEffectiveScale() or 1)
+		local up = (UIParent:GetHeight() - pf:GetTop() * k) > 60
+		local roomL = pf:GetLeft() * k > 150
+		if up then
+			Flow(A.buff, "BOTTOMLEFT", pf, "TOPLEFT", 0, 4, "Right", "Up", AU.buff.line)
+		else
+			Flow(A.buff, "TOPLEFT", pf, "BOTTOMLEFT", 0, -4, "Right", "Down", AU.buff.line)
+		end
+		if roomL then
+			Flow(A.debuff, "TOPRIGHT", pf, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line)
+		else
+			Flow(A.debuff, "TOPLEFT", pf, "BOTTOMLEFT", 0, up and -4 or -56, "Right", "Down", AU.debuff.line)
+		end
+		AuraOn(A.buff, true)
+		AuraOn(A.debuff, true)
+		return true
+	end
+	GameExtras = function()
+		if Locked() or not NS.db then return end
+		if not hookedEdit and EventRegistry and EventRegistry.RegisterCallback then
+			hookedEdit = true
+			pcall(EventRegistry.RegisterCallback, EventRegistry, "EditMode.Exit", function()
+				if Style() == "game" then GameExtras() end
+			end, UF)
+		end
+		if Style() ~= "game" then
+			if GS then AurasOff(GS) end
+			return
+		end
+		local pf = MyAuras() and PF() or nil
+		local on = false
+		if pf then
+			if not GS then
+				local holder = CreateFrame("Frame", nil, UIParent)
+				holder:SetFrameStrata("MEDIUM")
+				holder:SetSize(1, 1)
+				holder:SetPoint("CENTER")
+				GS = { auras = { me = { piece = pf, parent = holder } } }
+			end
+			BuildAuras(GS)
+			on = Layout(pf)
+		elseif GS then
+			AurasOff(GS)
+		end
+		NativeAuras(on and true or false)
+	end
+end
+
 local driver, pending
 local UNIT_EVENTS = {
 	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
@@ -1549,6 +1743,7 @@ function UF.Apply()
 		if root then root:Hide() end
 		Events(false)
 		GameFrames(false)
+		GameExtras()
 	else
 		local S = styles[st]
 		if not S then
@@ -1569,7 +1764,11 @@ function UF.Apply()
 	applied = st
 	-- com um Modelo de interface ligado ele continua; só as peças de você / alvo dele somem
 	MuteHud(st)
-	if st ~= "game" then AuraLayout(styles[st]) end
+	if st ~= "game" then
+		AuraLayout(styles[st])
+		GameExtras() -- (desliga os efeitos do "Do jogo")
+	end
+	XpGlobe()
 	-- a sua barra de lançamento: a do quadro fica no lugar da outra (e volta quando sai)
 	if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
 end
@@ -1577,7 +1776,10 @@ end
 -- muda só o visual (texto, animação, avisos) sem refazer nada
 function UF.Restyle()
 	local S = Cur()
-	if not S then return end
+	if not S then
+		GameExtras()
+		return
+	end
 	if not Locked() and root then
 		root:SetScale(Scale())
 		Place(S)
@@ -1588,6 +1790,7 @@ function UF.Restyle()
 	Anims(S, true)
 	RefreshAll()
 	AuraLayout(S)
+	XpGlobe()
 end
 
 function UF.ResetPos()
@@ -1648,6 +1851,7 @@ boot:SetScript("OnEvent", function(_, ev)
 					-- (o Modelo pode ter montado peças novas, ou mudado de lugar)
 					MuteHud(applied)
 					AuraLayout(Cur())
+					XpGlobe()
 				end
 			end)
 		end
@@ -1777,6 +1981,17 @@ function UF.BuildCard(body)
 	size:SetWidth(230)
 	local tl = UI.Label(ctl, L.UF_TEXT, "GameFontHighlight", C.text)
 	tl:SetPoint("TOPLEFT", 280, -24)
+	-- no "Do jogo" os números são o "Texto de status" do próprio jogo (uma opção só)
+	local CV = { both = "BOTH", pct = "PERCENT", num = "NUMERIC", off = "NONE" }
+	local function IsGame()
+		local w = D().style
+		return w ~= "orbs" and w ~= "split" and w ~= "pulse"
+	end
+	local function GameText()
+		local ok, v = pcall(GetCVar, "statusTextDisplay")
+		if ok then for k, x in pairs(CV) do if v == x then return k end end end
+		return "off"
+	end
 	local chips = {}
 	local prev = tl
 	for _, o in ipairs({ { "both", L.UF_TX_BOTH }, { "pct", "%" }, { "num", L.UF_TX_NUM }, { "off", L.UF_TX_OFF } }) do
@@ -1786,8 +2001,13 @@ function UF.BuildCard(body)
 		b:SetWidth(math.max(34, math.floor((b.text:GetStringWidth() or 30) + 18)))
 		b:SetPoint("LEFT", prev, "RIGHT", prev == tl and 8 or 4, 0)
 		b:SetScript("OnClick", function()
-			D().text = key
-			UF.Restyle()
+			if IsGame() then
+				pcall(SetCVar, "statusText", key == "off" and "0" or "1")
+				pcall(SetCVar, "statusTextDisplay", CV[key])
+			else
+				D().text = key
+				UF.Restyle()
+			end
 			NS.Refresh()
 		end)
 		b.key = key
@@ -1795,6 +2015,7 @@ function UF.BuildCard(body)
 		prev = b
 	end
 	-- linha 2: as três caixas lado a lado (a explicação fica na dica ao passar o mouse)
+	local checks = {}
 	local x = 14
 	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D }, { "cast", L.UF_CAST, L.UF_CAST_D } }) do
 		local key = o[1]
@@ -1807,6 +2028,7 @@ function UF.BuildCard(body)
 		local w = math.floor((ck.label:GetStringWidth() or 120) + 34)
 		ck:SetWidth(w)
 		ck:SetPoint("TOPLEFT", x, -58)
+		checks[#checks + 1] = ck
 		ck:HookScript("OnEnter", function(self)
 			GameTooltip:SetOwner(self, "ANCHOR_TOP")
 			GameTooltip:SetText(o[2], 1, 0.82, 0.2)
@@ -1863,11 +2085,19 @@ function UF.BuildCard(body)
 		return r
 	end
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
-	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
+	local rHole = ChipRow(L.UF_HOLES, "holes", { { "xp", L.UF_HO_XP }, { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
 	mv:SetPoint("TOPLEFT", 14, -150)
-	mv:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
+	mv:SetScript("OnClick", function()
+		if IsGame() then
+			-- os quadros do jogo se mexem no Modo de Edição do próprio jogo
+			local em = rawget(_G, "EditModeManagerFrame")
+			if em and not Locked() then pcall(ShowUIPanel, em) end
+		elseif NS.Movers and NS.Movers.Start then
+			NS.Movers.Start()
+		end
+	end)
 	local back = UI.Button(ctl, 150, 24, L.UF_BACK)
 	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
 	back:SetScript("OnClick", function()
@@ -1893,28 +2123,37 @@ function UF.BuildCard(body)
 			desc:SetText(t)
 			local dh = desc:GetStringHeight() or 14
 			if type(dh) ~= "number" or dh < 10 then dh = 14 end
-			local on = want ~= "game"
+			-- "Do jogo": só Números (do jogo), Seus efeitos e o Modo de Edição
+			local game = want == "game"
+			local on = true
 			ctl:SetShown(on)
+			size:SetShown(not game)
+			for _, ck in ipairs(checks) do ck:SetShown(not game) end
+			back:SetShown(not game)
+			mv.text:SetText(game and L.UF_EDITMODE or L.UF_MOVE)
+			tl:ClearAllPoints()
+			if game then tl:SetPoint("TOPLEFT", 14, -18) else tl:SetPoint("TOPLEFT", 280, -24) end
 			ctl:ClearAllPoints()
 			ctl:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -(38 + TILE_H + 10 + dh + 12))
 			ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
 			-- "Barras do Modelo" só quando há um Modelo ligado
-			local hud = HudOn() and true or false
+			local hud = (not game) and HudOn() and true or false
 			rAur:ClearAllPoints()
-			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, -90)
+			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, game and -44 or -90)
 			rAur.Paint(MyAuras() and "frame" or "game")
 			rHole:SetShown(hud)
 			rHole:ClearAllPoints()
 			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, -118)
 			rHole.Paint(HoleMode())
-			local yBtn = hud and -150 or -122
+			local yBtn = game and -76 or (hud and -150 or -122)
 			mv:ClearAllPoints()
 			mv:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn)
 			local ctlH = -yBtn + 30
 			ctl:SetHeight(ctlH)
 			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and (ctlH + 4) or 0))
+			local tx = game and GameText() or (D().text or "both")
 			for _, b in ipairs(chips) do
-				local sel = (D().text or "both") == b.key
+				local sel = tx == b.key
 				UI.Paint(b.edge, sel and C.gold or C.line)
 				if sel then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
 				local tc = sel and C.gold or C.muted

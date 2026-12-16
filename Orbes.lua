@@ -2222,6 +2222,18 @@ function OB.UnitHoles()
 		return { me = ui.tactical.me, tg = ui.tactical.tgt }
 	end
 end
+-- a peça "você" do Modelo que sumiu (o Quadros.lua põe o globo de XP no lugar)
+function OB.MeHole()
+	local c = {}
+	if ui.padCross then c[#c + 1] = ui.padCross.core end
+	if ui.souls then c[#c + 1] = ui.souls.box end
+	if ui.split then c[#c + 1] = ui.split.center end
+	if ui.dual then c[#c + 1] = ui.dual.left end
+	if ui.tactical then c[#c + 1] = ui.tactical.me end
+	for _, f in ipairs(c) do
+		if f.ufMuted and f:IsVisible() then return f end
+	end
+end
 function OB.ThemeName()
 	local t = THEMES[ThemeKey()]
 	return t and L[t.label] or ""

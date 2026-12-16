@@ -13,6 +13,10 @@
 - Worth: bound gear you can't use, or that is worse than what you wear in every role of your class, is now suggested as Sell; the profession tag shows "have/need"; the column is called "What to do".
 - Professions: items the vendor sells cheaper show a vendor icon and clicking them points the arrow to the vendor; the footer no longer overlaps.
 - Meter: bars slide smoothly to the new value and numbers refresh 4 times per second in combat.
+- Your frames: your **Clicks & Macros** bindings (heal etc.) now work on the Orbs, Split orb and Comic frames: the inside of the orb / the bar takes your clicks, the orb's rim and the portrait keep left = target, right = the game's menu.
+- Your frames: with a layout on, its "you" piece can become an **XP globe** (purple; blue with the rested bonus, details on hover). It's the new default of "Layout bars".
+- Your frames: the **Game** style now has options too: bar numbers (the game's own status text), where your auras go ("On the frame": buffs above the game's frame, debuffs to its left) and a shortcut to Edit Mode.
+- Your frames: the red low-health glow no longer lights up at full health when the game hides the health value.
 - Fixes: target cast bar of the gamepad layouts and the cast time/latency on your cast bar no longer test values the game may hide.
 
 ## 1.0.15

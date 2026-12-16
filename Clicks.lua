@@ -427,6 +427,9 @@ local function UnitFrames()
 	if type(pf) == "table" then
 		for i = 1, 4 do Add(rawget(pf, "MemberFrame" .. i)) end
 	end
+	-- seus quadros e do alvo da Engenhoca (Quadros.lua): o botão cobre só o
+	-- miolo (f.clickRegion); a borda / foto segue selecionar e menu
+	for _, f in ipairs(Clicks.unitExtra or {}) do Add(f) end
 	return list
 end
 
@@ -545,13 +548,14 @@ local function ApplyUnitFrame(f, on, c)
 		if touched[f] then SetTracked(f, {}) end
 		return
 	end
-	local bar = HealthBarOf(f)
+	local bar = f.clickRegion or HealthBarOf(f)
 	local o = bar and Overlay(f, bar)
 	if o then
 		local unit = f:GetAttribute("unit")
 		if type(unit) ~= "string" or IsSecret(unit) then unit = nil end
 		SetOverlayAttrs(o, Attrs(c, unit, true))
-		local up, down = SetGrow(o, f, bar)
+		local up, down = 0, 0
+		if not f.clickRegion then up, down = SetGrow(o, f, bar) end
 		if touched[f] then SetTracked(f, {}) end
 		report[#report + 1] = name .. ": " .. DebugName(bar)
 			.. ((up > 0 or down > 0) and (" (+%d em cima, +%d embaixo)"):format(up, down) or "")
@@ -605,6 +609,15 @@ Schedule = function()
 		scheduled = false
 		if InCombat() then pending = true else Clicks.Apply() end
 	end)
+end
+
+-- outro módulo pede os cliques num quadro dele (aplica fora de combate)
+function Clicks.AddUnitFrame(f)
+	if type(f) ~= "table" then return end
+	Clicks.unitExtra = Clicks.unitExtra or {}
+	for _, x in ipairs(Clicks.unitExtra) do if x == f then return end end
+	Clicks.unitExtra[#Clicks.unitExtra + 1] = f
+	if Schedule then Schedule() end
 end
 
 function Clicks.Changed()
