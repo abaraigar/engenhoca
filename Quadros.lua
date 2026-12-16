@@ -60,7 +60,7 @@ local function Style()
 	if not NS.db then return "game" end
 	local s = D().style
 	if s ~= "orbs" and s ~= "split" and s ~= "pulse" then return "game" end
-	if HudOn() or not K() then return "game" end
+	if not K() then return "game" end
 	return s
 end
 UF.Style = Style
@@ -318,15 +318,25 @@ local function CastStart(cb)
 	CastTick(cb, 0)
 end
 
-local function BuildCast(parent, unit, w, h)
+local function BuildCast(parent, unit, w, h, comic)
 	local cb = CreateFrame("Frame", nil, parent)
 	cb:SetSize(w, h)
 	cb.unit = unit
 	local bg = cb:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
 	bg:SetColorTexture(0.03, 0.025, 0.02, 0.88)
-	UI.Border(cb, { 0, 0, 0, 0.95 }, 0, "BORDER")
-	UI.Border(cb, { 0.55, 0.45, 0.2, 0.7 }, 1, "BORDER")
+	if comic then
+		-- gibi: contorno grosso de tinta e sombra deslocada
+		local sd = cb:CreateTexture(nil, "BACKGROUND", nil, -8)
+		sd:SetTexture(FLAT)
+		sd:SetVertexColor(0, 0, 0, 0.7)
+		sd:SetPoint("TOPLEFT", 4, -4)
+		sd:SetPoint("BOTTOMRIGHT", 4, -4)
+		for i = 0, 1 do UI.Border(cb, { 0.06, 0.05, 0.04, 1 }, i, "BORDER") end
+	else
+		UI.Border(cb, { 0, 0, 0, 0.95 }, 0, "BORDER")
+		UI.Border(cb, { 0.55, 0.45, 0.2, 0.7 }, 1, "BORDER")
+	end
 	cb.icon = cb:CreateTexture(nil, "ARTWORK")
 	cb.icon:SetSize(h + 2, h + 2)
 	cb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
@@ -338,7 +348,7 @@ local function BuildCast(parent, unit, w, h)
 	local bar = CreateFrame("StatusBar", nil, cb)
 	bar:SetPoint("TOPLEFT", 1, -1)
 	bar:SetPoint("BOTTOMRIGHT", -1, 1)
-	bar:SetStatusBarTexture(MEDIA .. "hud_bar")
+	bar:SetStatusBarTexture(comic and FLAT or (MEDIA .. "hud_bar"))
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(0)
 	cb.bar = bar
@@ -371,7 +381,10 @@ local function BuildCast(parent, unit, w, h)
 	cb.spark:SetSize(16, h * 2.4)
 	if fill then cb.spark:SetPoint("CENTER", fill, "RIGHT", 0, 0) else cb.spark:SetPoint("CENTER", bar, "LEFT") end
 	cb.text = tf:CreateFontString(nil, "OVERLAY")
-	cb.text:SetFont(FONT, math.max(8, math.floor(h * 0.72)), "OUTLINE")
+	local cfont = comic and "Interface\\AddOns\\Engenhoca\\Media\\Fonts\\Bangers.ttf" or FONT
+	if cb.text:SetFont(cfont, math.max(8, math.floor(h * (comic and 0.85 or 0.72))), "OUTLINE") == false then
+		cb.text:SetFont(FONT, math.max(8, math.floor(h * 0.72)), "OUTLINE")
+	end
 	cb.text:SetPoint("LEFT", 4, 0)
 	cb.text:SetPoint("RIGHT", -34, 0)
 	cb.text:SetJustifyH("LEFT")
@@ -641,165 +654,264 @@ local function BuildSplit()
 	return S
 end
 
--- Pulso: retrato redondo + vida (com rastro) + recurso; o do alvo espelhado
-local PW, PH, PORT = 240, 60, 56
-local function StatusBar(parent, h)
+-- Gibi (estilo "pulse"): quadro de história em quadrinhos — papel, contorno grosso de
+-- tinta, sombra deslocada, cores chapadas com luz e sombra, etiqueta torta com a vida,
+-- nome em letra de gibi. Vivo: rastro amarelo do dano, pulso com pouca vida, brilho em
+-- combate, faixa de executar e ameaça no alvo.
+local FONTS_DIR = "Interface\\AddOns\\Engenhoca\\Media\\Fonts\\"
+local F_TITLE = FONTS_DIR .. "LuckiestGuy.ttf"
+local F_NUM = FONTS_DIR .. "Bangers.ttf"
+local INK = { 0.06, 0.05, 0.04, 1 }
+local PW, PH, PORT = 252, 62, 60
+local BAR_W = PW - (PORT - 10) - 24
+
+local function ComicFont(fs, file, size, flags)
+	local ok = fs:SetFont(file, size, flags or "THICKOUTLINE")
+	if ok == false then fs:SetFont(FONT, size, "OUTLINE") end
+end
+-- contorno de tinta: "px" linhas pretas, de dentro para fora
+local function Ink(f, px, col)
+	for i = 0, px - 1 do UI.Border(f, col or INK, i, "BORDER") end
+end
+
+-- barra chapada com luz em cima, sombra embaixo e risquinhos a cada 25%
+local function ComicBar(parent, w, h)
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetHeight(h)
+	f:SetSize(w, h)
 	local bg = f:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
-	bg:SetColorTexture(0.04, 0.035, 0.03, 0.9)
-	UI.Border(f, { 0, 0, 0, 1 }, 0, "BORDER")
+	bg:SetColorTexture(0.18, 0.15, 0.13, 1)
+	Ink(f, 2)
 	local trail = CreateFrame("StatusBar", nil, f)
 	trail:SetPoint("TOPLEFT", 1, -1)
 	trail:SetPoint("BOTTOMRIGHT", -1, 1)
-	trail:SetStatusBarTexture(MEDIA .. "hud_bar")
-	trail:SetStatusBarColor(1, 0.9, 0.7, 0.85)
+	trail:SetStatusBarTexture(FLAT)
+	trail:SetStatusBarColor(1, 0.93, 0.3, 1)
 	trail:SetMinMaxValues(0, 1)
 	trail:SetValue(0)
 	local bar = CreateFrame("StatusBar", nil, f)
 	bar:SetAllPoints(trail)
 	bar:SetFrameLevel(trail:GetFrameLevel() + 1)
-	bar:SetStatusBarTexture(MEDIA .. "hud_bar")
+	bar:SetStatusBarTexture(FLAT)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(0)
-	-- brilho de vidro em cima
-	local gl = bar:CreateTexture(nil, "OVERLAY")
-	gl:SetPoint("TOPLEFT")
-	gl:SetPoint("TOPRIGHT")
-	gl:SetHeight(math.max(2, math.floor(h * 0.45)))
-	UI.Gradient(gl, "VERTICAL", { 1, 1, 1, 0 }, { 1, 1, 1, 0.16 })
-	f.bar, f.trail = bar, trail
+	local fill = bar:GetStatusBarTexture()
+	local hi = bar:CreateTexture(nil, "OVERLAY")
+	hi:SetTexture(FLAT)
+	hi:SetVertexColor(1, 1, 1, 0.42)
+	hi:SetPoint("TOPLEFT", bar, "TOPLEFT", 2, -1)
+	if fill then hi:SetPoint("RIGHT", fill, "RIGHT", -1, 0) else hi:SetPoint("RIGHT", bar, "RIGHT") end
+	hi:SetHeight(math.max(2, math.floor(h * 0.26)))
+	local sh = bar:CreateTexture(nil, "OVERLAY")
+	sh:SetTexture(FLAT)
+	sh:SetVertexColor(0, 0, 0, 0.3)
+	sh:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
+	if fill then sh:SetPoint("RIGHT", fill, "RIGHT", 0, 0) else sh:SetPoint("RIGHT", bar, "RIGHT") end
+	sh:SetHeight(math.max(2, math.floor(h * 0.3)))
+	local top = CreateFrame("Frame", nil, f)
+	top:SetAllPoints()
+	top:SetFrameLevel(bar:GetFrameLevel() + 2)
+	for i = 1, 3 do
+		local t = top:CreateTexture(nil, "OVERLAY")
+		t:SetTexture(FLAT)
+		t:SetVertexColor(INK[1], INK[2], INK[3], 0.55)
+		t:SetSize(2, math.max(3, math.floor(h * 0.45)))
+		t:SetPoint("BOTTOM", f, "BOTTOMLEFT", math.floor(w * i / 4), 1)
+	end
+	f.bar, f.trail, f.top = bar, trail, top
 	return f
 end
 
-local function PulseFrame(name, unit, mirror)
+-- etiqueta torta (amarela com contorno) — o número grande da vida
+local function Tag(parent, angle)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(50, 26)
+	local function Piece(w, h, col, sub)
+		local t = f:CreateTexture(nil, "ARTWORK", nil, sub)
+		t:SetTexture(FLAT)
+		t:SetSize(w, h)
+		t:SetPoint("CENTER")
+		t:SetVertexColor(col[1], col[2], col[3], col[4] or 1)
+		if t.SetRotation then pcall(t.SetRotation, t, math.rad(angle)) end
+		return t
+	end
+	Piece(52, 26, INK, 0)
+	Piece(46, 20, { 1, 0.84, 0.12 }, 1)
+	local hl = Piece(46, 5, { 1, 1, 1, 0.45 }, 2)
+	hl:ClearAllPoints()
+	hl:SetPoint("CENTER", 0, 5)
+	f.text = f:CreateFontString(nil, "OVERLAY")
+	ComicFont(f.text, F_NUM, 17, "")
+	f.text:SetTextColor(INK[1], INK[2], INK[3])
+	f.text:SetPoint("CENTER", 0, -1)
+	if f.text.SetRotation then pcall(f.text.SetRotation, f.text, math.rad(angle)) end
+	return f
+end
+
+local function ComicFrame(name, unit, mirror)
 	local b = UnitButton(name, unit, PW, PH)
 	local a = b.art
 	local box = CreateFrame("Frame", nil, a)
-	box:SetPoint("TOPLEFT", mirror and 0 or (PORT - 8), 0)
-	box:SetPoint("BOTTOMRIGHT", mirror and -(PORT - 8) or 0, 0)
-	local bg = box:CreateTexture(nil, "BACKGROUND")
-	bg:SetAllPoints()
-	bg:SetColorTexture(0.05, 0.045, 0.04, 0.82)
-	UI.Border(box, { 0.42, 0.34, 0.18, 0.9 }, 0, "BORDER")
+	box:SetPoint("TOPLEFT", mirror and 0 or (PORT - 10), -4)
+	box:SetPoint("BOTTOMRIGHT", mirror and -(PORT - 10) or 0, 2)
+	-- papel com sombra deslocada (o "pop" do gibi)
+	local shadow = box:CreateTexture(nil, "BACKGROUND", nil, -8)
+	shadow:SetTexture(FLAT)
+	shadow:SetVertexColor(0, 0, 0, 0.75)
+	shadow:SetPoint("TOPLEFT", 5, -5)
+	shadow:SetPoint("BOTTOMRIGHT", 5, -5)
+	local paper = box:CreateTexture(nil, "BACKGROUND", nil, 0)
+	paper:SetAllPoints()
+	UI.Gradient(paper, "VERTICAL", { 0.9, 0.82, 0.62, 0.97 }, { 0.99, 0.94, 0.78, 0.97 })
+	Ink(box, 3)
+	-- retícula (pontinhos) no canto
+	for r = 0, 2 do
+		for c = 0, 5 do
+			local d = box:CreateTexture(nil, "BACKGROUND", nil, 2)
+			d:SetTexture(MEDIA .. "orb_mask")
+			local sz = 4 - r
+			d:SetSize(sz, sz)
+			d:SetVertexColor(0.55, 0.3, 0.15, 0.28)
+			local x = 8 + c * 7 + (r % 2) * 3
+			if mirror then
+				d:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", x, 5 + r * 6)
+			else
+				d:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -x, 5 + r * 6)
+			end
+		end
+	end
 	b.box = box
 	-- brilhos: combate (dourado, respirando) e pouca vida / executar (pulsando)
-	b.combat = Glow(box, { 1, 0.78, 0.25 })
+	b.combat = Glow(box, { 1, 0.8, 0.2 })
 	b.combat:SetAlpha(0)
-	b.combatAG = Pulse(b.combat, 0.25, 0.85, 1.1)
+	b.combatAG = Pulse(b.combat, 0.25, 0.9, 1.1)
 	local lowWrap = CreateFrame("Frame", nil, box)
 	lowWrap:SetAllPoints()
 	b.lowG = Glow(lowWrap, unit == "player" and { 1, 0.08, 0.05 } or { 1, 0.5, 0.05 })
 	b.lowAG = Pulse(lowWrap, 0.3, 1, unit == "player" and 0.45 or 0.35)
-	-- retrato redondo com anel
+	-- retrato redondo: tinta, anel colorido, retrato
 	local pf = CreateFrame("Frame", nil, a)
 	pf:SetSize(PORT, PORT)
 	pf:SetPoint(mirror and "RIGHT" or "LEFT", a, mirror and "RIGHT" or "LEFT", 0, 0)
-	pf:SetFrameLevel(box:GetFrameLevel() + 6)
-	local ring = pf:CreateTexture(nil, "BACKGROUND")
+	pf:SetFrameLevel(box:GetFrameLevel() + 8)
+	local ps = pf:CreateTexture(nil, "BACKGROUND", nil, -2)
+	ps:SetTexture(MEDIA .. "orb_mask")
+	ps:SetVertexColor(0, 0, 0, 0.75)
+	ps:SetSize(PORT, PORT)
+	ps:SetPoint("CENTER", 4, -4)
+	local ink = pf:CreateTexture(nil, "BACKGROUND", nil, 0)
+	ink:SetTexture(MEDIA .. "orb_mask")
+	ink:SetVertexColor(INK[1], INK[2], INK[3], 1)
+	ink:SetAllPoints()
+	local ring = pf:CreateTexture(nil, "BORDER")
 	ring:SetTexture(MEDIA .. "orb_mask")
-	ring:SetAllPoints()
-	local inner = pf:CreateTexture(nil, "BORDER")
+	ring:SetPoint("TOPLEFT", 3, -3)
+	ring:SetPoint("BOTTOMRIGHT", -3, 3)
+	local inner = pf:CreateTexture(nil, "BORDER", nil, 1)
 	inner:SetTexture(MEDIA .. "orb_mask")
-	inner:SetVertexColor(0, 0, 0, 1)
-	inner:SetPoint("TOPLEFT", 3, -3)
-	inner:SetPoint("BOTTOMRIGHT", -3, 3)
+	inner:SetVertexColor(INK[1], INK[2], INK[3], 1)
+	inner:SetPoint("TOPLEFT", 7, -7)
+	inner:SetPoint("BOTTOMRIGHT", -7, 7)
 	local port = pf:CreateTexture(nil, "ARTWORK")
-	port:SetPoint("TOPLEFT", 4, -4)
-	port:SetPoint("BOTTOMRIGHT", -4, 4)
+	port:SetPoint("TOPLEFT", 8, -8)
+	port:SetPoint("BOTTOMRIGHT", -8, 8)
 	local mask = pf:CreateMaskTexture()
 	mask:SetTexture(MEDIA .. "orb_mask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	mask:SetAllPoints(port)
 	if port.AddMaskTexture then pcall(port.AddMaskTexture, port, mask) end
-	b.ring, b.port = ring, port
-	-- nome / texto da vida
-	local pad = 8
-	local nm = box:CreateFontString(nil, "OVERLAY")
-	nm:SetFont(FONT, 11, "OUTLINE")
+	b.ring, b.port, b.pf = ring, port, pf
+	-- nome: letra de gibi, branca com contorno, "colada" na borda de cima
+	local top = CreateFrame("Frame", nil, a)
+	top:SetAllPoints()
+	top:SetFrameLevel(pf:GetFrameLevel() + 2)
+	local nm = top:CreateFontString(nil, "OVERLAY")
+	ComicFont(nm, F_TITLE, 13)
+	nm:SetTextColor(1, 1, 1)
 	nm:SetWordWrap(false)
-	local ht = box:CreateFontString(nil, "OVERLAY")
-	ht:SetFont(FONT, 11, "OUTLINE")
 	if mirror then
-		nm:SetPoint("TOPRIGHT", box, "TOPRIGHT", -14, -5)
-		nm:SetPoint("LEFT", box, "LEFT", 70, 0)
+		nm:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -14, -9)
+		nm:SetPoint("LEFT", box, "LEFT", 56, 0)
 		nm:SetJustifyH("RIGHT")
-		ht:SetPoint("TOPLEFT", box, "TOPLEFT", pad, -5)
 	else
-		nm:SetPoint("TOPLEFT", box, "TOPLEFT", 14, -5)
-		nm:SetPoint("RIGHT", box, "RIGHT", -70, 0)
+		nm:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 14, -9)
+		nm:SetPoint("RIGHT", box, "RIGHT", -56, 0)
 		nm:SetJustifyH("LEFT")
-		ht:SetPoint("TOPRIGHT", box, "TOPRIGHT", -pad, -5)
 	end
-	b.name, b.hpText = nm, ht
-	local hp = StatusBar(box, 18)
-	hp:SetPoint("TOPLEFT", box, "TOPLEFT", mirror and pad or 14, -20)
-	hp:SetPoint("TOPRIGHT", box, "TOPRIGHT", mirror and -14 or -pad, -20)
-	local pw = StatusBar(box, 8)
-	pw:SetPoint("TOPLEFT", hp, "BOTTOMLEFT", 0, -3)
-	pw:SetPoint("TOPRIGHT", hp, "BOTTOMRIGHT", 0, -3)
-	local pt = pw.bar:CreateFontString(nil, "OVERLAY")
-	pt:SetFont(FONT, 8, "OUTLINE")
-	pt:SetPoint(mirror and "LEFT" or "RIGHT", mirror and 3 or -3, 0)
-	b.hp, b.pw, b.powText = hp, pw, pt
+	b.name = nm
+	-- etiqueta torta com o % da vida, saindo do canto
+	local tag = Tag(top, mirror and 7 or -7)
+	tag:SetPoint("CENTER", box, mirror and "TOPLEFT" or "TOPRIGHT", mirror and 18 or -18, -2)
+	b.tag = tag
+	-- vida e recurso
+	local hp = ComicBar(box, BAR_W, 20)
+	hp:SetPoint("TOPLEFT", box, "TOPLEFT", mirror and 10 or 14, -15)
+	local val = hp.top:CreateFontString(nil, "OVERLAY")
+	ComicFont(val, F_NUM, 12, "OUTLINE")
+	val:SetTextColor(1, 1, 1)
+	val:SetPoint(mirror and "RIGHT" or "LEFT", hp, mirror and "RIGHT" or "LEFT", mirror and -6 or 6, 0)
+	local pw = ComicBar(box, BAR_W - 30, 10)
+	pw:SetPoint(mirror and "TOPRIGHT" or "TOPLEFT", hp, mirror and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, -4)
+	local pt = pw.top:CreateFontString(nil, "OVERLAY")
+	ComicFont(pt, F_NUM, 9, "OUTLINE")
+	pt:SetPoint(mirror and "LEFT" or "RIGHT", pw, mirror and "LEFT" or "RIGHT", mirror and 4 or -4, 0)
+	b.hp, b.pw, b.val, b.powText = hp, pw, val, pt
 	b.lowG:ClearAllPoints()
-	b.lowG:SetAllPoints(hp)
+	b.lowG:SetAllPoints(box)
 	return b
 end
 
+local GREEN_HP = { 0.2, 0.82, 0.24 }
+
 local function BuildPulse()
-	local k = K()
 	local S = { key = "pulse", pieces = {}, me = {}, tg = {} }
-	local me = PulseFrame("EngenhocaUFPulseMe", "player", false)
-	-- pontos de combo: fileira embaixo do recurso
+	local me = ComicFrame("EngenhocaUFPulseMe", "player", false)
+	-- pontos de combo: losangos de tinta embaixo do recurso
 	local cr = CreateFrame("Frame", nil, me.box)
-	cr:SetSize(5 * 14 + 4 * 3, 5)
-	cr:SetPoint("TOPLEFT", me.pw, "BOTTOMLEFT", 0, -3)
+	cr:SetSize(5 * 12, 10)
+	cr:SetPoint("LEFT", me.pw, "RIGHT", 6, 0)
 	local dots = {}
 	for i = 1, 5 do
 		local t = cr:CreateTexture(nil, "ARTWORK")
 		t:SetTexture(FLAT)
-		t:SetSize(14, 5)
-		t:SetPoint("LEFT", (i - 1) * 17, 0)
+		t:SetSize(7, 7)
+		t:SetPoint("LEFT", (i - 1) * 11, 0)
+		if t.SetRotation then pcall(t.SetRotation, t, math.rad(45)) end
 		dots[i] = t
 	end
 	cr:Hide()
 	S.me[#S.me + 1] = {
-		hp = me.hp.bar, trail = me.hp.trail, hpText = me.hpText,
-		tintHp = function(r, g, b) me.hp.bar:SetStatusBarColor(r, g, b) end,
+		hp = me.hp.bar, trail = me.hp.trail, hpVal = me.val, hpPct = me.tag.text,
+		tintHp = function() me.hp.bar:SetStatusBarColor(GREEN_HP[1], GREEN_HP[2], GREEN_HP[3]) end,
 		pow = me.pw.bar, powText = me.powText,
 		tintPow = function(r, g, b) me.pw.bar:SetStatusBarColor(r, g, b) end,
 		name = me.name, port = me.port, ring = me.ring, low = me.lowG, lowAG = me.lowAG,
 		comboF = cr, combos = dots, pips = true,
 	}
-	me.lowG:ClearAllPoints()
-	me.lowG:SetAllPoints(me.box)
 	S.pieces.me = me
-	S.castMe = BuildCast(me, "player", PW - PORT - 4, 13)
-	S.castMe:SetPoint("TOPRIGHT", me, "BOTTOMRIGHT", 0, -6)
-	local tg = PulseFrame("EngenhocaUFPulseTarget", "target", true)
-	-- faixa de executar (20%) na vida do alvo
-	local mark = tg.hp.bar:CreateTexture(nil, "OVERLAY", nil, 3)
+	S.castMe = BuildCast(me, "player", BAR_W + 10, 14, true)
+	S.castMe:SetPoint("TOPRIGHT", me, "BOTTOMRIGHT", -2, -10)
+	local tg = ComicFrame("EngenhocaUFPulseTarget", "target", true)
+	-- faixa de executar (20%): um traço de tinta na vida do alvo
+	local mark = tg.hp.top:CreateTexture(nil, "OVERLAY", nil, 3)
 	mark:SetTexture(FLAT)
-	mark:SetVertexColor(1, 0.78, 0.3, 0.75)
-	mark:SetWidth(1)
-	mark:SetPoint("TOP", tg.hp.bar, "TOPLEFT", math.floor((PW - PORT + 8 - 22) * EXECUTE), 0)
-	mark:SetPoint("BOTTOM", tg.hp.bar, "BOTTOMLEFT", math.floor((PW - PORT + 8 - 22) * EXECUTE), 0)
-	-- ameaça: faixa fina em cima do quadro
+	mark:SetVertexColor(INK[1], INK[2], INK[3], 1)
+	mark:SetSize(3, 24)
+	mark:SetPoint("CENTER", tg.hp, "LEFT", math.floor(BAR_W * EXECUTE), 0)
+	-- ameaça: faixa embaixo do quadro
 	local th = tg.box:CreateTexture(nil, "OVERLAY", nil, 4)
 	th:SetTexture(FLAT)
-	th:SetHeight(2)
-	th:SetPoint("BOTTOMLEFT", tg.box, "TOPLEFT", 0, 1)
-	th:SetPoint("BOTTOMRIGHT", tg.box, "TOPRIGHT", 0, 1)
+	th:SetHeight(4)
+	th:SetPoint("TOPLEFT", tg.box, "BOTTOMLEFT", 6, -1)
+	th:SetPoint("TOPRIGHT", tg.box, "BOTTOMRIGHT", -6, -1)
 	th:Hide()
-	-- marcador de raide no retrato
-	local raid = tg.art:CreateTexture(nil, "OVERLAY", nil, 5)
+	-- marcador de raide em cima do retrato
+	local raid = tg.pf:CreateTexture(nil, "OVERLAY", nil, 5)
 	raid:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
-	raid:SetSize(18, 18)
-	raid:SetPoint("CENTER", tg, "TOPRIGHT", -PORT / 2, -2)
+	raid:SetSize(20, 20)
+	raid:SetPoint("CENTER", tg.pf, "TOP", 0, 0)
 	raid:Hide()
 	S.tg[#S.tg + 1] = {
-		hp = tg.hp.bar, trail = tg.hp.trail, hpText = tg.hpText,
+		hp = tg.hp.bar, trail = tg.hp.trail, hpVal = tg.val, hpPct = tg.tag.text,
 		tintHp = function(r, g, b) tg.hp.bar:SetStatusBarColor(r, g, b) end,
 		pow = tg.pw.bar, powWrap = tg.pw, powText = tg.powText,
 		tintPow = function(r, g, b) tg.pw.bar:SetStatusBarColor(r, g, b) end,
@@ -807,11 +919,15 @@ local function BuildPulse()
 		threat = th, raid = raid, markLine = mark,
 	}
 	S.pieces.tg = tg
-	S.castTg = BuildCast(tg, "target", PW - PORT - 4, 13)
-	S.castTg:SetPoint("TOPLEFT", tg, "BOTTOMLEFT", 0, -6)
+	S.castTg = BuildCast(tg, "target", BAR_W + 10, 14, true)
+	S.castTg:SetPoint("TOPLEFT", tg, "BOTTOMLEFT", 2, -10)
 	S.combat = { me.combat, me.combatAG }
-	S.Restyle = function() end
-	S.hpColor = function() return ClassRGB("player") end
+	S.Restyle = function()
+		local m = TextMode()
+		me.tag:SetShown(m == "both" or m == "pct")
+		tg.tag:SetShown(m == "both" or m == "pct")
+	end
+	S.hpColor = function() return GREEN_HP[1], GREEN_HP[2], GREEN_HP[3] end
 	return S
 end
 
@@ -1255,6 +1371,8 @@ function UF.Apply()
 		RefreshAll()
 	end
 	applied = st
+	-- com um Modelo de interface ligado ele continua; só as peças de você / alvo dele somem
+	if NS.Orbs and NS.Orbs.MuteUnits then NS.Orbs.MuteUnits(st ~= "game") end
 	-- a sua barra de lançamento: a do quadro fica no lugar da outra (e volta quando sai)
 	if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
 end
@@ -1324,7 +1442,12 @@ boot:SetScript("OnEvent", function(_, ev)
 		-- um Modelo de interface ligado / desligado: ele manda
 		if NS.Orbs and NS.Orbs.Layout and hooksecurefunc then
 			hooksecurefunc(NS.Orbs, "Layout", function()
-				if Style() ~= applied then UF.Apply() end
+				if Style() ~= applied then
+					UF.Apply()
+				elseif NS.Orbs.MuteUnits then
+					-- (o Modelo pode ter montado peças novas)
+					NS.Orbs.MuteUnits(applied ~= "game")
+				end
 			end)
 		end
 	elseif pending then
@@ -1362,11 +1485,11 @@ local function Rect(p, w, h, x, y, col)
 	return t
 end
 local function DrawTile(p, st)
-	local RED, BLUE, GOLD = { 0.8, 0.1, 0.1 }, { 0.15, 0.4, 0.95 }, { 0.75, 0.6, 0.3 }
+	local RED, BLUE, GOLD, GREEN = { 0.8, 0.1, 0.1 }, { 0.15, 0.4, 0.95 }, { 0.75, 0.6, 0.3 }, { 0.2, 0.78, 0.24 }
 	if st == "game" then
 		for _, s in ipairs({ -1, 1 }) do
 			Rect(p, 50, 18, s * 30, 6, { 0.12, 0.1, 0.08 })
-			Rect(p, 34, 5, s * 30 + s * -5, 9, { 0.2, 0.75, 0.25 })
+			Rect(p, 34, 5, s * 30 + s * -5, 9, GREEN)
 			Rect(p, 34, 3, s * 30 + s * -5, 3, BLUE)
 			Disc(p, 16, s * 52, 6, GOLD)
 		end
@@ -1380,17 +1503,27 @@ local function DrawTile(p, st)
 		Disc(p, 28, 32, 4, RED, MEDIA .. "orb_mask_left"); Disc(p, 28, 32, 4, BLUE, MEDIA .. "orb_mask_right")
 		Bezel(p, 40, 32, 4, MEDIA .. "orb_split")
 	else
+		-- gibi: papel com contorno grosso e sombra, barra verde, etiqueta amarela
 		for _, s in ipairs({ -1, 1 }) do
-			Rect(p, 40, 16, s * 24 + s * 6, 4, { 0.07, 0.06, 0.05 })
-			Rect(p, 34, 7, s * 24 + s * 6, 7, s < 0 and { 0.0, 0.44, 0.87 } or RED)
-			Rect(p, 34, 3, s * 24 + s * 6, 0, BLUE)
-			Disc(p, 18, s * 54, 4, s < 0 and { 0.0, 0.44, 0.87 } or GOLD)
+			local cx = s * 28
+			Rect(p, 46, 22, cx + 3, 1, { 0, 0, 0, 0.7 })
+			Rect(p, 46, 22, cx, 4, { 0.06, 0.05, 0.04 })
+			Rect(p, 42, 18, cx, 4, { 0.98, 0.92, 0.74 })
+			Rect(p, 34, 6, cx, 6, { 0.06, 0.05, 0.04 })
+			Rect(p, 32, 4, cx, 6, s < 0 and GREEN or RED)
+			Rect(p, 24, 3, cx, 0, BLUE)
+			Disc(p, 22, s * 52, 4, { 0.06, 0.05, 0.04 })
+			Disc(p, 17, s * 52, 4, s < 0 and { 0.0, 0.44, 0.87 } or GOLD)
+			local tg = Rect(p, 14, 8, cx + s * -18, 16, { 1, 0.84, 0.12 })
+			if tg.SetRotation then pcall(tg.SetRotation, tg, math.rad(s < 0 and -8 or 8)) end
 		end
 	end
 end
 
+-- cartão "Estilo dos quadros": os 4 estilos; com um da Engenhoca escolhido, os ajustes
+-- aparecem embaixo (com "Do jogo" o cartão fica curto: nada apagado sem uso)
 function UF.BuildCard(body)
-	local card = NS.CardAt(body, L.UF_SEC, 0, 340)
+	local card = NS.CardAt(body, L.UF_SEC, 0, 200)
 	local tiles = {}
 	for i, st in ipairs(STYLES) do
 		local b = CreateFrame("Button", nil, card)
@@ -1408,22 +1541,6 @@ function UF.BuildCard(body)
 		hl:SetVertexColor(1, 1, 1, 0.06)
 		hl:SetAllPoints(b.fill)
 		b:SetScript("OnClick", function()
-			if HudOn() then
-				-- um Modelo de interface manda nos quadros: pergunta e troca aqui mesmo
-				if st == "game" then return end
-				local O = NS.Orbs
-				NS.Confirm(string.format(L.UF_HUD_ASK, O.ThemeName and O.ThemeName() or ""), function()
-					if Locked() then
-						NS.Print(L.UF_LATER)
-						return
-					end
-					D().style = st
-					if O.TurnOff then O.TurnOff() end
-					UF.Apply()
-					NS.Refresh()
-				end)
-				return
-			end
 			D().style = st
 			if Locked() then NS.Print(L.UF_LATER) end
 			UF.Apply()
@@ -1436,25 +1553,35 @@ function UF.BuildCard(body)
 	desc:SetPoint("TOPLEFT", 16, -38 - TILE_H - 10)
 	desc:SetPoint("RIGHT", card, "RIGHT", -16, 0)
 	desc:SetSpacing(2)
-	-- ajustes (valem para os três estilos da Engenhoca)
-	local y0 = -38 - TILE_H - 46
-	local size = UI.Slider(card, L.UF_SIZE, 60, 160, 5,
+	-- ajustes: uma área que só aparece com um estilo da Engenhoca
+	local ctl = CreateFrame("Frame", nil, card)
+	ctl:SetPoint("LEFT", card, "LEFT", 0, 0)
+	ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
+	ctl:SetHeight(118)
+	local sep = ctl:CreateTexture(nil, "ARTWORK")
+	sep:SetColorTexture(1, 1, 1, 0.06)
+	sep:SetHeight(1)
+	sep:SetPoint("TOPLEFT", 14, 0)
+	sep:SetPoint("TOPRIGHT", -14, 0)
+	-- linha 1: Tamanho | Números
+	local size = UI.Slider(ctl, L.UF_SIZE, 60, 160, 5,
 		function() return tonumber(D().scale) or 100 end,
 		function(v)
 			D().scale = v
 			UF.Restyle()
 		end,
 		function(v) return v .. "%" end)
-	size:SetPoint("TOPLEFT", 14, y0)
-	size:SetWidth(220)
-	local tl = UI.Label(card, L.UF_TEXT, "GameFontHighlight", C.text)
-	tl:SetPoint("TOPLEFT", 14, y0 - 54)
+	size:SetPoint("TOPLEFT", 14, -10)
+	size:SetWidth(230)
+	local tl = UI.Label(ctl, L.UF_TEXT, "GameFontHighlight", C.text)
+	tl:SetPoint("TOPLEFT", 280, -24)
 	local chips = {}
 	local prev = tl
 	for _, o in ipairs({ { "both", L.UF_TX_BOTH }, { "pct", "%" }, { "num", L.UF_TX_NUM }, { "off", L.UF_TX_OFF } }) do
 		local key = o[1]
-		local b = UI.Button(card, key == "pct" and 34 or 58, 20, o[2], "flat")
+		local b = UI.Button(ctl, 10, 20, o[2], "flat")
 		b.text:SetFontObject("GameFontHighlightSmall")
+		b:SetWidth(math.max(34, math.floor((b.text:GetStringWidth() or 30) + 18)))
 		b:SetPoint("LEFT", prev, "RIGHT", prev == tl and 8 or 4, 0)
 		b:SetScript("OnClick", function()
 			D().text = key
@@ -1465,75 +1592,71 @@ function UF.BuildCard(body)
 		chips[#chips + 1] = b
 		prev = b
 	end
-	local checks = {}
-	local cy = y0
+	-- linha 2: as três caixas lado a lado (a explicação fica na dica ao passar o mouse)
+	local x = 14
 	for _, o in ipairs({ { "anim", L.UF_ANIM, L.UF_ANIM_D }, { "alert", L.UF_ALERT, L.UF_ALERT_D }, { "cast", L.UF_CAST, L.UF_CAST_D } }) do
 		local key = o[1]
-		local ck = UI.Check(card, o[2], function() return D()[key] ~= false end, function(v)
+		local ck = UI.Check(ctl, o[2], function() return D()[key] ~= false end, function(v)
 			D()[key] = v and true or false
-			if key == "cast" then
-				if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
-			end
+			if key == "cast" and NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
 			UF.Restyle()
 			NS.Refresh()
-		end, o[3])
-		ck:SetPoint("TOPLEFT", 268, cy)
-		ck:SetPoint("RIGHT", card, "RIGHT", -14, 0)
-		checks[#checks + 1] = ck
-		cy = cy - 38
+		end)
+		local w = math.floor((ck.label:GetStringWidth() or 120) + 34)
+		ck:SetWidth(w)
+		ck:SetPoint("TOPLEFT", x, -58)
+		ck:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(o[2], 1, 0.82, 0.2)
+			GameTooltip:AddLine(o[3], 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		ck:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		x = x + w + 22
 	end
-	local mv = UI.Button(card, 150, 24, L.UF_MOVE)
-	mv:SetPoint("BOTTOMLEFT", 14, 12)
+	-- linha 3: mover / voltar
+	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
+	mv:SetPoint("TOPLEFT", 14, -88)
 	mv:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
-	local back = UI.Button(card, 150, 24, L.UF_BACK)
+	local back = UI.Button(ctl, 150, 24, L.UF_BACK)
 	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
 	back:SetScript("OnClick", function()
 		UF.ResetPos()
 		NS.Refresh()
 	end)
-	local note = UI.Label(card, "", "GameFontHighlightSmall", C.warn)
-	note:SetPoint("LEFT", back, "RIGHT", 12, 0)
-	note:SetPoint("RIGHT", card, "RIGHT", -14, 0)
-	note:SetSpacing(2)
-	local function SetEnabled(w, on)
-		w:SetAlpha(on and 1 or 0.4)
-		if w.EnableMouse then w:EnableMouse(on) end
-		if w.slider then w.slider:EnableMouse(on) end
-	end
 	UI.track[#UI.track + 1] = {
 		Update = function()
-			local hud = HudOn()
 			local want = D().style or "game"
+			if want ~= "orbs" and want ~= "split" and want ~= "pulse" then want = "game" end
 			for _, b in ipairs(tiles) do
 				local sel = b.st == want
-				UI.Paint(b.edge, (sel and not hud) and C.gold or C.line)
-				local c = (sel and not hud) and C.gold or C.text
+				UI.Paint(b.edge, sel and C.gold or C.line)
+				local c = sel and C.gold or C.text
 				b.label:SetTextColor(c[1], c[2], c[3])
-				b:SetAlpha((hud and b.st == "game") and 0.45 or 1)
 			end
-			desc:SetText(L["UF_ST_" .. (hud and "game" or want):upper() .. "_D"])
-			local on = Style() ~= "game"
-			SetEnabled(size, on)
+			local t = L["UF_ST_" .. want:upper() .. "_D"]
+			-- com um Modelo de interface ligado: ele continua, só as suas peças / do alvo trocam
+			if want ~= "game" and HudOn() and NS.Orbs.ThemeName then
+				t = t .. "\n|cffd8b25a" .. string.format(L.UF_HUD_KEEP, NS.Orbs.ThemeName()) .. "|r"
+			end
+			if want ~= "game" and Locked() and Style() ~= applied then t = t .. "\n|cffff9933" .. L.UF_LATER .. "|r" end
+			desc:SetText(t)
+			local dh = desc:GetStringHeight() or 14
+			if type(dh) ~= "number" or dh < 10 then dh = 14 end
+			local on = want ~= "game"
+			ctl:SetShown(on)
+			ctl:ClearAllPoints()
+			ctl:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -(38 + TILE_H + 10 + dh + 12))
+			ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
+			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and 122 or 0))
 			for _, b in ipairs(chips) do
-				SetEnabled(b, on)
 				local sel = (D().text or "both") == b.key
 				UI.Paint(b.edge, sel and C.gold or C.line)
 				if sel then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
 				local tc = sel and C.gold or C.muted
 				b.text:SetTextColor(tc[1], tc[2], tc[3])
 			end
-			tl:SetAlpha(on and 1 or 0.4)
-			for _, ck in ipairs(checks) do SetEnabled(ck, on) end
-			SetEnabled(mv, on)
-			SetEnabled(back, on)
-			if hud then
-				note:SetText(string.format(L.UF_HUD_NOTE, NS.Orbs.ThemeName and NS.Orbs.ThemeName() or ""))
-			elseif want ~= "game" and Locked() and Style() ~= applied then
-				note:SetText(L.UF_LATER)
-			else
-				note:SetText("")
-			end
 		end,
 	}
-	return 350
+	return card
 end

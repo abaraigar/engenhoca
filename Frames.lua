@@ -2085,8 +2085,16 @@ NS.AddPage({
 	icon = "Interface\\Icons\\INV_Misc_Head_Dragon_01", desc = L.FRAMES_DESC,
 	build = function(body)
 		-- estilo dos quadros (do jogo / esferas / esfera dividida / pulso) em cima; o resto desce
-		local top = NS.UF and NS.UF.BuildCard and NS.UF.BuildCard(body) or 0
-		local cc = NS.CardAt(body, L.SEC_CLASSCOLOR, -top, 236)
+		-- (ele muda de altura: os cartões de baixo vêm encostados nele)
+		local uc = NS.UF and NS.UF.BuildCard and NS.UF.BuildCard(body)
+		local function Below(card, above)
+			if not above then return end
+			card:ClearAllPoints()
+			card:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 0, -10)
+			card:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+		end
+		local cc = NS.CardAt(body, L.SEC_CLASSCOLOR, 0, 236)
+		Below(cc, uc)
 		local y = -40
 		for _, o in ipairs({
 			{ "playerName", L.CC_PLAYER, L.CC_PLAYER_DESC },
@@ -2101,7 +2109,8 @@ NS.AddPage({
 		end
 		ColorsPreview(cc)
 
-		local wc = NS.CardAt(body, L.SEC_WIDGET, -top - 246, 122)
+		local wc = NS.CardAt(body, L.SEC_WIDGET, -246, 122)
+		Below(wc, uc and cc)
 		local get, set = Opt("widget")
 		UI.Check(wc, L.W_ON, get, set, L.W_ON_DESC):SetPoint("TOPLEFT", 14, -40)
 		local move = UI.Button(wc, 120, 26, L.W_MOVE)
@@ -2122,7 +2131,8 @@ NS.AddPage({
 		note:SetSpacing(2)
 
 		-- posição dos quadros (você e o alvo)
-		local pc = NS.CardAt(body, L.SEC_UNITPOS, -top - 378, 126)
+		local pc = NS.CardAt(body, L.SEC_UNITPOS, -378, 126)
+		Below(pc, uc and wc)
 		local function PosSlider(label, key, min, max, x)
 			local s = UI.Slider(pc, label, min, max, 5,
 				function()

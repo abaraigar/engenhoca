@@ -2178,18 +2178,41 @@ local function HealthPctFn(c) return UnitHealthPercent("player", true, c) end
 local function PowerPctFn(c) return UnitPowerPercent("player", nil, true, c) end
 local function TargetPctFn(c) return UnitHealthPercent("target", true, c) end
 
--- desliga o Modelo (o "Estilo dos quadros" pediu para usar os dele); volta pela aba Modelos
-function OB.TurnOff()
-	if not NS.db then return end
-	local d = D()
-	local cur = ThemeKey()
-	if THEMES[cur] then
-		if THEMES[cur].pad then d.lastPadTheme = cur else d.lastTheme = cur end
+-- "Estilo dos quadros" por cima do Modelo: as peças de você / alvo do Modelo somem
+-- (transparentes e sem clique); o resto do Modelo (barra, bandeja, XP...) continua
+local function UnitPieces()
+	local t = {}
+	local function Add(...)
+		for i = 1, select("#", ...) do
+			local f = select(i, ...)
+			if f then t[#t + 1] = f end
+		end
 	end
-	d.theme = "off"
-	if type(d.modeTheme) ~= "table" then d.modeTheme = {} end
-	d.modeTheme[InputMode()] = "off"
-	OB.Layout()
+	if ui.dual then Add(ui.dual.left, ui.dual.right, ui.dual.tgt) end
+	if ui.split then Add(ui.split.center, ui.split.tgt) end
+	if ui.souls then Add(ui.souls.box) end
+	if ui.tactical then Add(ui.tactical.me, ui.tactical.tgt) end
+	if ui.padCross then Add(ui.padCross.core, ui.padCross.tgt) end
+	if ui.padBoss then Add(ui.padBoss.tgt, ui.padBoss.cast) end
+	return t
+end
+function OB.MuteUnits(on)
+	if Locked() then return false end
+	for _, f in ipairs(UnitPieces()) do
+		if on then
+			if not f.ufMuted then
+				f.ufMuted = true
+				f.ufMouse = f.IsMouseEnabled and f:IsMouseEnabled() or false
+				f:SetAlpha(0)
+				if f.ufMouse then f:EnableMouse(false) end
+			end
+		elseif f.ufMuted then
+			f.ufMuted = nil
+			f:SetAlpha(1)
+			if f.ufMouse then f:EnableMouse(true) end
+		end
+	end
+	return true
 end
 function OB.ThemeName()
 	local t = THEMES[ThemeKey()]
