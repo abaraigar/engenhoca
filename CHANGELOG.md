@@ -1,6 +1,6 @@
 # Engenhoca
 
-## 1.0.13 (not released yet)
+## 1.0.13
 
 - Loot rolls (Need/Greed): in every HUD layout (controller ones too) the roll window now sits right above the Target frame.
 - Move pieces on screen: with a HUD layout on, the frames now show where the pieces really are (the layout box sits on the HUD, not in the middle of the screen; Highlight bar, Party frames, Cast bar, Tooltip box and Loot rolls show their docked spot). Dragging a docked piece takes it out of the layout's spot for that layout only and keeps it where you dropped it; right-click its frame to send it back to the layout's spot. Cancel (Esc) also puts docked pieces back.
