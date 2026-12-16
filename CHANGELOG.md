@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.11 (not released yet)
+
+- MMO Cross layout (controller): the Highlight bar (procs/DoTs) moved to the left, right above your portrait, so it no longer sits in front of your character or on top of the cast bar. It follows the portraits up when the chat is in the way.
+
 ## 1.0.10
 
 - Controller chat: the typing box stays in its normal place under the messages, and in the controller layouts the chat sits a little higher, so the game's **[A] Send / [X] Channels / [Y] Tab settings / [B] Back** panel fits right under the box instead of covering it (1.0.9 moved the box above the tabs, which made the panel cover the tabs).

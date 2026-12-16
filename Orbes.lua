@@ -3253,12 +3253,11 @@ local function RunLayout()
 		-- Só move a Barra de Destaque (Procs/Buffs) pra cima do retrato esquerdo quando o Grupo (Healer) está ativo;
 		-- sem Grupo, permanece no centro padrão da tela!
 		hbarDock = pActive and { x = pfCenterX, y = zoneTopY } or nil
-		-- Cruz MMO no controle nativo: a barra de lançamento fica em cima das cruzes (y >= 396), bem onde a
-		-- Barra de Destaque (Procs/DoTs) mora no meio da tela -> a de Destaque sobe para logo acima da
-		-- barra de lançamento + barrinha do ataque (nunca uma por cima da outra)
+		-- Cruz MMO no controle nativo: a barra de lançamento fica logo acima das cruzes (y >= 396), na altura
+		-- dos pés do boneco; a Barra de Destaque (Procs/DoTs) no meio da tela ficava em cima dela ou na frente
+		-- do boneco -> vai para a Zona Esquerda (acima do seu retrato), como quando o Grupo está ligado
 		if not hbarDock and isPadCP and th == "pad_ffxiv" then
-			local k = math.max(0.6, math.min(2.5, tonumber(NS.db and NS.db.barScale) or 1))
-			hbarDock = { x = stackX, y = castY + math.floor((22 + 6 + 4) * k + 0.5) + 12 }
+			hbarDock = { x = pfCenterX, y = zoneTopY }
 		end
 		tipDock  = { x = -14, y = 90, pt = "BOTTOMRIGHT" }
 		lootDock = { x = -14, y = math.max(zoneTopY, 260), pt = "BOTTOMRIGHT" }
