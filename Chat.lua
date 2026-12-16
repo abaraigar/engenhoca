@@ -1554,8 +1554,11 @@ function CH.PlaceChat()
 		end
 		if cf.StopMovingOrSizing then
 			hooksecurefunc(cf, "StopMovingOrSizing", function(self)
+				-- o jogo também chama isto ao redimensionar e ao arrumar o chat:
+				-- só grava quando você arrastou de verdade
+				local dragged = chatDragging
 				chatDragging = false
-				if chatBusy or not (NS.db and NS.db.chat) then return end
+				if not dragged or chatBusy or not (NS.db and NS.db.chat) then return end
 				local l, b = self.GetLeft and self:GetLeft(), self.GetBottom and self:GetBottom()
 				if l and b then
 					local k = (self:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
@@ -1567,6 +1570,12 @@ function CH.PlaceChat()
 		for _, fn in ipairs({ "FCF_RestorePositionAndDimensions", "FCF_UpdateDockPosition", "FCF_DockUpdate" }) do
 			if rawget(_G, fn) then hooksecurefunc(fn, QueuePlaceChat) end
 		end
+	end
+	-- 1.0.17: posições gravadas sem você arrastar (o jogo arrumando o chat) tiravam
+	-- o chat do canto de baixo nos Modelos; limpa uma vez
+	if not D().themePosFix then
+		D().themePosFix = true
+		D().themePos = nil
 	end
 	local th = ChatThemeKey()
 	local tx, ty = TargetChatPos(th)

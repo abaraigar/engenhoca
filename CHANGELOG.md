@@ -1,5 +1,11 @@
 # Engenhoca
 
+## Next
+
+- HUD layouts: the empty box of the game's main action bar no longer blocks clicks on the bottom action bar buttons.
+- HUD layouts: the chat goes back to the bottom-left corner. It only remembers a new spot when you drag it yourself (resizing or the game rearranging the chat no longer saves a position).
+- New `/eng mouse` command: lists what is catching the click under the mouse (helps find invisible frames covering buttons).
+
 ## 1.0.16
 
 - Upgrades: new **Filter** button (start of the summary line, in the character panel and in the Auction House tab). It opens an advanced filter: require stats (all of them or any of them, each with min and max), weapon minimum DPS and average damage, set pieces only, price per piece (min/max, gold), show also what isn't an upgrade, and sort by upgrade, price or the chosen stats. With it on, each slot lists up to 10 options, so it works as a stat search over the auction scan.

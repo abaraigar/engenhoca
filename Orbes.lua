@@ -287,6 +287,7 @@ local STANCE_BTN_PROBES = {
 	"MultiCastSlotButton1", "MultiCastActionButton1", "PetActionButton1",
 }
 
+local barMouseOff = {} -- caixas de barra do jogo que perderam o clique (voltam no Restore)
 local savedFrames = {}  -- [frame] = { pts = {...}, scale = n, alpha = n, mouse = b, origX = n }
 local chromeHooked = setmetatable({}, { __mode = "k" })
 local utilHooked = setmetatable({}, { __mode = "k" })
@@ -745,6 +746,8 @@ local function RestoreClassicBar()
 	for f, orig in pairs(savedFrames) do
 		RestoreFrame(f, orig)
 	end
+	for f in pairs(barMouseOff) do pcall(f.EnableMouse, f, true) end
+	wipe(barMouseOff)
 	wipe(savedFrames)
 	wipe(activeUtils)
 	barReplaced = false
@@ -763,6 +766,15 @@ local function HideAllClassicChrome()
 	for _, fn in ipairs({ "MainMenuBar", "MainMenuBarArtFrame", "MainMenuBarOverlayFrame",
 		"MainActionBar", "MicroButtonAndBagsBar", "MicroMenu", "MicroMenuContainer", "BagsBar" }) do
 		HideContainerChrome(rawget(_G, fn), nil)
+	end
+	-- as caixas das barras do jogo ficam vazias no lugar antigo (os botões vêm para o
+	-- Modelo), mas seguem pegando clique: invisíveis, tampavam os botões de baixo
+	for _, fn in ipairs({ "MainActionBar", "MainMenuBar", "MultiBarBottomLeft", "MultiBarBottomRight" }) do
+		local f = rawget(_G, fn)
+		if type(f) == "table" and f.EnableMouse and f.IsMouseEnabled and f:IsMouseEnabled() then
+			barMouseOff[f] = true
+			pcall(f.EnableMouse, f, false)
+		end
 	end
 	CleanActionButtonArt(true)
 end
