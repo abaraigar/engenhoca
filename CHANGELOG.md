@@ -1,6 +1,6 @@
 # Engenhoca
 
-## 1.0.16 (not released yet)
+## 1.0.16
 
 - Upgrades: new **Filter** button (start of the summary line, in the character panel and in the Auction House tab). It opens an advanced filter: require stats (all of them or any of them, each with min and max), weapon minimum DPS and average damage, set pieces only, price per piece (min/max, gold), show also what isn't an upgrade, and sort by upgrade, price or the chosen stats. With it on, each slot lists up to 10 options, so it works as a stat search over the auction scan.
 - Upgrades: the item that counts in each slot is now always marked in green (Best value and Biggest upgrade too, not only Spend up to). Only items with a known price that are a real upgrade are picked there.
