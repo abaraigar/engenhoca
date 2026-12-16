@@ -125,8 +125,10 @@ end
 function M.CanDualWield(class, role)
 	if DUAL_WIELD[class] then return true end
 	if class == "SHAMAN" then
-		if role == "str" or (not role and NS.db and D().role == "str") then return true end
+		-- (Aperfeiçoamento/Força NÃO garante: no WoW Forever o Xamã pode não ter "Empunhar Duas Armas";
+		-- só vale se ele conhece a habilidade ou já está com uma arma na mão secundária)
 		if IsSpellKnown and (IsSpellKnown(30798) or IsSpellKnown(674)) then return true end
+		if IsPlayerSpell and (IsPlayerSpell(30798) or IsPlayerSpell(674)) then return true end
 		if GetInventoryItemLink then
 			local ok, oh = pcall(GetInventoryItemLink, "player", 17)
 			oh = ok and Plain(oh, "string") or nil
