@@ -1551,6 +1551,16 @@ function AH.Classify(itemID, bound)
 		return "discard", whyOut, price
 	end
 	if bound == nil then bound = (it.bind == 1) end
+	-- equipamento ligado que já não serve (Melhorias compara com o que você veste)
+	local UP = NS.Upgrades
+	if bound and (it.class == 2 or it.class == 4) and UP and UP.SpareGear then
+		local okS, why = pcall(UP.SpareGear, itemID)
+		if okS and why then
+			local txt = why == "cant" and L.AH_WHY_CANTUSE or L.AH_WHY_SPARE
+			if it.sell > 0 then return "sell", txt, price end
+			return "discard", txt, price
+		end
+	end
 	if bound then return "keep", L.AH_WHY_BOUND, price end
 	if not price then return "keep", L.AH_WHY_NOPRICE, nil end
 	local net = price * AH_CUT

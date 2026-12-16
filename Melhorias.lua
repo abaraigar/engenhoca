@@ -42,7 +42,7 @@ NS.DEFAULTS.up = {
 	-- Filtro avançado (botão "Filtro"): atributos exigidos (com mínimo/máximo), "qualquer um",
 	-- DPS e dano médio mínimos da arma, preço por peça (ouro), só conjunto, mostrar o que não
 	-- melhora e a ordem da lista ("gain" melhoria, "price" preço, "stat" soma dos atributos)
-	adv = { stats = {}, any = false, dps = 0, avg = 0, pmin = 0, pmax = 0, set = false, notUp = false, sort = "gain" },
+	adv = { stats = {}, any = false, dps = 0, avg = 0, pmin = 0, pmax = 0, set = false, notUp = false, allLv = false, sort = "gain" },
 }
 local function D() return NS.db.up end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -480,7 +480,23 @@ do
 	local ADV_STATS = { "STR", "AGI", "STA", "INT", "SPI", "AP", "SP", "HEAL", "CRIT", "HIT", "HASTE", "MP5",
 		"DEF", "DODGE", "PARRY", "BLOCK", "BLOCKV", "ARMOR" }
 	M.ADV_STATS = ADV_STATS
+	-- dano das escolas que a SUA classe usa (xamã: Natureza; bruxo: Sombra e Fogo...):
+	-- entram no fim da lista quando o jogo já diz a classe
+	local SCHOOLS = { "SP_NAT", "SP_FIRE", "SP_FROST", "SP_SHADOW", "SP_ARCANE", "SP_HOLY" }
+	local schoolsIn = false
+	local function AddSchools()
+		if schoolsIn then return end
+		local _, cls = UnitClass("player")
+		if not cls then return end
+		schoolsIn = true
+		local share = SCHOOL_SHARE[cls]
+		if not share then return end
+		for _, code in ipairs(SCHOOLS) do
+			if (share[code] or 0) >= 0.6 then ADV_STATS[#ADV_STATS + 1] = code end
+		end
+	end
 	local function Adv()
+		AddSchools()
 		local d = D()
 		local a = type(d.adv) == "table" and d.adv or {}
 		d.adv = a
@@ -501,11 +517,11 @@ do
 		if a.set then n = n + 1 end
 		return n
 	end
-	local function AdvOn(a) return AdvCount(a) > 0 or a.notUp == true or a.sort ~= "gain" end
+	local function AdvOn(a) return AdvCount(a) > 0 or a.notUp == true or a.allLv == true or a.sort ~= "gain" end
 	local function AdvReset()
 		local a = Adv()
 		wipe(a.stats)
-		a.any, a.set, a.notUp, a.sort = false, false, false, "gain"
+		a.any, a.set, a.notUp, a.allLv, a.sort = false, false, false, false, "gain"
 		a.dps, a.avg, a.pmin, a.pmax = 0, 0, 0, 0
 	end
 	-- (o L devolve a própria chave quando falta o texto: nome curto se houver, senão o nome do atributo)
@@ -530,15 +546,26 @@ do
 		local st = link and StatsOf(link)
 		if not st then return nil end
 		t = {}
-		local school = 0
+		local school, sch = 0, {}
 		for key, v in pairs(st) do
 			local code = type(key) == "string" and StatCode(key)
 			local n = Plain(v, "number")
 			if code and n then
-				if code:find("^SP_") then school = math.max(school, n) else t[code] = (t[code] or 0) + n end
+				if code:find("^SP_") then
+					sch[code] = (sch[code] or 0) + n
+					school = math.max(school, sch[code])
+				else
+					t[code] = (t[code] or 0) + n
+				end
 			end
 		end
-		if school > 0 then t.SP = (t.SP or 0) + school end
+		-- dano de uma escola = o Poder mágico (vale para todas) + o só daquela escola
+		local gen = t.SP or 0
+		if school > 0 then t.SP = gen + school end
+		for _, code in ipairs(SCHOOLS) do
+			local v = gen + (sch[code] or 0)
+			if v > 0 then t[code] = v end
+		end
 		if next(st) ~= nil then totCache[link] = t end
 		return t
 	end
@@ -666,6 +693,7 @@ do
 		elseif a.pmin > 0 then out[#out + 1] = Money(a.pmin) .. "+" end
 		if a.set then out[#out + 1] = L.UP_ADV_SETW end
 		if a.notUp then out[#out + 1] = L.UP_ADV_NOTUP_S end
+		if a.allLv then out[#out + 1] = L.UP_ADV_ALLLV_S end
 		return table.concat(out, " · ")
 	end
 	local function AdvKey()
@@ -677,7 +705,7 @@ do
 			if r then s[#s + 1] = code .. "=" .. tostring(type(r) == "table" and r.min or 0) .. "/" .. tostring(type(r) == "table" and r.max or 0) end
 		end
 		return table.concat(s, ",") .. "|" .. tostring(a.any) .. "|" .. a.dps .. "|" .. a.avg .. "|" .. a.pmin .. "|" .. a.pmax
-			.. "|" .. tostring(a.set) .. "|" .. tostring(a.notUp) .. "|" .. a.sort
+			.. "|" .. tostring(a.set) .. "|" .. tostring(a.notUp) .. "|" .. tostring(a.allLv) .. "|" .. a.sort
 	end
 	AF.ADV_STATS = ADV_STATS
 	AF.Adv = Adv
@@ -829,10 +857,10 @@ M.LevelRange = LevelRange
 -- todas as masmorras que você já pode fazer (até "nível + à frente"): as de
 -- nível baixo também entram, e a conta de melhoria já descarta o item fraco
 local candCache = {}
-local function Candidates(class, level)
+local function Candidates(class, level, ahead)
 	local db = FDJ()
 	if not db then return nil end
-	local ahead = tonumber(D().ahead) or 2
+	ahead = ahead or tonumber(D().ahead) or 2
 	local amode = D().armorMode or "best"
 	local key = level .. ":" .. ahead .. ":" .. tostring(D().quests) .. ":" .. amode
 	if candCache[key] then return candCache[key] end
@@ -977,6 +1005,60 @@ local function EquippedID(slot)
 	return l and tonumber(l:match("item:(%d+)")) or nil
 end
 
+-- Peça ligada a você que já não serve (o Patrimônio sugere Vender):
+-- "cant" = sua classe não usa; "worse" = pior do que a que você veste em
+-- TODAS as funções da sua classe (xamã: dano, corpo a corpo e cura).
+-- Sem atributos conhecidos (berloque de "Usar:", peça com variante) não julga.
+do
+	local cache, sig = {}, nil
+	local function WornSig()
+		local t = { UnitLevel("player") or 0 }
+		for _, s in ipairs(EQ_SLOTS) do t[#t + 1] = EquippedID(s) or 0 end
+		return table.concat(t, ",")
+	end
+	local function Judge(info)
+		local _, class = UnitClass("player")
+		local level = UnitLevel("player") or 1
+		if not class or (info.minLv or 0) > level then return false end
+		if not CanUse(class, info, level, nil, true) then return "cant" end
+		local roles, seen = {}, {}
+		for _, r in ipairs(CLASS_ROLES[class] or { "str" }) do
+			if not seen[r] then seen[r] = true; roles[#roles + 1] = r end
+		end
+		local slot = LOC_SLOTS[info.loc]
+		for _, role in ipairs(roles) do
+			local w = WeightsFor(class, role)
+			local sc = Score(info.link, w)
+			if sc <= 0 then return false end
+			local worn
+			if slot == 11 or slot == 13 then
+				worn = math.min(Score(EquippedLink(slot), w), Score(EquippedLink(slot + 1), w))
+			elseif info.loc == "INVTYPE_2HWEAPON" then
+				worn = Score(EquippedLink(16), w) + Score(EquippedLink(17), w)
+			else
+				worn = Score(EquippedLink(slot), w)
+			end
+			if sc > worn then return false end
+		end
+		return "worse"
+	end
+	function M.SpareGear(itemID)
+		if type(itemID) ~= "number" then return false end
+		local info = ItemInfo(itemID)
+		if not (info and info.link and LOC_SLOTS[info.loc]) then return false end
+		-- (relíquias, totens, ídolos: não julga)
+		if not (info.classID == 2 or (info.classID == 4 and (info.subID or 0) <= 6)) then return false end
+		local s = WornSig()
+		if s ~= sig then wipe(cache); sig = s end
+		local c = cache[itemID]
+		if c == nil then
+			c = Judge(info)
+			cache[itemID] = c
+		end
+		return c
+	end
+end
+
 -- o cálculo: por parte do corpo, as melhores opções
 -- filterOverride: "all" para as etiquetas nas peças (independe do filtro da lista)
 -- a melhor combinação que cabe no dinheiro: no máximo uma peça por parte,
@@ -1079,7 +1161,10 @@ function M.Compute(filterOverride, useAdv)
 	local adv = useAdv and AF.Adv() or nil
 	if adv and not AF.AdvOn(adv) then adv = nil end
 	res.adv = adv ~= nil
-	local list = Candidates(class, level)
+	-- quantos níveis acima do seu entram (Filtro › "qualquer nível": todos, para planejar)
+	local ahead = tonumber(D().ahead) or 2
+	if adv and adv.allLv then ahead = 99 end
+	local list = Candidates(class, level, ahead)
 	if not list then
 		if filter ~= "ah" then res.noFDJ = true return res end
 		list = {}
@@ -1089,7 +1174,7 @@ function M.Compute(filterOverride, useAdv)
 		local AH = NS.Leilao
 		res.ahGear, res.ahTime = 0, nil
 		if AH and AH.GearInfo then res.ahGear, res.ahTime = AH.GearInfo() end
-		local extra = AHCandidates(class, level, tonumber(D().ahead) or 2)
+		local extra = AHCandidates(class, level, ahead)
 		if #extra > 0 then
 			local ids, merged = {}, {}
 			for _, c in ipairs(extra) do ids[c.id] = true end
@@ -1101,7 +1186,6 @@ function M.Compute(filterOverride, useAdv)
 	res.total = #list
 	local eqR, total, Base, twoHand, wx = Ruler(class, level, weights)
 	res.charScore = total
-	local ahead = tonumber(D().ahead) or 2
 	local minPts = total * (tonumber(D().minTotal) or 0) / 1000
 	local held = {}
 	for _, s in ipairs({ 11, 12, 13, 14, 16, 17 }) do
@@ -4023,7 +4107,7 @@ do
 		y2 = y2 - 28
 		-- outros
 		y2 = Head(f.hOther, X2, y2)
-		for _, ck in ipairs({ f.set, f.notUp }) do
+		for _, ck in ipairs({ f.set, f.notUp, f.allLv }) do
 			ck:ClearAllPoints()
 			ck:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + 2, y2)
 			ck:SetWidth(RW - 2)
@@ -4150,14 +4234,25 @@ do
 		local function Head(text) return UI.Label(c, text, "GameFontNormalSmall", C.gold) end
 		f.hStats = Head(L.UP_ADV_STATS)
 		f.chips = {}
+		AF.Adv() -- (põe o dano das escolas da sua classe no fim da lista)
 		for _, code in ipairs(AF.ADV_STATS) do
-			f.chips[#f.chips + 1] = Chip(c, 72, AF.AdvLabel(code),
+			local b = Chip(c, 72, AF.AdvLabel(code),
 				function() return AF.Adv().stats[code] ~= nil end,
 				function()
 					local a = AF.Adv()
 					if a.stats[code] then a.stats[code] = nil else a.stats[code] = {} end
 					if next(a.stats) == nil and a.sort == "stat" then a.sort = "gain" end
 				end)
+			f.chips[#f.chips + 1] = b
+			if code:find("^SP_") then
+				b:HookScript("OnEnter", function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_TOP")
+					GameTooltip:SetText(L["UP_ST_" .. code], 1, 0.82, 0.2)
+					GameTooltip:AddLine(L.UP_ADV_SCHOOL_TT, 0.9, 0.9, 0.9, true)
+					GameTooltip:Show()
+				end)
+				b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+			end
 		end
 		f.needL = UI.Label(c, L.UP_ADV_NEED, "GameFontHighlightSmall", C.text)
 		f.needAll = Chip(c, 92, L.UP_ADV_ALL, function() return not AF.Adv().any end, function() AF.Adv().any = false end)
@@ -4187,8 +4282,19 @@ do
 			AF.Adv().notUp = v and true or false
 			Refresh()
 		end)
+		f.allLv = UI.Check(c, L.UP_ADV_ALLLV, function() return AF.Adv().allLv end, function(v)
+			AF.Adv().allLv = v and true or false
+			Refresh()
+		end)
+		f.allLv:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.UP_ADV_ALLLV, 1, 0.82, 0.2)
+			GameTooltip:AddLine(string.format(L.UP_ADV_ALLLV_TT, tonumber(D().ahead) or 2), 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		f.allLv:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		-- texto menor, quebra a linha dentro da coluna
-		for _, ck in ipairs({ f.set, f.notUp }) do
+		for _, ck in ipairs({ f.set, f.notUp, f.allLv }) do
 			ck.label:SetFontObject("GameFontHighlightSmall")
 			ck.label:SetJustifyH("LEFT")
 		end

@@ -524,21 +524,122 @@ local function SlotButton(parent, bag, i)
 	return s
 end
 
+-- Banco por abas (este cliente): a 1ª aba do personagem é o próprio banco
+-- (sem bolsa); as outras são os espaços de bolsa, cada uma do tamanho da
+-- bolsa posta nela. Comprar espaço = comprar a próxima aba (C_Bank).
+-- Sem a API nova: o jeito antigo (GetNumBankSlots / PurchaseSlot).
+local function CharBank()
+	local BT = Enum and Enum.BankType
+	local B = Enum and Enum.BagIndex
+	if C_Bank and BT and BT.Character and B and B.CharacterBankTab_1 then return BT.Character end
+end
+local function BankCall(fn, ...)
+	local f = C_Bank and C_Bank[fn]
+	if not f then return nil end
+	local ok, a = pcall(f, ...)
+	if ok then return a end
+end
+
 local function BankBagInvOf(idx, bag)
-	if BankButtonIDToInvSlotID then
-		local ok, inv = pcall(BankButtonIDToInvSlotID, idx, 1)
-		if ok and type(inv) == "number" then return inv end
+	local inv = InvOf(bag)
+	if inv then return inv end
+	local bt = CharBank()
+	if bt then
+		inv = BankCall("BankBagTypeAndIDToInvSlot", bt, idx)
+		if type(inv) == "number" then return inv end
+	elseif BankButtonIDToInvSlotID then
+		local ok, v = pcall(BankButtonIDToInvSlotID, idx, 1)
+		if ok and type(v) == "number" then return v end
 	end
-	return InvOf(bag)
 end
 
 local function BankBagList()
+	local out = {}
+	local bt = CharBank()
+	if bt then
+		local B = Enum.BagIndex
+		local max = tonumber(BankCall("FetchMaxNumBankTabs", bt)) or 0
+		if max < 2 then max = 8 end
+		for i = 2, max do
+			local id = B["CharacterBankTab_" .. i]
+			if type(id) == "number" then out[#out + 1] = id end
+		end
+		return out
+	end
 	local n = tonumber(rawget(_G, "NUM_BANKBAGSLOTS")) or 7
 	local first = (Enum and Enum.BagIndex and Enum.BagIndex.BankBag_1)
 		or ((tonumber(rawget(_G, "NUM_BAG_SLOTS")) or 4) + 1)
-	local out = {}
 	for i = 1, n do out[i] = first + i - 1 end
 	return out
+end
+
+-- quais espaços já são seus (abas compradas, ou os N primeiros no jeito antigo)
+local function BankOwned()
+	local bt = CharBank()
+	if bt then
+		local set, known = {}, false
+		local ids = BankCall("FetchPurchasedBankTabIDs", bt)
+		if type(ids) ~= "table" then
+			local data = BankCall("FetchPurchasedBankTabData", bt)
+			if type(data) == "table" then
+				ids = {}
+				for _, t in ipairs(data) do if type(t) == "table" then ids[#ids + 1] = t.ID end end
+			end
+		end
+		if type(ids) == "table" then
+			known = true
+			for _, id in ipairs(ids) do if type(id) == "number" then set[id] = true end end
+		end
+		return function(_, bag) return (not known) or set[bag] == true end
+	end
+	local n
+	if GetNumBankSlots then
+		local ok, v = pcall(GetNumBankSlots)
+		if ok and type(v) == "number" then n = v end
+	end
+	return function(idx) return n == nil or idx <= n end
+end
+
+-- a próxima compra: custo (nil = não há o que comprar ou o jogo não deixa)
+local function NextBuy()
+	local bt = CharBank()
+	if bt then
+		if BankCall("HasMaxBankTabs", bt) == true then return nil end
+		local d = BankCall("FetchNextPurchasableBankTabData", bt)
+		local cost = type(d) == "table" and tonumber(d.tabCost) or nil
+		if cost then return cost, d.canAfford ~= false end
+		return nil
+	end
+	if GetNumBankSlots and PurchaseSlot then
+		local ok, num, full = pcall(GetNumBankSlots)
+		if ok and not full then return (GetBankSlotCost and GetBankSlotCost(num)) or 0, true end
+	end
+end
+
+local function CoinText(c)
+	local fmt = GetCoinTextureString or function(v) return math.floor(v / 10000) .. "g" end
+	return fmt(c or 0)
+end
+
+-- comprar mais um espaço: confirma com o preço; a aba nova vem pelo C_Bank
+local function BuyBankSlot()
+	local cost, afford = NextBuy()
+	if not cost then return end
+	if afford == false then NS.Print(L.BANK_BUY_POOR) return end
+	local bt = CharBank()
+	if bt then
+		NS.Confirm(string.format(L.BANK_BUY_ASK, CoinText(cost)), function()
+			local f = C_Bank and C_Bank.PurchaseBankTab
+			if not (f and pcall(f, bt)) then NS.Print(L.BANK_BUY_FAIL) end
+		end)
+		return
+	end
+	if BankFrame then BankFrame.nextSlotCost = cost end
+	if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT then
+		StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
+	else
+		pcall(PurchaseSlot)
+	end
 end
 
 local function BankSlotButton(parent, bag, idx)
@@ -558,11 +659,7 @@ local function BankSlotButton(parent, bag, idx)
 	hl:SetColorTexture(1, 1, 1, 0.16)
 	if s.RegisterForDrag then s:RegisterForDrag("LeftButton") end
 	if s.RegisterForClicks then s:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
-	local function IsOwned()
-		if not GetNumBankSlots then return true end
-		local ok, n = pcall(GetNumBankSlots)
-		return ok and type(n) == "number" and s.idx <= n
-	end
+	local function IsOwned() return BankOwned()(s.idx, s.bag) end
 	local function Put()
 		if not IsOwned() then return end
 		local inv = BankBagInvOf(s.idx, s.bag)
@@ -575,18 +672,8 @@ local function BankSlotButton(parent, bag, idx)
 	end
 	s:SetScript("OnClick", function()
 		if not IsOwned() then
-			if PurchaseSlot then
-				local okN, num, full = pcall(GetNumBankSlots)
-				if okN and not full then
-					local cost = GetBankSlotCost and GetBankSlotCost(num) or 0
-					if BankFrame then BankFrame.nextSlotCost = cost end
-					if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT then
-						StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
-					else
-						pcall(PurchaseSlot)
-					end
-				end
-			end
+			-- (só o próximo espaço vende: compra em ordem)
+			if s.nextBuy then BuyBankSlot() end
 			return
 		end
 		if CursorHasItem and CursorHasItem() then Put() else Take() end
@@ -601,13 +688,11 @@ local function BankSlotButton(parent, bag, idx)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		if not IsOwned() then
 			GameTooltip:AddLine(string.format(L.BANK_SLOT_LOCKED, self.idx), 1, 0.35, 0.35)
-			if GetNumBankSlots and GetBankSlotCost then
-				local okN, num, full = pcall(GetNumBankSlots)
-				if okN and not full then
-					local cost = GetBankSlotCost(num) or 0
-					local fmt = GetCoinTextureString or function(c) return math.floor(c / 10000) .. "g" end
-					GameTooltip:AddLine(string.format(L.BANK_SLOT_BUY_TT, fmt(cost)), 1, 0.85, 0.3, true)
-				end
+			local cost = NextBuy()
+			if cost and self.nextBuy then
+				GameTooltip:AddLine(string.format(L.BANK_SLOT_BUY_TT, CoinText(cost)), 1, 0.85, 0.3, true)
+			elseif cost then
+				GameTooltip:AddLine(L.BANK_SLOT_ORDER, 0.7, 0.7, 0.7, true)
 			end
 		else
 			local inv = BankBagInvOf(self.idx, self.bag)
@@ -644,13 +729,13 @@ function PaintSlots()
 	end
 	local bwin = PK.win
 	if bwin and bwin.slots then
-		local numOwned, full = #bwin.slots, true
-		if GetNumBankSlots then
-			local ok, n, f = pcall(GetNumBankSlots)
-			if ok and type(n) == "number" then numOwned, full = n, f and true or false end
-		end
+		local owns = BankOwned()
+		local cost = NextBuy()
+		local firstLocked = true
 		for _, s in ipairs(bwin.slots) do
-			local owned = s.idx <= numOwned
+			local owned = owns(s.idx, s.bag)
+			s.nextBuy = (not owned) and cost ~= nil and firstLocked or false
+			if not owned then firstLocked = false end
 			local inv = owned and BankBagInvOf(s.idx, s.bag) or nil
 			local tex = inv and GetInventoryItemTexture and GetInventoryItemTexture("player", inv)
 			s.icon:SetTexture(tex or EMPTY_BAG)
@@ -665,13 +750,9 @@ function PaintSlots()
 			end
 		end
 		if bwin.buyBtn then
-			local showBuy = (not full) and GetNumBankSlots ~= nil and PurchaseSlot ~= nil
+			local showBuy = cost ~= nil
 			bwin.buyBtn:SetShown(showBuy)
-			if showBuy and GetBankSlotCost then
-				local cost = GetBankSlotCost(numOwned) or 0
-				local fmt = GetCoinTextureString or function(c) return math.floor(c / 10000) .. "g" end
-				bwin.buyBtn:SetText(L.BANK_BUY .. " " .. fmt(cost))
-			end
+			if showBuy then bwin.buyBtn:SetText(L.BANK_BUY .. " " .. CoinText(cost)) end
 			if bwin.fly then
 				local baseW = #bwin.slots * 30 + 14
 				bwin.fly:SetSize(showBuy and (baseW + 132) or baseW, 38)
@@ -879,18 +960,14 @@ local function Build(p)
 		end
 		local buy = UI.Button(fly, 124, 22, L.BANK_BUY, "primary")
 		if prev then buy:SetPoint("LEFT", prev, "RIGHT", 8, 0) else buy:SetPoint("LEFT", fly, "LEFT", 8, 0) end
-		buy:SetScript("OnClick", function()
-			if not (GetNumBankSlots and PurchaseSlot) then return end
-			local okN, num, full = pcall(GetNumBankSlots)
-			if not (okN and not full) then return end
-			local cost = GetBankSlotCost and GetBankSlotCost(num) or 0
-			if BankFrame then BankFrame.nextSlotCost = cost end
-			if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT then
-				StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
-			else
-				pcall(PurchaseSlot)
-			end
+		buy:SetScript("OnClick", BuyBankSlot)
+		buy:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:AddLine(L.BANK_BUY_TT_T, 1, 0.82, 0)
+			GameTooltip:AddLine(L.BANK_BUY_TT, 1, 1, 1, true)
+			GameTooltip:Show()
 		end)
+		buy:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		buy:Hide()
 		win.buyBtn = buy
 		fly:SetSize(#bList * 30 + 14, 38)
@@ -1340,7 +1417,7 @@ do
 			if PK.win and PK.win.fly and PK.win.fly:IsShown() then PaintSlots() end
 			return
 		end
-		if event == "PLAYERBANKBAGSLOTS_CHANGED" then
+		if event == "PLAYERBANKBAGSLOTS_CHANGED" or event == "BANK_TABS_CHANGED" then
 			PaintSlots()
 			Soon()
 			return

@@ -2818,8 +2818,11 @@ local function AHRow(p, i)
 		GameTooltip:Show()
 	end)
 	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- comerciante mais barato: a seta leva até ele; o resto procura no leilão
 	r:SetScript("OnClick", function(self)
-		if self.e then PR.SearchAH(PR.ItemName(self.e.id)) end
+		local e = self.e
+		if not e then return end
+		if e.how == "vendor" then PR.GoVendor(e.id) else PR.SearchAH(PR.ItemName(e.id)) end
 	end)
 	ah.rows[i] = r
 	return r
@@ -2892,7 +2895,8 @@ function PR.PaintAH()
 			r.buy:SetText(done and L.PROF_SHOP_OK or tostring(e.buy))
 			local bc = done and C.on or C.text
 			r.buy:SetTextColor(bc[1], bc[2], bc[3])
-			r.unit:SetText(done and "" or (Money(e.price) .. (e.how == "guess" and " ~" or "")))
+			r.unit:SetText(done and "" or (Money(e.price) .. (e.how == "guess" and " ~" or "")
+				.. (e.how == "vendor" and " |TInterface\\GossipFrame\\VendorGossipIcon:12:12|t" or "")))
 			r.total:SetText(done and "" or Money(e.buy * e.price))
 			r:SetAlpha(done and 0.55 or 1)
 			r:Show()
@@ -3020,8 +3024,9 @@ local function BuildAH(holder)
 	p.total:SetJustifyH("RIGHT")
 	p.hint = UI.Label(p, L.PROF_AH_HINT, "GameFontHighlightSmall", C.muted)
 	p.hint:SetPoint("BOTTOMLEFT", 16, 14)
+	-- (ao lado da dica, nunca por cima dela)
 	p.more = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
-	p.more:SetPoint("BOTTOM", 0, 14)
+	p.more:SetPoint("LEFT", p.hint, "RIGHT", 16, 0)
 	return p
 end
 

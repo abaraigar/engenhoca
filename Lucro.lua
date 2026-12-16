@@ -530,7 +530,7 @@ local function FillRow(r, g)
 	r.name:SetText(name .. (g.count > 1 and ("  |cff9a8f7ax" .. g.count .. "|r") or ""))
 	if col then r.name:SetTextColor(col.r, col.g, col.b) else r.name:SetTextColor(1, 1, 1) end
 	if g.need then
-		r.tag:SetText(string.format(L.LU_TAG_PROF, g.need))
+		r.tag:SetText(string.format(L.LU_TAG_PROF, math.min(g.count, g.need), g.need))
 		r.tag:SetTextColor(0.45, 0.85, 0.75)
 	elseif g.cat and AH.CatName then
 		local c = AH.CAT_COLOR and AH.CAT_COLOR[g.cat] or { 1, 1, 1 }
