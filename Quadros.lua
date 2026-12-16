@@ -1097,6 +1097,9 @@ local function FullOrb(parent, size, bezel, combo, unit)
 	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask")
 	LayerTrail(o, o.trailCh, o.ch)
 	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
+	-- (começa vazia: só a vida mexe no rastro; na esferinha do recurso ele ficava
+	-- cheio para sempre e aparecia bege por cima do recurso baixo)
+	o.trailCh.bar:SetValue(0)
 	o.size, o.bezelTex, o.ringUnit = size, bezel, unit
 	o.Restyle = function()
 		k.StyleFullOrb(o, o.size, o.bezelTex, 0.70, AnimOn(), TextMode())
@@ -1186,6 +1189,7 @@ local function SplitOrb(parent, size, unit)
 	o.trailCh = k.BuildLiquidChamber(o, MEDIA .. "orb_mask_left")
 	LayerTrail(o, o.trailCh, o.hpCh)
 	o.trailCh.bar:SetStatusBarColor(1, 0.86, 0.6, 0.9)
+	o.trailCh.bar:SetValue(0)
 	o.size, o.ringUnit = size, unit
 	o.Restyle = function()
 		k.StyleSplitOrb(o, o.size, AnimOn(), TextMode())
