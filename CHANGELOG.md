@@ -17,7 +17,7 @@
 - Your frames: on the Split Orb layout, your orb becomes an **XP globe** the same size as the original (purple; blue with the rested bonus, with a dark blue stretch showing how far the bonus goes; details on hover). "Keep" in "Layout bars" brings the original orb back; the other layouts already have an XP bar.
 - Your frames: with the XP globe on, the Split Orb panel drops its XP bar (same information).
 - Split Orb panel: with your frames style on, the target space becomes a **live fight meter**: the #1 and you (or the #2 when you are #1), with your position on the left; out of combat it keeps the last fight. A small button switches Damage / Healing / Damage taken (right-click: automatic by role).
-- Your effects "On the frame" (and next to the game frame): weapon enchants (oils, stones, imbues) now show before your buffs, and right-click removes a buff, like the game's buff bar.
+- Your effects "On the frame" (and next to the game frame): weapon enchants (oils, stones, imbues) now show left of your buffs, with the time left (right-click removes them), and right-click removes a buff, like the game's buff bar.
 - Layouts: the leave-flight / vehicle button now has a fixed spot: left of the totem / stance row, or, for classes without one, left of where the cast bar shows. "Move pieces" still wins.
 - Your frames: the **Game** style now has options too: bar numbers (the game's own status text), where your auras go ("On the frame": buffs above the game's frame, debuffs to its left) and a shortcut to Edit Mode.
 - Your frames: the red low-health glow no longer lights up at full health when the game hides the health value.

@@ -758,30 +758,6 @@ local function AuraInit(px, harmful, cancel)
 		end)
 	end
 end
--- encantamentos temporários da arma (óleos, pedras, Língua de Fogo...): o mesmo quadro
--- do jogo mostra, antes dos buffs, como no canto de cima. Os lugares (mão principal,
--- secundária...) vêm da lista do próprio jogo
-local function AddEnchants(c, px)
-	if not c.AddItemEnchantment then return end
-	local slots = {}
-	local E = Enum and Enum.AuraContainerItemEnchantmentSlot
-	if type(E) ~= "table" then
-		for k, e in pairs(Enum or {}) do
-			if type(k) == "string" and k:find("AuraContainer") and k:find("Enchant") and type(e) == "table" then E = e break end
-		end
-	end
-	for _, v in pairs(type(E) == "table" and E or {}) do
-		if type(v) == "number" then slots[#slots + 1] = v end
-	end
-	table.sort(slots)
-	local n = 0
-	for _, v in ipairs(slots) do
-		if pcall(c.AddItemEnchantment, c, v, { initializeFrame = AuraInit(px, false, true), hidePermanent = true }) then n = n + 1 end
-	end
-	if n > 0 then
-		pcall(c.SetItemEnchantmentLayout, c, { elementWidth = px, elementHeight = px, elementSpacing = 3, lineSpacing = 3, groupSpacing = 3 })
-	end
-end
 local function AuraBox(parent, unit, kind)
 	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
 	if load then pcall(load, "Blizzard_AuraContainer") end
@@ -795,7 +771,6 @@ local function AuraBox(parent, unit, kind)
 		c:AddAuraGroup("main", kind == "debuff" and "HARMFUL" or "HELPFUL", opts)
 		pcall(c.SetAuraGroupMaxFrameCount, c, "main", a.n)
 		pcall(c.SetAuraGroupLayout, c, "main", { elementWidth = a.px, elementHeight = a.px, elementSpacing = 3, lineSpacing = 3 })
-		if mine then AddEnchants(c, a.px) end
 		if c.SetEditModePreviewEnabled then pcall(c.SetEditModePreviewEnabled, c, false) end
 		pcall(c.EnableMouse, c, false)
 		c:SetFrameLevel(parent:GetFrameLevel() + 20)
@@ -808,6 +783,7 @@ end
 -- lugar e direção (h "Left"/"Right", v "Up"/"Down"); line = ícones por linha
 local function Flow(c, point, rel, relPoint, x, y, h, v, line, scale)
 	if not c then return end
+	c.flow = { point, rel, relPoint, x, y, h, v, scale or 1 }
 	pcall(function()
 		c:SetScale(scale or 1)
 		c:ClearAllPoints()
@@ -828,6 +804,118 @@ local function AuraOn(c, on)
 	end
 	pcall(c.SetShown, c, on and true or false)
 end
+-- encantamentos temporários da arma (Língua de Fogo, óleos, pedras...): o quadro de efeitos
+-- do jogo não mostra no Forever, então são botões nossos à esquerda dos seus buffs (mão
+-- principal mais perto deles). Ícone da arma, tempo e dica da arma; o botão direito tira
+-- (botão seguro do jogo, "cancelaura": vale até em combate). Montados e arrumados fora de
+-- combate; em combate só acendem / apagam
+local ENCH = { rows = {} }
+do
+	local SLOTS = { 16, 17 }
+	local function Left(ms)
+		if type(ms) ~= "number" or IsSecret(ms) or ms <= 0 then return "" end
+		local sec = math.ceil(ms / 1000)
+		if sec < 90 then return tostring(sec) end
+		if sec < 5400 then return math.ceil(sec / 60) .. "m" end
+		return math.ceil(sec / 3600) .. "h"
+	end
+	local function Info()
+		if not GetWeaponEnchantInfo then return nil end
+		local ok, hasMH, mhExp, _, _, hasOH, ohExp = pcall(GetWeaponEnchantInfo)
+		if not ok then return nil end
+		local function On(v) return not IsSecret(v) and (v == true or v == 1) end
+		return { [16] = On(hasMH) and (mhExp or 0) or nil, [17] = On(hasOH) and (ohExp or 0) or nil }
+	end
+	-- acende / apaga e o tempo (fora de combate também arruma: só os que existem, colados)
+	function ENCH.Paint(row)
+		if not row.on then return end
+		local inf = Info() or {}
+		local free = not Locked()
+		local x = 0
+		for i, slot in ipairs(SLOTS) do
+			local b = row.btns[i]
+			local exp = inf[slot]
+			if exp then
+				local okT, tex = pcall(GetInventoryItemTexture, "player", slot)
+				b.icon:SetTexture(okT and tex or 134400)
+				b.time:SetText(Left(exp))
+			end
+			b:SetAlpha(exp and 1 or 0)
+			if free then
+				b:SetShown(exp ~= nil)
+				if exp then
+					b:ClearAllPoints()
+					b:SetPoint("RIGHT", row, "RIGHT", -x, 0)
+					x = x + row.px + 3
+				end
+			end
+		end
+	end
+	function ENCH.Build(par, px)
+		if Locked() then return nil end
+		local row = CreateFrame("Frame", nil, par)
+		row:SetSize(px * 2 + 3, px)
+		row:SetFrameLevel(par:GetFrameLevel() + 20)
+		row.px = px
+		row.btns = {}
+		for i, slot in ipairs(SLOTS) do
+			local b = CreateFrame("Button", nil, row, "SecureActionButtonTemplate")
+			b:SetSize(px, px)
+			b:RegisterForClicks("RightButtonUp", "RightButtonDown")
+			b:SetAttribute("type2", "cancelaura")
+			b:SetAttribute("target-slot", slot)
+			local edge = b:CreateTexture(nil, "BACKGROUND")
+			edge:SetPoint("TOPLEFT", -1, 1)
+			edge:SetPoint("BOTTOMRIGHT", 1, -1)
+			edge:SetColorTexture(0.55, 0.25, 0.85, 1) -- (borda roxa: é da arma, não um buff)
+			b.icon = b:CreateTexture(nil, "ARTWORK")
+			b.icon:SetAllPoints()
+			b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			b.time = b:CreateFontString(nil, "OVERLAY")
+			b.time:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
+			b.time:SetPoint("CENTER", 0, 0)
+			b:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+				pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", slot)
+				GameTooltip:AddLine(L.UF_ENCH_TIP, 0.6, 0.6, 0.6, true)
+				GameTooltip:Show()
+			end)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			b:Hide()
+			row.btns[i] = b
+		end
+		local acc = 0
+		row:SetScript("OnUpdate", function(self, e)
+			acc = acc + (e or 0)
+			if acc < 1 then return end
+			acc = 0
+			ENCH.Paint(self)
+		end)
+		row:Hide()
+		ENCH.rows[row] = true
+		return row
+	end
+	-- à esquerda de onde os buffs começam (a mesma âncora, crescendo para o outro lado)
+	function ENCH.Place(row, buff, on)
+		if not row or Locked() then return end
+		local f = buff and buff.flow
+		row.on = (on and f) and true or false
+		if not row.on then row:Hide() return end
+		local pt = f[1]:gsub("LEFT", "RIGHT")
+		row:SetScale(f[8])
+		row:ClearAllPoints()
+		row:SetPoint(pt, f[2], f[3], f[4] - 4, f[5])
+		row:Show()
+		ENCH.Paint(row)
+	end
+	local ev = CreateFrame("Frame")
+	pcall(ev.RegisterUnitEvent, ev, "UNIT_INVENTORY_CHANGED", "player")
+	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	ev:SetScript("OnEvent", function()
+		for row in pairs(ENCH.rows) do ENCH.Paint(row) end
+	end)
+end
+
 local function BuildAuras(S)
 	if S.auraBox or Locked() or not S.auras then return end
 	S.auraBox = {}
@@ -835,12 +923,14 @@ local function BuildAuras(S)
 		local unit = side == "me" and "player" or "target"
 		local par = spec.parent or spec.piece.art
 		S.auraBox[side] = { buff = AuraBox(par, unit, "buff"), debuff = AuraBox(par, unit, "debuff") }
+		if side == "me" then S.auraBox[side].ench = ENCH.Build(par, AU.buff.px) end
 	end
 end
 local function AurasOff(S)
 	for _, box in pairs(S and S.auraBox or {}) do
 		AuraOn(box.buff, false)
 		AuraOn(box.debuff, false)
+		ENCH.Place(box.ench, nil, false)
 	end
 end
 -- onde ficam: perto do quadro, ou no espaço do Modelo ("Efeitos no lugar": buffs na
@@ -880,6 +970,7 @@ local function AuraLayout(S)
 		end
 		AuraOn(box.buff, on)
 		AuraOn(box.debuff, on)
+		if box.ench then ENCH.Place(box.ench, box.buff, on) end
 	end
 end
 
@@ -1913,6 +2004,7 @@ do
 		end
 		AuraOn(A.buff, true)
 		AuraOn(A.debuff, true)
+		ENCH.Place(A.ench, A.buff, true)
 		return true
 	end
 	GameExtras = function()

@@ -676,7 +676,7 @@ local ptBR = {
 	UF_AURAS = "Seus efeitos:", UF_AU_GAME = "Lá em cima (do jogo)", UF_AU_FRAME = "No quadro",
 	UF_AURAS_TT = "Buffs e debuffs. Os do alvo ficam sempre no quadro dele: buffs em cima, debuffs à direita.\nOs seus: lá em cima, como no jogo (o botão direito tira um buff), ou no seu quadro (buffs em cima, debuffs à esquerda).",
 	UF_SZ_HP = "Vida", UF_SZ_MP = "Recurso", UF_SZ_ORB = "Esfera", UF_SZ_ALL = "Tamanho",
-	UF_CASTST = "Lançamento:", UF_CS_BAR = "Embaixo", UF_CS_RING = "Meia volta", UF_CS_MID = "No meio",
+	UF_CASTST = "Lançamento:", UF_CS_BAR = "Embaixo", UF_CS_RING = "Meia volta", UF_CS_MID = "No meio", UF_ENCH_TIP = "Botão direito: tira o encantamento da arma.",
 	UF_CASTST_TT = "Onde ficam as barras de lançamento (a sua e a do alvo):\nEmbaixo: embaixo de cada quadro, com o ícone, o nome e o tempo.\nNo meio: a sua é a barra grande do meio da tela, como sem estilo; a do alvo fica logo em cima dela, maior, para ver a tempo de interromper.\nMeia volta: meio anel em volta da esfera que enche de baixo para cima com a magia (canalizar: esvazia), com o nome e o tempo embaixo. Nas Esferas ele fica por fora; na Esfera dividida, por dentro (virado para a outra esfera). No alvo, cinza = não dá para interromper.\nO pedaço vermelho no fim da sua barra (e os ms) é o atraso do servidor: quando a barra chega nele, você já pode apertar a próxima magia.",
 	UF_HOLES = "Barras do Modelo:", UF_HO_HIDE = "Esconder", UF_HO_KEEP = "Manter", UF_HO_AURAS = "Efeitos no lugar",
 	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
@@ -2136,7 +2136,7 @@ local enUS = {
 	UF_AURAS = "Your auras:", UF_AU_GAME = "Up top (the game's)", UF_AU_FRAME = "On the frame",
 	UF_AURAS_TT = "Buffs and debuffs. The target's always sit on its frame: buffs on top, debuffs to the right.\nYours: up top like the game (right-click removes a buff), or on your frame (buffs on top, debuffs to the left).",
 	UF_SZ_HP = "Health", UF_SZ_MP = "Resource", UF_SZ_ORB = "Orb", UF_SZ_ALL = "Size",
-	UF_CASTST = "Cast bar:", UF_CS_BAR = "Below", UF_CS_RING = "Half ring", UF_CS_MID = "Center",
+	UF_CASTST = "Cast bar:", UF_CS_BAR = "Below", UF_CS_RING = "Half ring", UF_CS_MID = "Center", UF_ENCH_TIP = "Right-click: removes the weapon enchant.",
 	UF_CASTST_TT = "Where the cast bars go (yours and the target's):\nBelow: under each frame, with icon, name and time.\nCenter: yours is the big bar in the middle of the screen, as with no style; the target's sits right above it, bigger, so you can interrupt in time.\nHalf ring: half a ring around the orb that fills bottom to top with the spell (channels: it empties), with name and time underneath. On Orbs it sits outside; on Split orb, inside (facing the other orb). On the target, gray = can't be interrupted.\nThe red piece at the end of your bar (and the ms) is your server latency: once the bar reaches it you can already press your next spell.",
 	UF_HOLES = "Layout bars:", UF_HO_HIDE = "Hide", UF_HO_KEEP = "Keep", UF_HO_AURAS = "Auras there",
 	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
@@ -3939,7 +3939,7 @@ local esES = {
 	UF_AURAS = "Tus efectos:", UF_AU_GAME = "Arriba (los del juego)", UF_AU_FRAME = "En el marco",
 	UF_AURAS_TT = "Beneficios y perjuicios. Los del objetivo siempre van en su marco: beneficios arriba, perjuicios a la derecha.\nLos tuyos: arriba como en el juego (clic derecho quita un beneficio), o en tu marco (beneficios arriba, perjuicios a la izquierda).",
 	UF_SZ_HP = "Vida", UF_SZ_MP = "Recurso", UF_SZ_ORB = "Esfera", UF_SZ_ALL = "Tamaño",
-	UF_CASTST = "Lanzamiento:", UF_CS_BAR = "Abajo", UF_CS_RING = "Medio anillo", UF_CS_MID = "En el centro",
+	UF_CASTST = "Lanzamiento:", UF_CS_BAR = "Abajo", UF_CS_RING = "Medio anillo", UF_CS_MID = "En el centro", UF_ENCH_TIP = "Clic derecho: quita el encantamiento del arma.",
 	UF_CASTST_TT = "Dónde van las barras de lanzamiento (la tuya y la del objetivo):\nAbajo: debajo de cada marco, con icono, nombre y tiempo.\nEn el centro: la tuya es la barra grande del centro de la pantalla, como sin estilo; la del objetivo va justo encima, más grande, para interrumpir a tiempo.\nMedio anillo: medio anillo alrededor del orbe que se llena de abajo arriba con el hechizo (canalizar: se vacía), con el nombre y el tiempo debajo. En Esferas va por fuera; en la Esfera dividida, por dentro (mirando a la otra esfera). En el objetivo, gris = no se puede interrumpir.\nEl trozo rojo al final de tu barra (y los ms) es la latencia del servidor: cuando la barra llega ahí, ya puedes pulsar el siguiente hechizo.",
 	UF_HOLES = "Barras del diseño:", UF_HO_HIDE = "Ocultar", UF_HO_KEEP = "Mantener", UF_HO_AURAS = "Efectos ahí",
 	-- (textos dos cartões de Esferas/Grupo; vieram da antiga "Sua barra")
