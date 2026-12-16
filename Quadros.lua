@@ -713,12 +713,18 @@ local function AuraFmt()
 	return auraFmt or nil
 end
 -- o botão nasce com tamanho zero: o tamanho vai aqui (depois o jogo pode travá-lo)
-local function AuraInit(px, harmful)
+-- cancel: os seus buffs saem com o botão direito, igual aos de cima (o próprio botão do
+-- jogo cancela; o addon só diz qual clique)
+local function AuraInit(px, harmful, cancel)
 	return function(ab)
 		pcall(function()
 			if PixelUtil and PixelUtil.SetSize then PixelUtil.SetSize(ab, px, px) else ab:SetSize(px, px) end
 			pcall(ab.SetTooltipAnchorPoint, ab, "ANCHOR_BOTTOMRIGHT")
 			pcall(ab.SetMouseMotionEnabled, ab, true) -- (dica sim; o clique passa para o quadro)
+			if cancel and ab.SetCancelAuraButtons then
+				pcall(ab.SetMouseClickEnabled, ab, true)
+				pcall(ab.SetCancelAuraButtons, ab, "RightButtonUp")
+			end
 			local edge = ab:CreateTexture(nil, "BACKGROUND")
 			edge:SetPoint("TOPLEFT", -1, 1)
 			edge:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -744,6 +750,30 @@ local function AuraInit(px, harmful)
 		end)
 	end
 end
+-- encantamentos temporários da arma (óleos, pedras, Língua de Fogo...): o mesmo quadro
+-- do jogo mostra, antes dos buffs, como no canto de cima. Os lugares (mão principal,
+-- secundária...) vêm da lista do próprio jogo
+local function AddEnchants(c, px)
+	if not c.AddItemEnchantment then return end
+	local slots = {}
+	local E = Enum and Enum.AuraContainerItemEnchantmentSlot
+	if type(E) ~= "table" then
+		for k, e in pairs(Enum or {}) do
+			if type(k) == "string" and k:find("AuraContainer") and k:find("Enchant") and type(e) == "table" then E = e break end
+		end
+	end
+	for _, v in pairs(type(E) == "table" and E or {}) do
+		if type(v) == "number" then slots[#slots + 1] = v end
+	end
+	table.sort(slots)
+	local n = 0
+	for _, v in ipairs(slots) do
+		if pcall(c.AddItemEnchantment, c, v, { initializeFrame = AuraInit(px, false, true), hidePermanent = true }) then n = n + 1 end
+	end
+	if n > 0 then
+		pcall(c.SetItemEnchantmentLayout, c, { elementWidth = px, elementHeight = px, elementSpacing = 3, lineSpacing = 3, groupSpacing = 3 })
+	end
+end
 local function AuraBox(parent, unit, kind)
 	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
 	if load then pcall(load, "Blizzard_AuraContainer") end
@@ -751,11 +781,13 @@ local function AuraBox(parent, unit, kind)
 	if not (ok and c) then return nil end
 	local a = AU[kind]
 	local good = pcall(function()
-		local opts = { initializeFrame = AuraInit(a.px, kind == "debuff") }
+		local mine = unit == "player" and kind == "buff"
+		local opts = { initializeFrame = AuraInit(a.px, kind == "debuff", mine) }
 		if _G.AuraContainerSortMethod then opts.sortMethod = _G.AuraContainerSortMethod.Expiration end
 		c:AddAuraGroup("main", kind == "debuff" and "HARMFUL" or "HELPFUL", opts)
 		pcall(c.SetAuraGroupMaxFrameCount, c, "main", a.n)
 		pcall(c.SetAuraGroupLayout, c, "main", { elementWidth = a.px, elementHeight = a.px, elementSpacing = 3, lineSpacing = 3 })
+		if mine then AddEnchants(c, a.px) end
 		if c.SetEditModePreviewEnabled then pcall(c.SetEditModePreviewEnabled, c, false) end
 		pcall(c.EnableMouse, c, false)
 		c:SetFrameLevel(parent:GetFrameLevel() + 20)
@@ -1797,6 +1829,7 @@ do
 			if ok then hole = h end
 		end
 		if hole and Capped() then hole = nil end
+		if NS.Orbs and NS.Orbs.HideSplitXP then pcall(NS.Orbs.HideSplitXP, hole ~= nil) end
 		if not hole then
 			if xpG then
 				xpG:Hide()

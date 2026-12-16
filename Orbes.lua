@@ -2250,6 +2250,7 @@ function OB.MuteUnits(on)
 			if f.ufMouse then f:EnableMouse(true) end
 		end
 	end
+	pcall(OB.LiveMeter)
 	return true
 end
 -- os espaços de você / do alvo do Modelo ligado (o "Efeitos no lugar" do Quadros.lua
@@ -2265,6 +2266,13 @@ end
 function OB.MeHole()
 	local f = ui.split and ui.split.center
 	if f and f.ufMuted and f:IsVisible() then return f end
+end
+-- o globo de XP está no lugar da esfera: a barra de XP do painel sai (é a mesma coisa)
+function OB.HideSplitXP(hide)
+	local m = ui.split
+	if not m then return end
+	m.xpHidden = hide and true or nil
+	if m.rightW.micro:IsShown() then m.rightW.xp:SetShown(not hide) end
 end
 function OB.ThemeName()
 	local t = THEMES[ThemeKey()]
@@ -2522,7 +2530,7 @@ local function UpdateTarget()
 		PaintTgt(ui.dual.tgt)
 	elseif th == "split" and ui.split then
 		PaintTgt(ui.split.tgt)
-		ui.split.rightW.idle:SetShown(not want)
+		ui.split.rightW.idle:SetShown(not want and not ui.split.liveOn)
 	elseif th == "souls" and ui.souls then
 		PaintTgt(ui.souls.tgt)
 	elseif (th == "tactical" or (th == "pad_ffxiv" and HasGamepadBar())) and ui.tactical then
@@ -2732,11 +2740,219 @@ local function PaintRateFS(fs, prefix, isHeal, aps)
 	fs:SetText(prefix .. col .. "0 " .. tag .. "|r")
 end
 
+-- Medidor ao vivo no painel da Esfera Dividida: quando o "Estilo dos quadros" toma o
+-- lugar do alvo do Modelo, esse espaço mostra a luta: você e um para comparar (o 1º; ou
+-- o 2º, quando o 1º é você), com a posição à esquerda. Em combate os números chegam
+-- secretos: vão direto para a barra e o texto, sem conta. O botão troca o que mede.
+do
+	local MODES = {
+		{ key = "dmg", enum = "DamageDone", fb = 0, icon = "Interface\\Icons\\Ability_DualWield" },
+		{ key = "heal", enum = "HealingDone", fb = 2, icon = "Interface\\Icons\\Spell_Holy_FlashHeal" },
+		{ key = "taken", enum = "DamageTaken", fb = 7, icon = "Interface\\Icons\\INV_Shield_06" },
+	}
+	local EASE = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+	local lm
+	local function Mode()
+		local k = NS.db and NS.db.orbs and NS.db.orbs.liveMode
+		for i, m in ipairs(MODES) do
+			if m.key == k then return m, i, false end
+		end
+		local heal = NS.Grupo and NS.Grupo.IsHealerNow and NS.Grupo.IsHealerNow()
+		if heal then return MODES[2], 2, true end
+		return MODES[1], 1, true
+	end
+	local function IsMe(src, guid, first)
+		if not IsSecret(src.isLocalPlayer) and src.isLocalPlayer == true then return true end
+		if guid and not IsSecret(src.sourceGUID) and src.sourceGUID == guid then return true end
+		if first and type(src.name) == "string" and not IsSecret(src.name) then
+			return (src.name:match("^([^%-%s]+)") or src.name) == first
+		end
+		return false
+	end
+	local function HasList(s) return type(s) == "table" and type(s.combatSources) == "table" and #s.combatSources > 0 end
+	-- a luta atual; fora de combate, a última
+	local function Session(m)
+		if not (C_DamageMeter and C_DamageMeter.GetCombatSessionFromType) then return nil end
+		local E, SE = Enum and Enum.DamageMeterType, Enum and Enum.DamageMeterSessionType
+		local mt = (E and E[m.enum]) or m.fb
+		local ok, s = pcall(C_DamageMeter.GetCombatSessionFromType, (SE and SE.Current) or 1, mt)
+		s = ok and s or nil
+		if not HasList(s) and not combatStart and NS.Historico and NS.Historico.LatestID and C_DamageMeter.GetCombatSessionFromID then
+			local id = NS.Historico.LatestID()
+			if id then
+				local ok2, s2 = pcall(C_DamageMeter.GetCombatSessionFromID, id, mt)
+				if ok2 then s = s2 end
+			end
+		end
+		return HasList(s) and s or nil
+	end
+	local function Rate(fs, v)
+		if type(v) == "number" and not IsSecret(v) then
+			fs:SetText(v >= 1000 and Short(v) or tostring(math.floor(v + 0.5)))
+			return
+		end
+		local abbr, cfg = rawget(_G, "AbbreviateNumbers"), RateAbbrevConfig()
+		if abbr and cfg and pcall(function() fs:SetText(abbr(v, cfg)) end) then return end
+		if not pcall(fs.SetFormattedText, fs, "%.0f", v) then fs:SetText("") end
+	end
+	local function Row(parent)
+		local r = CreateFrame("Frame", nil, parent)
+		r:SetHeight(12)
+		r.rank = r:CreateFontString(nil, "OVERLAY")
+		r.rank:SetFont(FONT, 9, "OUTLINE")
+		r.rank:SetWidth(22)
+		r.rank:SetJustifyH("RIGHT")
+		r.rank:SetPoint("LEFT", 0, 0)
+		local track = r:CreateTexture(nil, "BACKGROUND")
+		track:SetPoint("TOPLEFT", 26, 0)
+		track:SetPoint("BOTTOMRIGHT")
+		track:SetColorTexture(0, 0, 0, 0.5)
+		r.bar = CreateFrame("StatusBar", nil, r)
+		r.bar:SetPoint("TOPLEFT", 26, 0)
+		r.bar:SetPoint("BOTTOMRIGHT")
+		r.bar:SetStatusBarTexture(BAR_TEX)
+		r.bar:SetMinMaxValues(0, 1)
+		r.bar:SetValue(0)
+		r.val = r.bar:CreateFontString(nil, "OVERLAY")
+		r.val:SetFont(FONT, 9, "OUTLINE")
+		r.val:SetPoint("RIGHT", -3, 0)
+		r.name = r.bar:CreateFontString(nil, "OVERLAY")
+		r.name:SetFont(FONT, 9, "OUTLINE")
+		r.name:SetWordWrap(false)
+		r.name:SetJustifyH("LEFT")
+		r.name:SetPoint("LEFT", 4, 0)
+		r.name:SetPoint("RIGHT", r.val, "LEFT", -4, 0)
+		return r
+	end
+	local function Fill(r, i, src, max, me)
+		r.rank:SetFormattedText(L.ORB_LIVE_RANK, i)
+		if me then r.rank:SetTextColor(1, 0.82, 0.3) else r.rank:SetTextColor(0.62, 0.6, 0.55) end
+		pcall(r.bar.SetMinMaxValues, r.bar, 0, max or 1)
+		if not (EASE and pcall(r.bar.SetValue, r.bar, src.totalAmount, EASE)) then pcall(r.bar.SetValue, r.bar, src.totalAmount) end
+		local cls = not IsSecret(src.classFilename) and type(src.classFilename) == "string" and src.classFilename or nil
+		local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+		local a = me and 0.95 or 0.55
+		if cc then r.bar:SetStatusBarColor(cc.r, cc.g, cc.b, a) else r.bar:SetStatusBarColor(0.70, 0.52, 0.22, a) end
+		if me then
+			r.name:SetText(L.ORB_LIVE_YOU)
+		else
+			local nm = src.name
+			if type(nm) == "string" and not IsSecret(nm) then nm = nm:match("^([^%-]+)") or nm end
+			if not pcall(r.name.SetText, r.name, nm) then r.name:SetText("?") end
+		end
+		r.name:SetTextColor(1, 1, 1, me and 1 or 0.8)
+		Rate(r.val, src.amountPerSecond)
+		r:Show()
+	end
+	local function Tip(self)
+		local m, _, auto = Mode()
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.ORB_LIVE_T, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.ORB_LIVE_D, 0.85, 0.85, 0.85, true)
+		GameTooltip:AddLine(" ")
+		for _, x in ipairs(MODES) do
+			local on = x == m
+			GameTooltip:AddLine((on and "> " or "   ") .. (L["MT_M_" .. x.key] or x.key) .. ((on and auto) and ("  (" .. L.ORB_LIVE_AUTO .. ")") or ""),
+				on and 1 or 0.7, on and 0.82 or 0.7, on and 0.2 or 0.7)
+		end
+		GameTooltip:AddLine(L.ORB_LIVE_CLICK, 0.6, 0.6, 0.6, true)
+		GameTooltip:Show()
+	end
+	local function Build(par)
+		lm = CreateFrame("Frame", nil, par)
+		lm:SetHeight(26)
+		local btn = CreateFrame("Button", nil, lm)
+		btn:SetSize(24, 24)
+		btn:SetPoint("RIGHT", 0, 0)
+		btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		local edge = btn:CreateTexture(nil, "BACKGROUND")
+		edge:SetAllPoints()
+		edge:SetColorTexture(0.52, 0.42, 0.22, 0.95)
+		btn.icon = btn:CreateTexture(nil, "ARTWORK")
+		btn.icon:SetPoint("TOPLEFT", 1, -1)
+		btn.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(1, 1, 1, 0.15)
+		btn:SetScript("OnClick", function(self, button)
+			local d = NS.db and NS.db.orbs
+			if not d then return end
+			if button == "RightButton" then
+				d.liveMode = nil
+			else
+				local _, i = Mode()
+				d.liveMode = MODES[i % #MODES + 1].key
+			end
+			OB.LiveMeter()
+			Tip(self)
+		end)
+		btn:SetScript("OnEnter", Tip)
+		btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		lm.btn = btn
+		lm.rows = { Row(lm), Row(lm) }
+		lm.rows[1]:SetPoint("TOPLEFT", 0, 0)
+		lm.rows[1]:SetPoint("RIGHT", btn, "LEFT", -4, 0)
+		lm.rows[2]:SetPoint("BOTTOMLEFT", 0, 0)
+		lm.rows[2]:SetPoint("RIGHT", btn, "LEFT", -4, 0)
+		lm.empty = lm:CreateFontString(nil, "OVERLAY")
+		lm.empty:SetFont(FONT, 10, "OUTLINE")
+		lm.empty:SetTextColor(0.62, 0.58, 0.50)
+		lm.empty:SetPoint("LEFT", 4, 0)
+		lm.empty:SetPoint("RIGHT", btn, "LEFT", -4, 0)
+		lm.empty:SetJustifyH("LEFT")
+		lm.empty:SetWordWrap(false)
+	end
+	function OB.LiveMeter()
+		local m = ui.split
+		local want = m and ThemeKey() == "split" and m.tgt.ufMuted and m.rightW.micro:IsShown() and C_DamageMeter ~= nil
+		if not want then
+			if lm then lm:Hide() end
+			if m and m.liveOn then
+				m.liveOn = nil
+				m.rightW.idle:SetShown(not m.tgt:IsShown())
+			end
+			return
+		end
+		if not lm then Build(m.rightW) end
+		lm:ClearAllPoints()
+		lm:SetPoint("TOPLEFT", m.rightW, "TOPLEFT", 18, -22)
+		lm:SetPoint("TOPRIGHT", m.rightW, "TOPRIGHT", -8, -22)
+		m.liveOn = true
+		m.rightW.idle:Hide()
+		local mode = Mode()
+		lm.btn.icon:SetTexture(mode.icon)
+		lm:Show()
+		local s = Session(mode)
+		local r1, r2 = lm.rows[1], lm.rows[2]
+		if not s then
+			r1:Hide(); r2:Hide()
+			lm.empty:SetText(L.ORB_LIVE_EMPTY)
+			lm.empty:Show()
+			return
+		end
+		lm.empty:Hide()
+		local list = s.combatSources
+		local okG, guid = pcall(UnitGUID, "player")
+		if not okG or IsSecret(guid) then guid = nil end
+		local first = UnitName and UnitName("player") or nil
+		local k
+		for i, src in ipairs(list) do
+			if type(src) == "table" and IsMe(src, guid, first) then k = i break end
+		end
+		-- de cima: o 1º; embaixo: você (ou o 2º, quando o 1º é você / você não aparece)
+		local b = (k and k > 1) and k or (list[2] and 2 or nil)
+		Fill(r1, 1, list[1], s.maxAmount, k == 1)
+		if b then Fill(r2, b, list[b], s.maxAmount, k == b) else r2:Hide() end
+	end
+end
+
 local function HasLiveStatus(th)
 	return th == "tactical" or th == "split" or th == "pad_ffxiv" or th == "pad_horizon"
 end
 
 local function UpdateCombatStatus()
+	pcall(OB.LiveMeter)
 	local th = ThemeKey()
 	local tacFS = ((th == "tactical" or (th == "pad_ffxiv" and HasGamepadBar())) and ui.tactical) and ui.tactical.mid.info or nil
 	local splFS = (th == "split" and ui.split) and ui.split.rightW.stats or nil
@@ -3147,7 +3363,7 @@ local function RunLayout()
 			m.rightW.pname:Show(); m.rightW.pname:SetWordWrap(false)
 			m.rightW.pname:ClearAllPoints(); m.rightW.pname:SetPoint("TOPLEFT", 18, -7)
 			m.rightW.micro:Show(); m.rightW.micro:ClearAllPoints(); m.rightW.micro:SetPoint("BOTTOMLEFT", 18, 12)
-			m.rightW.xp:Show()
+			m.rightW.xp:SetShown(not m.xpHidden) -- (com o globo de XP no lugar da esfera, sai)
 			m.rightW.xp:ClearAllPoints(); m.rightW.xp:SetPoint("BOTTOMLEFT", 16, 3); m.rightW.xp:SetPoint("BOTTOMRIGHT", -6, 3)
 			m.rightW.xp:LayoutTicks()
 			m.tgt:ClearAllPoints(); m.tgt:SetPoint("TOPLEFT", 18, -24); m.tgt:SetPoint("TOPRIGHT", -8, -24)
