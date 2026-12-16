@@ -247,7 +247,7 @@ local function CastTick(self, elapsed)
 		return
 	end
 	self.bar:SetValue(self.isChannel and (self.endTime - now) or (now - self.startTime))
-	self.time:SetFormattedText("%.1f", self.endTime - now)
+	self.time:SetFormattedText(self.timeFmt or "%.1f", self.endTime - now, self.lagMs or 0)
 end
 
 function CastEnd(cb, how)
@@ -271,6 +271,29 @@ function CastEnd(cb, how)
 	end
 end
 
+-- atraso do servidor (só no seu lançamento, com o tempo à mostra): o pedaço final da
+-- barra que chega antes de o servidor responder; dá para apertar a próxima magia ali
+local function ShowLag(cb)
+	if not cb.lag then return end
+	local frac, ms
+	if cb.unit == "player" and not cb.isChannel and not cb.secretMode and GetNetStats then
+		local ok, _, _, home, world = pcall(GetNetStats)
+		local l = ok and ((Plain(world) and world > 0 and world) or (Plain(home) and home > 0 and home)) or nil
+		local total = (cb.endTime or 0) - (cb.startTime or 0)
+		if l and total > 0 then
+			frac, ms = math.min(0.45, l / 1000 / total), math.floor(l + 0.5)
+		end
+	end
+	cb.lagMs = ms
+	cb.lag:SetShown(frac ~= nil)
+	if cb.lagText then cb.lagText:SetShown(frac ~= nil) end
+	if frac then
+		cb.PlaceLag(frac)
+		if cb.lagText then cb.lagText:SetFormattedText("%d ms", ms) end
+	end
+	cb.timeFmt = cb.lagFmt and (ms and cb.lagFmt or "%.1f") or nil
+end
+
 local function CastStart(cb)
 	local unit = cb.unit
 	local isChannel = false
@@ -283,7 +306,10 @@ local function CastStart(cb)
 			return
 		end
 	end
+	-- (um lançamento novo no meio da piscada do anterior: apaga a piscada, senão o
+	-- brilho dourado fica parado em cima)
 	if cb.fadeAG then cb.fadeAG:Stop() end
+	cb.flash:SetAlpha(0)
 	cb:SetAlpha(1)
 	cb.casting, cb.isChannel = true, isChannel
 	if cb.icon then
@@ -326,6 +352,7 @@ local function CastStart(cb)
 	else
 		cb.bar:SetStatusBarColor(1.00, 0.58, 0.12)
 	end
+	ShowLag(cb)
 	local anim = D().anim ~= false
 	cb.spark:SetShown(anim)
 	Play(cb.shineAG, anim)
@@ -409,6 +436,23 @@ local function BuildCast(parent, unit, w, h, comic)
 	cb.time:SetFont(FONT, math.max(8, math.floor(h * 0.68)), "OUTLINE")
 	cb.time:SetPoint("RIGHT", -4, 0)
 	cb.time:SetTextColor(1, 0.92, 0.75)
+	-- atraso do servidor: o fim da barra em vermelho, e os ms embaixo dele
+	if unit == "player" then
+		cb.lag = tf:CreateTexture(nil, "OVERLAY", nil, -1)
+		cb.lag:SetTexture(FLAT)
+		cb.lag:SetVertexColor(1, 0.12, 0.08, 0.5)
+		cb.lag:SetPoint("TOPRIGHT", bar, "TOPRIGHT")
+		cb.lag:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT")
+		cb.lag:Hide()
+		cb.lagText = tf:CreateFontString(nil, "OVERLAY")
+		cb.lagText:SetFont(FONT, 8, "OUTLINE")
+		cb.lagText:SetTextColor(1, 0.5, 0.42)
+		cb.lagText:SetPoint("TOPRIGHT", cb, "BOTTOMRIGHT", 0, -2)
+		cb.lagText:Hide()
+		cb.PlaceLag = function(frac)
+			cb.lag:SetWidth(math.max(1, (bar:GetWidth() or w) * frac))
+		end
+	end
 	-- piscada do fim + sumir
 	cb.flash = tf:CreateTexture(nil, "OVERLAY", nil, 2)
 	cb.flash:SetTexture(FLAT)
@@ -438,20 +482,29 @@ local function BuildCast(parent, unit, w, h, comic)
 	return cb
 end
 
--- lançamento em meia volta da esfera: meio anel do lado de fora que enche de baixo
--- para cima (canalizar: esvazia). É uma barra de verdade (vertical, com a textura do
--- meio anel), então anda sozinha até com o tempo escondido, igual à barra de baixo.
--- side: "left" (a sua, lado de fora à esquerda) | "right" (a do alvo)
-local function BuildCastRing(btn, unit, size, side)
+-- lançamento em meia volta da esfera: meio anel que enche de baixo para cima
+-- (canalizar: esvazia). É uma barra de verdade (vertical, com a textura do meio anel),
+-- então anda sozinha até com o tempo escondido, igual à barra de baixo.
+-- side: o lado do meio anel, "left" | "right" (Esferas: para fora; Esfera dividida:
+-- para dentro, virado para a outra esfera). center: nome e tempo centrados embaixo
+-- (sem esferinha do recurso no caminho)
+local function BuildCastRing(btn, unit, size, side, center)
 	local tex = MEDIA .. (side == "right" and "cast_half_r" or "cast_half_l")
+	local w = math.floor(size / 2)
 	local cb = CreateFrame("Frame", nil, btn)
-	cb:SetSize(math.floor(size / 2), size)
+	cb:SetSize(w, size)
 	cb:SetPoint(side == "right" and "LEFT" or "RIGHT", btn, "CENTER", 0, 0)
 	cb.unit = unit
+	-- trilho: escuro, com a sombra um pouco maior por trás (dá volume)
+	local shade = cb:CreateTexture(nil, "BACKGROUND", nil, -1)
+	shade:SetTexture(tex)
+	shade:SetPoint("TOPLEFT", -1, 1)
+	shade:SetPoint("BOTTOMRIGHT", 1, -1)
+	shade:SetVertexColor(0, 0, 0, 0.45)
 	local track = cb:CreateTexture(nil, "BACKGROUND")
 	track:SetTexture(tex)
 	track:SetAllPoints()
-	track:SetVertexColor(0, 0, 0, 0.6)
+	track:SetVertexColor(0.06, 0.05, 0.04, 0.8)
 	local bar = CreateFrame("StatusBar", nil, cb)
 	bar:SetAllPoints()
 	bar:SetOrientation("VERTICAL")
@@ -459,29 +512,63 @@ local function BuildCastRing(btn, unit, size, side)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(0)
 	cb.bar = bar
-	-- nome embaixo da esfera, fugindo da esferinha do recurso (o tempo fica só na barra de baixo)
+	local fill = bar:GetStatusBarTexture()
 	local tf = CreateFrame("Frame", nil, cb)
 	tf:SetAllPoints()
 	tf:SetFrameLevel(bar:GetFrameLevel() + 3)
+	-- faísca na ponta: uma linha clara cortada no formato do anel, presa ao topo da parte
+	-- cheia, então só acende o pedaço do anel onde o lançamento está
+	local sp = CreateFrame("Frame", nil, tf)
+	sp:SetSize(w, 12)
+	if fill then sp:SetPoint("CENTER", fill, "TOP", 0, 0) else sp:SetPoint("CENTER", bar, "BOTTOM") end
+	local mask = sp:CreateMaskTexture()
+	mask:SetTexture(tex, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetAllPoints(cb)
+	local halo = sp:CreateTexture(nil, "OVERLAY")
+	halo:SetTexture(FLAT)
+	halo:SetBlendMode("ADD")
+	halo:SetVertexColor(1, 0.85, 0.45, 0.45)
+	halo:SetPoint("LEFT"); halo:SetPoint("RIGHT"); halo:SetHeight(10)
+	if halo.AddMaskTexture then pcall(halo.AddMaskTexture, halo, mask) end
+	local core = sp:CreateTexture(nil, "OVERLAY", nil, 1)
+	core:SetTexture(FLAT)
+	core:SetBlendMode("ADD")
+	core:SetVertexColor(1, 0.97, 0.85, 1)
+	core:SetPoint("LEFT"); core:SetPoint("RIGHT"); core:SetHeight(3)
+	if core.AddMaskTexture then pcall(core.AddMaskTexture, core, mask) end
+	sp:Hide()
+	cb.spark = sp
+	-- atraso do servidor (só o seu): a ponta de cima do anel em vermelho
+	if unit == "player" then
+		cb.lag = tf:CreateTexture(nil, "OVERLAY", nil, -1)
+		cb.lag:SetTexture(tex)
+		cb.lag:SetVertexColor(1, 0.12, 0.08, 0.6)
+		cb.lag:SetPoint("TOPLEFT", cb, "TOPLEFT")
+		cb.lag:SetPoint("TOPRIGHT", cb, "TOPRIGHT")
+		cb.lag:Hide()
+		cb.PlaceLag = function(frac)
+			cb.lag:SetHeight(math.max(1, size * frac))
+			cb.lag:SetTexCoord(0, 1, 0, frac)
+		end
+		cb.lagFmt = "%.1f  |cffff7a6a%d ms|r"
+	end
+	-- nome e tempo embaixo da esfera (nas Esferas, fugindo da esferinha do recurso)
 	cb.text = tf:CreateFontString(nil, "OVERLAY")
 	cb.text:SetFont(FONT, 10, "OUTLINE")
 	cb.text:SetTextColor(1, 0.92, 0.75)
 	cb.text:SetWidth(150)
 	cb.text:SetWordWrap(false)
-	local pad = math.floor((size - btn:GetWidth()) / 2) + 3
-	if side == "right" then
-		cb.text:SetPoint("TOPLEFT", btn, "BOTTOM", -24, -pad)
-		cb.text:SetJustifyH("LEFT")
-	else
-		cb.text:SetPoint("TOPRIGHT", btn, "BOTTOM", 24, -pad)
-		cb.text:SetJustifyH("RIGHT")
-	end
 	cb.time = tf:CreateFontString(nil, "OVERLAY")
-	cb.time:Hide()
+	cb.time:SetFont(FONT, 9, "OUTLINE")
+	cb.time:SetTextColor(0.85, 0.80, 0.68)
+	local pad = math.floor((size - btn:GetWidth()) / 2) + 3
+	local anchor = center and "TOP" or (side == "right" and "TOPLEFT" or "TOPRIGHT")
+	local dx = center and 0 or (side == "right" and -24 or 24)
+	cb.text:SetPoint(anchor, btn, "BOTTOM", dx, -pad)
+	cb.text:SetJustifyH(center and "CENTER" or (side == "right" and "LEFT" or "RIGHT"))
+	cb.time:SetPoint(anchor, cb.text, (anchor:gsub("TOP", "BOTTOM")), 0, -1)
 	cb.icon = tf:CreateTexture(nil, "OVERLAY")
 	cb.icon:Hide()
-	cb.spark = tf:CreateTexture(nil, "OVERLAY")
-	cb.spark:Hide()
 	-- piscada do fim (o meio anel inteiro) + sumir
 	cb.flash = tf:CreateTexture(nil, "OVERLAY", nil, 2)
 	cb.flash:SetTexture(tex)
@@ -902,7 +989,7 @@ local function BuildSplit()
 	S.pieces.me = me
 	S.barMe = BuildCast(me, "player", 170, 14)
 	S.barMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
-	S.ringMe = BuildCastRing(me, "player", 128, "left") -- (a esfera dividida aparece um pouco menor que o quadro)
+	S.ringMe = BuildCastRing(me, "player", 128, "right", true) -- para dentro (a esfera dividida aparece um pouco menor que o quadro)
 	S.foot = 26
 	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
 	ClickArea(tg, 0.62)
@@ -925,7 +1012,7 @@ local function BuildSplit()
 	S.pieces.tg = tg
 	S.barTg = BuildCast(tg, "target", 170, 14)
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
-	S.ringTg = BuildCastRing(tg, "target", 128, "right")
+	S.ringTg = BuildCastRing(tg, "target", 128, "left", true)
 	S.castMe, S.castTg = S.barMe, S.barTg
 	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end

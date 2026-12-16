@@ -21,7 +21,8 @@
 - Orbs: health is always red (yours and the target's); the target is never colored by class anymore. Rage is now orange so it doesn't look like health.
 - Layouts: the XP bar works like the game's: purple, blue while you have rested bonus, with the bonus stretch shown lighter after the filled part.
 - Orbs style: your resource is now a small orb attached to your health orb (like the target's), with combo points on the health orb's arc; the pair moves as one piece.
-- Orbs and Split orb: new **Cast bar** choice: Below (the usual bar) or Half ring (half a ring on the outer side of the orb that fills bottom to top, name underneath; gray on the target = can't interrupt).
+- Orbs and Split orb: new **Cast bar** choice: Below (the usual bar) or Half ring (half a ring that fills bottom to top, with a bright tip, name and time underneath; outside the orb on Orbs, inside facing the other orb on Split orb; gray on the target = can't interrupt).
+- Cast bars (bar and half ring): your server latency shows as a red piece at the end of your cast, with the ms.
 - Party: "Show a fake one" now appears where the real frames go (above the layout's deck, with room for a full group of 5, the rest of the screen making way like in a real group). Your frames in their default spot move up so a 5-player row never covers them.
 - Move pieces: a piece that can be resized shows a small size panel under it when selected (your frames: Health and Resource orbs separately, target the same); the mouse wheel over the piece also resizes it. Right-click puts both position and size back.
 - Removed the **Your bar** tab (personal health/resource bar): your frames already show it. For a bar under your character, "Game bar under you" in Your frames turns on the game's own.
