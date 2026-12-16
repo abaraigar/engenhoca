@@ -28,6 +28,8 @@ NS.DEFAULTS.uf = {
 	anim = true,     -- líquido girando, brilho correndo, faísca, pulso em combate
 	alert = true,    -- pouca vida (você) e faixa de executar (alvo)
 	cast = true,     -- barras de lançamento nos quadros (a sua fica no lugar da outra)
+	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
+	holes = "hide",  -- com um Modelo ligado, as barras de você/alvo dele: "hide" | "keep" | "auras" (efeitos no lugar)
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
 }
 
@@ -496,6 +498,165 @@ local function ClassRGB(unit)
 end
 
 ------------------------------------------------------------------------
+-- Buffs e debuffs: desenhados pelo quadro de efeitos do próprio jogo
+-- (AuraContainer), que vale em combate mesmo com valores secretos.
+-- Alvo: buffs em cima, debuffs do lado de fora (à direita). Os seus, com
+-- "No quadro": buffs em cima, debuffs à esquerda. Montados fora de combate.
+------------------------------------------------------------------------
+local AU = { buff = { px = 22, n = 12, line = 10 }, debuff = { px = 28, n = 8, line = 4 } }
+local function MyAuras() return NS.db ~= nil and D().auras == "frame" end
+local function HoleMode()
+	local h = NS.db and D().holes
+	return (h == "keep" or h == "auras") and h or "hide"
+end
+local auraFmt
+local function AuraFmt()
+	if auraFmt ~= nil then return auraFmt or nil end
+	auraFmt = false
+	local ok, f = pcall(function()
+		local fm = C_StringUtil.CreateNumericRuleFormatter()
+		local up = Enum.NumericRuleFormatRounding.Up
+		fm:SetBreakpoints({
+			{ threshold = 0, step = 1, rounding = up, format = "%d" },
+			{ threshold = 90, format = "%dm", components = { { div = 60, step = 1, rounding = up } } },
+			{ threshold = 5400, format = "%dh", components = { { div = 3600, step = 1, rounding = up } } },
+		})
+		return fm
+	end)
+	if ok and f then auraFmt = f end
+	return auraFmt or nil
+end
+-- o botão nasce com tamanho zero: o tamanho vai aqui (depois o jogo pode travá-lo)
+local function AuraInit(px, harmful)
+	return function(ab)
+		pcall(function()
+			if PixelUtil and PixelUtil.SetSize then PixelUtil.SetSize(ab, px, px) else ab:SetSize(px, px) end
+			pcall(ab.SetTooltipAnchorPoint, ab, "ANCHOR_BOTTOMRIGHT")
+			pcall(ab.SetMouseMotionEnabled, ab, true) -- (dica sim; o clique passa para o quadro)
+			local edge = ab:CreateTexture(nil, "BACKGROUND")
+			edge:SetPoint("TOPLEFT", -1, 1)
+			edge:SetPoint("BOTTOMRIGHT", 1, -1)
+			if harmful then edge:SetColorTexture(0.6, 0.07, 0.05, 1) else edge:SetColorTexture(0, 0, 0, 1) end
+			local icon = ab:CreateTexture(nil, "ARTWORK")
+			icon:SetAllPoints()
+			icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			ab:SetIcon(icon)
+			local over = CreateFrame("Frame", nil, ab)
+			over:SetAllPoints()
+			over:SetFrameLevel(ab:GetFrameLevel() + 3)
+			local count = over:CreateFontString(nil, "OVERLAY")
+			count:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
+			count:SetPoint("BOTTOMRIGHT", 2, -1)
+			pcall(ab.SetApplicationCount, ab, count)
+			local tm = over:CreateFontString(nil, "OVERLAY")
+			tm:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
+			tm:SetPoint("CENTER", 0, 0)
+			if ab.SetDurationText then
+				local fm = AuraFmt()
+				if not (fm and pcall(ab.SetDurationText, ab, tm, { textFormatter = fm })) then pcall(ab.SetDurationText, ab, tm) end
+			end
+		end)
+	end
+end
+local function AuraBox(parent, unit, kind)
+	local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+	if load then pcall(load, "Blizzard_AuraContainer") end
+	local ok, c = pcall(CreateFrame, "AuraContainer", nil, parent, "CustomAuraContainerTemplate")
+	if not (ok and c) then return nil end
+	local a = AU[kind]
+	local good = pcall(function()
+		local opts = { initializeFrame = AuraInit(a.px, kind == "debuff") }
+		if _G.AuraContainerSortMethod then opts.sortMethod = _G.AuraContainerSortMethod.Expiration end
+		c:AddAuraGroup("main", kind == "debuff" and "HARMFUL" or "HELPFUL", opts)
+		pcall(c.SetAuraGroupMaxFrameCount, c, "main", a.n)
+		pcall(c.SetAuraGroupLayout, c, "main", { elementWidth = a.px, elementHeight = a.px, elementSpacing = 3, lineSpacing = 3 })
+		if c.SetEditModePreviewEnabled then pcall(c.SetEditModePreviewEnabled, c, false) end
+		pcall(c.EnableMouse, c, false)
+		c:SetFrameLevel(parent:GetFrameLevel() + 20)
+		c:SetUnit(unit)
+	end)
+	if not good then pcall(c.Hide, c) return nil end
+	c.kind, c.unit = kind, unit
+	return c
+end
+-- lugar e direção (h "Left"/"Right", v "Up"/"Down"); line = ícones por linha
+local function Flow(c, point, rel, relPoint, x, y, h, v, line, scale)
+	if not c then return end
+	pcall(function()
+		c:SetScale(scale or 1)
+		c:ClearAllPoints()
+		c:SetPoint(point, rel, relPoint, x, y)
+		pcall(c.SetFlowLayoutAnchorPoint, c, point)
+		local flow = AnchorUtil and AnchorUtil.FlowDirection
+		if flow then pcall(c.SetFlowLayoutGrowthDirection, c, flow[h], flow[v]) end
+		pcall(c.SetFlowLayoutMaximumLineSize, c, math.max(1, line) * (AU[c.kind].px + 3))
+	end)
+end
+-- liga / desliga (o "target" muda de dono: desliga, troca e liga de novo)
+local function AuraOn(c, on)
+	if not c then return end
+	pcall(c.SetEnabled, c, false)
+	if on then
+		pcall(c.SetUnit, c, c.unit)
+		pcall(c.SetEnabled, c, true)
+	end
+	pcall(c.SetShown, c, on and true or false)
+end
+local function BuildAuras(S)
+	if S.auraBox or Locked() or not S.auras then return end
+	S.auraBox = {}
+	for side, spec in pairs(S.auras) do
+		local unit = side == "me" and "player" or "target"
+		S.auraBox[side] = { buff = AuraBox(spec.piece.art, unit, "buff"), debuff = AuraBox(spec.piece.art, unit, "debuff") }
+	end
+end
+local function AurasOff(S)
+	for _, box in pairs(S and S.auraBox or {}) do
+		AuraOn(box.buff, false)
+		AuraOn(box.debuff, false)
+	end
+end
+-- onde ficam: perto do quadro, ou no espaço do Modelo ("Efeitos no lugar": buffs na
+-- linha de cima, debuffs na de baixo, do tamanho que couber)
+local function AuraLayout(S)
+	local A = S and S.auraBox
+	if not A or Locked() then return end
+	local holes = HoleMode() == "auras" and NS.Orbs and NS.Orbs.UnitHoles and NS.Orbs.UnitHoles() or nil
+	for side, box in pairs(A) do
+		local spec = S.auras[side]
+		local isMe = side == "me"
+		local on = (not isMe) or MyAuras()
+		local hole = holes and holes[side]
+		if hole then
+			local hh, hw = hole:GetHeight(), hole:GetWidth()
+			if type(hh) ~= "number" or hh <= 0 then hh = 44 end
+			if type(hw) ~= "number" or hw <= 0 then hw = 180 end
+			local ratio = (hole:GetEffectiveScale() or 1) / math.max(0.01, spec.piece.art:GetEffectiveScale() or 1)
+			local row = math.max(10, math.floor((hh - 3) / 2))
+			for _, kind in ipairs({ "buff", "debuff" }) do
+				local px = AU[kind].px
+				local sc = row * ratio / px
+				local line = math.max(1, math.floor(hw * ratio / ((px + 3) * sc)))
+				local top = kind == "buff"
+				local pt = (top and "TOP" or "BOTTOM") .. (isMe and "LEFT" or "RIGHT")
+				Flow(box[kind], pt, hole, pt, 0, 0, isMe and "Right" or "Left", top and "Down" or "Up", line, sc)
+			end
+		else
+			local p = spec.piece
+			if isMe then
+				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, spec.by, "Right", "Up", AU.buff.line)
+				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line)
+			else
+				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", AU.buff.line)
+				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", AU.debuff.line)
+			end
+		end
+		AuraOn(box.buff, on)
+		AuraOn(box.debuff, on)
+	end
+end
+
+------------------------------------------------------------------------
 -- Os estilos. Cada um: S.pieces[chave] = botão; S.me / S.tg = listas de
 -- "partes" com o que cada uma mostra (hp, trail, pow, textos, avisos...)
 ------------------------------------------------------------------------
@@ -561,15 +722,15 @@ local function BuildOrbs()
 	S.castMe = BuildCast(hp, "player", 160, 14)
 	S.castMe:SetPoint("TOP", hp, "BOTTOM", 9, -8)
 	-- o alvo: esfera, nome em cima, esferinha do recurso ao lado, lançamento embaixo
-	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 104, 104)
-	tg.halo = Halo(tg.art, 104, { 1, 0.5, 0.05 })
+	local tg = UnitButton("EngenhocaUFOrbTarget", "target", 124, 124)
+	tg.halo = Halo(tg.art, 124, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
-	local ot = FullOrb(tg.art, 104, MEDIA .. "orb_diablo", false)
+	local ot = FullOrb(tg.art, 124, MEDIA .. "orb_diablo", false)
 	local tp = CreateFrame("Frame", nil, tg.art)
-	tp:SetSize(54, 54)
-	tp:SetPoint("CENTER", tg, "BOTTOMLEFT", 4, 10)
+	tp:SetSize(62, 62)
+	tp:SetPoint("CENTER", tg, "BOTTOMLEFT", 4, 12)
 	tp:SetFrameLevel(ot:GetFrameLevel() + 10)
-	local op = FullOrb(tp, 54, MEDIA .. "orb_diablo", false)
+	local op = FullOrb(tp, 62, MEDIA .. "orb_diablo", false)
 	local name = tg.art:CreateFontString(nil, "OVERLAY")
 	name:SetFont(FONT, 12, "OUTLINE")
 	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
@@ -586,6 +747,7 @@ local function BuildOrbs()
 	S.pieces.tg = tg
 	S.castTg = BuildCast(tg, "target", 160, 14)
 	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -8)
+	S.auras = { me = { piece = hp, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function()
 		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
 		op.valText:Hide(); op.pctText:Hide()
@@ -629,10 +791,10 @@ local function BuildSplit()
 	S.pieces.me = me
 	S.castMe = BuildCast(me, "player", 170, 14)
 	S.castMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
-	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 118, 118)
-	tg.halo = Halo(tg.art, 118, { 1, 0.5, 0.05 })
+	local tg = UnitButton("EngenhocaUFSplitTarget", "target", 136, 136)
+	tg.halo = Halo(tg.art, 136, { 1, 0.5, 0.05 })
 	tg.haloAG = Pulse(tg.halo, 0.3, 1, 0.35)
-	local ot = SplitOrb(tg.art, 118)
+	local ot = SplitOrb(tg.art, 136)
 	local name = tg.art:CreateFontString(nil, "OVERLAY")
 	name:SetFont(FONT, 12, "OUTLINE")
 	name:SetPoint("BOTTOM", tg, "TOP", 0, 4)
@@ -649,13 +811,15 @@ local function BuildSplit()
 	S.pieces.tg = tg
 	S.castTg = BuildCast(tg, "target", 170, 14)
 	S.castTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
+	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
 	return S
 end
 
--- Gibi (estilo "pulse"): quadro de história em quadrinhos — papel, contorno grosso de
--- tinta, sombra deslocada, cores chapadas com luz e sombra, etiqueta torta com a vida,
+-- Gibi (estilo "pulse"): quadro de história em quadrinhos — painel escuro (como o fundo
+-- das barras), contorno grosso de tinta com filete dourado, sombra deslocada, cores
+-- chapadas com luz e sombra, etiqueta torta com a vida,
 -- nome em letra de gibi. Vivo: rastro amarelo do dano, pulso com pouca vida, brilho em
 -- combate, faixa de executar e ameaça no alvo.
 local FONTS_DIR = "Interface\\AddOns\\Engenhoca\\Media\\Fonts\\"
@@ -754,7 +918,7 @@ local function ComicFrame(name, unit, mirror)
 	local box = CreateFrame("Frame", nil, a)
 	box:SetPoint("TOPLEFT", mirror and 0 or (PORT - 10), -4)
 	box:SetPoint("BOTTOMRIGHT", mirror and -(PORT - 10) or 0, 2)
-	-- papel com sombra deslocada (o "pop" do gibi)
+	-- painel escuro com sombra deslocada (o "pop" do gibi)
 	local shadow = box:CreateTexture(nil, "BACKGROUND", nil, -8)
 	shadow:SetTexture(FLAT)
 	shadow:SetVertexColor(0, 0, 0, 0.75)
@@ -762,8 +926,9 @@ local function ComicFrame(name, unit, mirror)
 	shadow:SetPoint("BOTTOMRIGHT", 5, -5)
 	local paper = box:CreateTexture(nil, "BACKGROUND", nil, 0)
 	paper:SetAllPoints()
-	UI.Gradient(paper, "VERTICAL", { 0.9, 0.82, 0.62, 0.97 }, { 0.99, 0.94, 0.78, 0.97 })
+	UI.Gradient(paper, "VERTICAL", { 0.055, 0.05, 0.045, 0.96 }, { 0.14, 0.12, 0.10, 0.96 })
 	Ink(box, 3)
+	UI.Border(box, { 0.62, 0.5, 0.24, 0.85 }, 3, "BORDER") -- filete dourado por dentro da tinta
 	-- retícula (pontinhos) no canto
 	for r = 0, 2 do
 		for c = 0, 5 do
@@ -771,7 +936,7 @@ local function ComicFrame(name, unit, mirror)
 			d:SetTexture(MEDIA .. "orb_mask")
 			local sz = 4 - r
 			d:SetSize(sz, sz)
-			d:SetVertexColor(0.55, 0.3, 0.15, 0.28)
+			d:SetVertexColor(1, 0.85, 0.45, 0.13)
 			local x = 8 + c * 7 + (r % 2) * 3
 			if mirror then
 				d:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", x, 5 + r * 6)
@@ -828,13 +993,12 @@ local function ComicFrame(name, unit, mirror)
 	ComicFont(nm, F_TITLE, 13)
 	nm:SetTextColor(1, 1, 1)
 	nm:SetWordWrap(false)
+	nm:SetWidth(PW - PORT - 70)
 	if mirror then
 		nm:SetPoint("BOTTOMRIGHT", box, "TOPRIGHT", -14, -9)
-		nm:SetPoint("LEFT", box, "LEFT", 56, 0)
 		nm:SetJustifyH("RIGHT")
 	else
 		nm:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 14, -9)
-		nm:SetPoint("RIGHT", box, "RIGHT", -56, 0)
 		nm:SetJustifyH("LEFT")
 	end
 	b.name = nm
@@ -921,6 +1085,7 @@ local function BuildPulse()
 	S.pieces.tg = tg
 	S.castTg = BuildCast(tg, "target", BAR_W + 10, 14, true)
 	S.castTg:SetPoint("TOPLEFT", tg, "BOTTOMLEFT", 2, -10)
+	S.auras = { me = { piece = me, bx = PORT - 6, by = 12 }, tg = { piece = tg, bx = PORT - 6, by = 12 } }
 	S.combat = { me.combat, me.combatAG }
 	S.Restyle = function()
 		local m = TextMode()
@@ -1137,6 +1302,11 @@ local function UpdateTarget()
 	UpdateRaid()
 	local cb = CastShown(S, "target")
 	if cb then CastStart(cb) end
+	local ab = S.auraBox and S.auraBox.tg
+	if ab then
+		AuraOn(ab.buff, true)
+		AuraOn(ab.debuff, true)
+	end
 	local tg = S.pieces.tg
 	if tg and tg.popAG and AnimOn() then
 		tg.popAG:Stop()
@@ -1247,6 +1417,29 @@ local function GameFrames(hide)
 	return true
 end
 
+-- seus buffs e debuffs do jogo (canto de cima): somem com "No quadro"
+local function NativeAuras(hide)
+	if Locked() then return end
+	hiddenParent = hiddenParent or CreateFrame("Frame")
+	hiddenParent:Hide()
+	for _, n in ipairs({ "BuffFrame", "DebuffFrame" }) do
+		local f = rawget(_G, n)
+		if f then
+			if hide and not moved[f] then
+				moved[f] = f:GetParent() or UIParent
+				pcall(f.SetParent, f, hiddenParent)
+			elseif not hide and moved[f] then
+				pcall(f.SetParent, f, moved[f])
+				moved[f] = nil
+			end
+		end
+	end
+end
+-- as barras de você / alvo do Modelo somem, a não ser em "Manter"
+local function MuteHud(st)
+	if NS.Orbs and NS.Orbs.MuteUnits then NS.Orbs.MuteUnits(st ~= "game" and HoleMode() ~= "keep") end
+end
+
 local driver, pending
 local UNIT_EVENTS = {
 	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
@@ -1319,6 +1512,7 @@ local function Events(on)
 end
 
 local function ShowStyle(S, on)
+	if not on then AurasOff(S) end
 	for key, b in pairs(S.pieces) do
 		if b.unit == "target" then
 			if on then
@@ -1367,12 +1561,15 @@ function UF.Apply()
 		Place(S)
 		ShowStyle(S, true)
 		GameFrames(true)
+		NativeAuras(MyAuras())
+		BuildAuras(S)
 		Events(true)
 		RefreshAll()
 	end
 	applied = st
 	-- com um Modelo de interface ligado ele continua; só as peças de você / alvo dele somem
-	if NS.Orbs and NS.Orbs.MuteUnits then NS.Orbs.MuteUnits(st ~= "game") end
+	MuteHud(st)
+	if st ~= "game" then AuraLayout(styles[st]) end
 	-- a sua barra de lançamento: a do quadro fica no lugar da outra (e volta quando sai)
 	if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
 end
@@ -1384,10 +1581,13 @@ function UF.Restyle()
 	if not Locked() and root then
 		root:SetScale(Scale())
 		Place(S)
+		NativeAuras(MyAuras())
+		MuteHud(applied)
 	end
 	S.Restyle()
 	Anims(S, true)
 	RefreshAll()
+	AuraLayout(S)
 end
 
 function UF.ResetPos()
@@ -1444,9 +1644,10 @@ boot:SetScript("OnEvent", function(_, ev)
 			hooksecurefunc(NS.Orbs, "Layout", function()
 				if Style() ~= applied then
 					UF.Apply()
-				elseif NS.Orbs.MuteUnits then
-					-- (o Modelo pode ter montado peças novas)
-					NS.Orbs.MuteUnits(applied ~= "game")
+				else
+					-- (o Modelo pode ter montado peças novas, ou mudado de lugar)
+					MuteHud(applied)
+					AuraLayout(Cur())
 				end
 			end)
 		end
@@ -1503,12 +1704,13 @@ local function DrawTile(p, st)
 		Disc(p, 28, 32, 4, RED, MEDIA .. "orb_mask_left"); Disc(p, 28, 32, 4, BLUE, MEDIA .. "orb_mask_right")
 		Bezel(p, 40, 32, 4, MEDIA .. "orb_split")
 	else
-		-- gibi: papel com contorno grosso e sombra, barra verde, etiqueta amarela
+		-- gibi: painel escuro com contorno grosso e sombra, barra verde, etiqueta amarela
 		for _, s in ipairs({ -1, 1 }) do
 			local cx = s * 28
 			Rect(p, 46, 22, cx + 3, 1, { 0, 0, 0, 0.7 })
 			Rect(p, 46, 22, cx, 4, { 0.06, 0.05, 0.04 })
-			Rect(p, 42, 18, cx, 4, { 0.98, 0.92, 0.74 })
+			Rect(p, 44, 20, cx, 4, { 0.62, 0.5, 0.24 })
+			Rect(p, 42, 18, cx, 4, { 0.12, 0.105, 0.09 })
 			Rect(p, 34, 6, cx, 6, { 0.06, 0.05, 0.04 })
 			Rect(p, 32, 4, cx, 6, s < 0 and GREEN or RED)
 			Rect(p, 24, 3, cx, 0, BLUE)
@@ -1614,9 +1816,57 @@ function UF.BuildCard(body)
 		ck:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		x = x + w + 22
 	end
-	-- linha 3: mover / voltar
+	-- linhas 3 e 4: escolhas em botões ("Seus efeitos"; "Barras do Modelo" só com um Modelo ligado)
+	local rows = {}
+	local function ChipRow(label, key, opts, tip)
+		local r = CreateFrame("Frame", nil, ctl)
+		r:SetSize(10, 22)
+		r.label = UI.Label(r, label, "GameFontHighlight", C.text)
+		r.label:SetPoint("LEFT", 0, 0)
+		r.label:SetWidth(126)
+		r.label:SetJustifyH("LEFT")
+		r.chips = {}
+		local prevB
+		for _, o in ipairs(opts) do
+			local val = o[1]
+			local b = UI.Button(r, 10, 20, o[2], "flat")
+			b.text:SetFontObject("GameFontHighlightSmall")
+			b:SetWidth(math.max(60, math.floor((b.text:GetStringWidth() or 50) + 20)))
+			if prevB then b:SetPoint("LEFT", prevB, "RIGHT", 4, 0) else b:SetPoint("LEFT", r, "LEFT", 132, 0) end
+			b:SetScript("OnClick", function()
+				D()[key] = val
+				if Locked() then NS.Print(L.UF_LATER) end
+				UF.Restyle()
+				NS.Refresh()
+			end)
+			b:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(label, 1, 0.82, 0.2)
+				GameTooltip:AddLine(tip, 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+			b.val = val
+			r.chips[#r.chips + 1] = b
+			prevB = b
+		end
+		r.Paint = function(cur)
+			for _, b in ipairs(r.chips) do
+				local sel = cur == b.val
+				UI.Paint(b.edge, sel and C.gold or C.line)
+				if sel then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
+				local tc = sel and C.gold or C.muted
+				b.text:SetTextColor(tc[1], tc[2], tc[3])
+			end
+		end
+		rows[#rows + 1] = r
+		return r
+	end
+	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
+	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
+	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
-	mv:SetPoint("TOPLEFT", 14, -88)
+	mv:SetPoint("TOPLEFT", 14, -150)
 	mv:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
 	local back = UI.Button(ctl, 150, 24, L.UF_BACK)
 	back:SetPoint("LEFT", mv, "RIGHT", 10, 0)
@@ -1648,7 +1898,21 @@ function UF.BuildCard(body)
 			ctl:ClearAllPoints()
 			ctl:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -(38 + TILE_H + 10 + dh + 12))
 			ctl:SetPoint("RIGHT", card, "RIGHT", 0, 0)
-			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and 122 or 0))
+			-- "Barras do Modelo" só quando há um Modelo ligado
+			local hud = HudOn() and true or false
+			rAur:ClearAllPoints()
+			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, -90)
+			rAur.Paint(MyAuras() and "frame" or "game")
+			rHole:SetShown(hud)
+			rHole:ClearAllPoints()
+			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, -118)
+			rHole.Paint(HoleMode())
+			local yBtn = hud and -150 or -122
+			mv:ClearAllPoints()
+			mv:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, yBtn)
+			local ctlH = -yBtn + 30
+			ctl:SetHeight(ctlH)
+			card:SetHeight(38 + TILE_H + 10 + dh + 14 + (on and (ctlH + 4) or 0))
 			for _, b in ipairs(chips) do
 				local sel = (D().text or "both") == b.key
 				UI.Paint(b.edge, sel and C.gold or C.line)

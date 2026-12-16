@@ -1085,6 +1085,8 @@ local function ShowLag(isChannel)
 	else
 		ok, name, _, _, startMS, endMS = pcall(UnitCastingInfo, "player")
 	end
+	-- (nome secreto = tempos secretos: não dá para medir; nada de testar o nome em si)
+	if ok and issecretvalue and issecretvalue(name) then ok = false end
 	startMS, endMS = Num(startMS), Num(endMS)
 	local lag = MeasureLag()
 	local okW, w = pcall(bar.GetWidth, bar)
@@ -1114,12 +1116,14 @@ local timeFrame
 local castChannel = false
 
 local function CastTimes()
+	local sec = issecretvalue or function() return false end
 	local ok, name, _, _, s, e = pcall(UnitCastingInfo, "player")
-	if not (ok and name) then
+	if not (ok and (sec(name) or name)) then
 		ok, name, _, _, s, e = pcall(UnitChannelInfo, "player")
 	end
 	s, e = Num(s), Num(e)
-	if not (ok and name and s and e and e > s) then return nil end
+	-- (os tempos já dizem se há lançamento; Num devolve nil para valor secreto)
+	if not (ok and s and e and e > s) then return nil end
 	return math.max(0, e / 1000 - GetTime()), (e - s) / 1000
 end
 
@@ -1814,7 +1818,7 @@ local function CastStart(event)
 	bar.holdUntil, bar.fake = nil, false
 	bar.casting, bar.isChannel, bar.checkIn = true, isChannel, 0.25
 	bar:SetAlpha(1)
-	bar.icon:SetTexture(tex or "Interface\\Icons\\INV_Misc_QuestionMark")
+	if IsSecretV(tex) or tex then bar.icon:SetTexture(tex) else bar.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark") end
 	bar.text:SetText(name)
 	if IsSecretV(s) or IsSecretV(e) then
 		local dur

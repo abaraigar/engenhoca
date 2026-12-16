@@ -2214,6 +2214,14 @@ function OB.MuteUnits(on)
 	end
 	return true
 end
+-- os espaços de você / do alvo do Modelo ligado (o "Efeitos no lugar" do Quadros.lua
+-- põe os buffs e debuffs ali); só nos Modelos de barras retas
+function OB.UnitHoles()
+	local th = ThemeKey()
+	if (th == "tactical" or (th == "pad_ffxiv" and HasGamepadBar())) and ui.tactical then
+		return { me = ui.tactical.me, tg = ui.tactical.tgt }
+	end
+end
 function OB.ThemeName()
 	local t = THEMES[ThemeKey()]
 	return t and L[t.label] or ""
@@ -2505,19 +2513,21 @@ local function UpdateTargetCast()
 	if not (holder and (th == "pad_arpg" or th == "pad_horizon") and D().showTarget ~= false and UnitExists and UnitExists("target")) then
 		cast:SetScript("OnUpdate", nil); cast:Hide(); return
 	end
+	-- (o nome da magia do alvo pode chegar secreto: nada de testar o valor em si)
 	local name, tex, st, et, notInt, isChan
+	local got = false
 	if UnitCastingInfo then
 		local ok, n, _, tx, s, e, _, _, ni = pcall(UnitCastingInfo, "target")
-		if ok and n then name, tex, st, et, notInt, isChan = n, tx, s, e, ni, false end
+		if ok and (IsSecret(n) or n) then got = true; name, tex, st, et, notInt, isChan = n, tx, s, e, ni, false end
 	end
-	if not name and UnitChannelInfo then
+	if not got and UnitChannelInfo then
 		local ok, n, _, tx, s, e, _, ni = pcall(UnitChannelInfo, "target")
-		if ok and n then name, tex, st, et, notInt, isChan = n, tx, s, e, ni, true end
+		if ok and (IsSecret(n) or n) then got = true; name, tex, st, et, notInt, isChan = n, tx, s, e, ni, true end
 	end
-	if not name then
+	if not got then
 		cast:SetScript("OnUpdate", nil); cast:Hide(); return
 	end
-	if tex and not IsSecret(tex) then cast.icon:SetTexture(tex)
+	if not IsSecret(tex) and tex then cast.icon:SetTexture(tex)
 	else cast.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark") end
 	pcall(cast.spell.SetText, cast.spell, name)
 	local unint = (not IsSecret(notInt)) and notInt == true

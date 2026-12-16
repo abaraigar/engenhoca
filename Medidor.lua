@@ -72,6 +72,8 @@ local function ModeName(m) return L["MT_M_" .. m.key] or m.key end
 -- Números (secretos em combate)
 ------------------------------------------------------------------------
 local function Secret(v) return issecretvalue and issecretvalue(v) end
+-- a barra desliza até o valor novo (o próprio jogo anima: vale com valor secreto e não custa nada)
+local EASE = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
 local function Plain(v, kind)
 	if Secret(v) then return nil end
 	if kind and type(v) ~= kind then return nil end
@@ -573,7 +575,7 @@ function MT.Paint()
 		if src then
 			r.src, r.ref = src, ref
 			pcall(r.bar.SetMinMaxValues, r.bar, 0, max or 1)
-			pcall(r.bar.SetValue, r.bar, src.totalAmount)
+			if not (EASE and pcall(r.bar.SetValue, r.bar, src.totalAmount, EASE)) then pcall(r.bar.SetValue, r.bar, src.totalAmount) end
 			local cls = Plain(src.classFilename, "string")
 			local cc = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
 			if cc then r.bar:SetStatusBarColor(cc.r, cc.g, cc.b, 0.95) else r.bar:SetStatusBarColor(0.70, 0.52, 0.22, 0.95) end
@@ -862,7 +864,8 @@ local function Build()
 		end
 		local fight = InCombat()
 		if fight then lastCombat = GetTime() end
-		if acc < (fight and 0.4 or (MT.dirty and 0.2 or 1.5)) then return end
+		-- (em luta 4x por segundo: os números andam junto com a barra)
+		if acc < (fight and 0.25 or (MT.dirty and 0.2 or 1.5)) then return end
 		acc = 0
 		MT.dirty = false
 		if NS.db then pcall(MT.Paint) end

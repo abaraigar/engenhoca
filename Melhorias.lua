@@ -5254,7 +5254,8 @@ do
 			badgeDirty = true
 			return
 		end
-		if event == "PLAYER_ENTERING_WORLD" and not warm and C_Timer and C_Timer.After then
+		-- (M.Warm sai na hora se já aqueceu)
+		if event == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
 			C_Timer.After(5, function() pcall(M.Warm) end)
 		end
 		if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
