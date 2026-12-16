@@ -32,6 +32,7 @@ NS.DEFAULTS.uf = {
 	auras = "game",  -- seus buffs/debuffs: "game" (lá em cima, os do jogo) | "frame" (no seu quadro)
 	holes = "xp",  -- com um Modelo ligado, as barras de você/alvo dele: "xp" (globo de XP) | "hide" | "keep" | "auras" (efeitos no lugar)
 	pos = {},        -- [estilo] = { [peça] = { x, y } }  (centro, a partir do centro da tela)
+	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -839,6 +840,7 @@ local function BuildOrbs()
 		tintPow = function(r, g, b) k.TintChamber(om.ch, r, g, b) end,
 	}
 	S.pieces.hp = hp
+	hp.subOrb = mpW
 	-- sua barra de lançamento: embaixo da esfera (abaixo da esferinha); ou o arco em volta
 	S.barMe = BuildCast(hp, "player", 160, 14)
 	S.barMe:SetPoint("TOP", hp, "BOTTOM", 0, -26)
@@ -869,6 +871,7 @@ local function BuildOrbs()
 	op.valText:Hide()
 	op.pctText:Hide()
 	S.pieces.tg = tg
+	tg.subOrb = tp
 	S.barTg = BuildCast(tg, "target", 160, 14)
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 	S.ringTg = BuildCastRing(tg, "target", 140, "right")
@@ -1528,6 +1531,20 @@ end
 
 local function Scale() return math.max(0.6, math.min(1.6, (tonumber(NS.db and D().scale) or 100) / 100)) end
 
+-- tamanho de cada peça ("Mover peças": painel de tamanho), em %
+local function PSize(st, key, part)
+	local t = NS.db and D().psize
+	local v = type(t) == "table" and type(t[st]) == "table" and type(t[st][key]) == "table" and tonumber(t[st][key][part])
+	return v and math.max(60, math.min(180, v)) or 100
+end
+local function SetPSize(st, key, part, v)
+	if type(D().psize) ~= "table" then D().psize = {} end
+	local t = D().psize
+	if type(t[st]) ~= "table" then t[st] = {} end
+	if type(t[st][key]) ~= "table" then t[st][key] = {} end
+	t[st][key][part] = (v ~= 100) and v or nil
+end
+
 -- a peça está no lugar padrão (você não a moveu)?
 local function AtDefault(st, key)
 	local t = NS.db and D().pos
@@ -1542,14 +1559,18 @@ local function Place(S)
 	local okR, rl, rr, rt = false, nil, nil, nil
 	if NS.Grupo and NS.Grupo.RowRect then okR, rl, rr, rt = pcall(NS.Grupo.RowRect) end
 	for key, b in pairs(S.pieces) do
+		-- tamanho da peça (e da esferinha dela, que fica do tamanho dela mesmo)
+		local c = PSize(S.key, key, "main") / 100
+		b:SetScale(c)
+		if b.subOrb then b.subOrb:SetScale(PSize(S.key, key, "sub") / 100 / c) end
 		local x, y = Pos(S.key, key)
 		if okR and rt and AtDefault(S.key, key) then
-			local hw = (b:GetWidth() or 0) * s / 2
-			local foot = ((b:GetHeight() or 0) / 2 + (S.foot or 0)) * s
+			local hw = (b:GetWidth() or 0) * s * c / 2
+			local foot = ((b:GetHeight() or 0) / 2 + (S.foot or 0)) * s * c
 			if x + hw > rl and x - hw < rr and y - foot < rt + 8 then y = rt + 8 + foot end
 		end
 		b:ClearAllPoints()
-		b:SetPoint("CENTER", UIParent, "CENTER", x / s, y / s)
+		b:SetPoint("CENTER", UIParent, "CENTER", x / (s * c), y / (s * c))
 	end
 end
 
@@ -1967,8 +1988,28 @@ do
 					local S = styles[st]
 					local b = S and S.pieces[key]
 					if not b then return 120, 120 end
-					local s = root and root:GetScale() or 1
+					local s = (root and root:GetScale() or 1) * (b:GetScale() or 1)
 					return (b:GetWidth() or 120) * s, (b:GetHeight() or 120) * s
+				end,
+				sizes = function()
+					local S = styles[st]
+					local b = S and S.pieces[key]
+					if not b then return nil end
+					local function Part(name, part)
+						return {
+							name = name,
+							get = function() return PSize(st, key, part) end,
+							set = function(v)
+								SetPSize(st, key, part, v)
+								Place(styles[st])
+								AuraLayout(styles[st])
+							end,
+						}
+					end
+					if b.subOrb then
+						return { Part(key == "tg" and L.UF_SZ_ORB or L.UF_SZ_HP, "main"), Part(L.UF_SZ_MP, "sub") }
+					end
+					return { Part(L.UF_SZ_ALL, "main") }
 				end,
 				get = function() return Pos(st, key) end,
 				set = function(x, y)
@@ -1980,7 +2021,10 @@ do
 				reset = function()
 					local t = D().pos
 					if type(t[st]) == "table" then t[st][key] = nil end
+					local z = D().psize
+					if type(z) == "table" and type(z[st]) == "table" then z[st][key] = nil end
 					Place(styles[st])
+					AuraLayout(styles[st])
 				end,
 			})
 		end

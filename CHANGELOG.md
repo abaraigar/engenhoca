@@ -23,6 +23,7 @@
 - Orbs style: your resource is now a small orb attached to your health orb (like the target's), with combo points on the health orb's arc; the pair moves as one piece.
 - Orbs and Split orb: new **Cast bar** choice: Below (the usual bar) or Around (an arc outside the orb that fills with the spell, name underneath; gray on the target = can't interrupt).
 - Party: "Show a fake one" now appears where the real frames go (above the layout's deck, with room for a full group of 5, the rest of the screen making way like in a real group). Your frames in their default spot move up so a 5-player row never covers them.
+- Move pieces: a piece that can be resized shows a small size panel under it when selected (your frames: Health and Resource orbs separately, target the same); the mouse wheel over the piece also resizes it. Right-click puts both position and size back.
 - Fixes: target cast bar of the gamepad layouts and the cast time/latency on your cast bar no longer test values the game may hide.
 
 ## 1.0.15

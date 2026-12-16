@@ -4005,7 +4005,8 @@ local editBar, grid
 
 -- peça: { key, name, order, active() -> mostra moldura?, frame() -> quadro
 --   (opcional), size() -> w, h (opcional), get() -> x, y do centro em
---   relação ao centro da tela (opcional), set(x, y), reset() }
+--   relação ao centro da tela (opcional), set(x, y), reset(),
+--   sizes() -> { { name, get() -> %, set(%) }, ... } (opcional: tamanho de cada parte) }
 function Movers.Register(p)
 	NS.LocTrack(p, { "name" })
 	for i, q in ipairs(Movers.list) do
@@ -4114,7 +4115,92 @@ function Movers.PaintBox(box, active)
 	if box.coords then box.coords:SetShown(active and (box:GetHeight() or 0) >= 28) end
 end
 
+-- tamanho da peça escolhida (quando ela tem): um painelzinho colado embaixo da
+-- moldura, uma linha por parte ("Vida 100% [-] [+]"); a rodinha do mouse mexe na 1ª
+local sizePanel
+local SIZE_MIN, SIZE_MAX = 60, 180
+local function PieceSizes(p)
+	if not (p and p.sizes) then return nil end
+	local ok, list = pcall(p.sizes)
+	if ok and type(list) == "table" and #list > 0 then return list end
+	return nil
+end
+local function StepSize(box, idx, delta)
+	local list = PieceSizes(box and box.piece)
+	local e = list and list[idx]
+	if not e or (InCombatLockdown and InCombatLockdown()) then return end
+	local ok, cur = pcall(e.get)
+	cur = (ok and tonumber(cur)) or 100
+	local v = math.max(SIZE_MIN, math.min(SIZE_MAX, Round((cur + delta) / 5) * 5))
+	if v == cur then return end
+	if Movers.moved then Movers.moved[box.piece.key] = true end
+	pcall(e.set, v)
+	PlaceBox(box)
+	Movers.ShowSizes(box)
+end
+function Movers.ShowSizes(box)
+	local list = box and PieceSizes(box.piece)
+	if not list then
+		if sizePanel then sizePanel:Hide() end
+		return
+	end
+	if not sizePanel then
+		sizePanel = CreateFrame("Frame", nil, UIParent)
+		sizePanel:SetFrameStrata("FULLSCREEN_DIALOG")
+		sizePanel:SetFrameLevel(70)
+		sizePanel:EnableMouse(true)
+		UI.Box(sizePanel, { 0.45, 0.85, 1.00, 0.9 }, { 0.05, 0.06, 0.08, 0.94 })
+		sizePanel.rows = {}
+	end
+	local P = sizePanel
+	for i = 1, math.max(#list, #P.rows) do
+		local r = P.rows[i]
+		if not r and list[i] then
+			r = CreateFrame("Frame", nil, P)
+			r:SetSize(176, 22)
+			r:SetPoint("TOPLEFT", 8, -6 - (i - 1) * 24)
+			r.name = Label(r, "", "GameFontHighlightSmall", C.text)
+			r.name:SetPoint("LEFT", 0, 0)
+			r.name:SetWidth(70)
+			r.name:SetJustifyH("LEFT")
+			r.val = Label(r, "", "GameFontHighlightSmall", C.gold)
+			r.val:SetPoint("LEFT", 72, 0)
+			r.val:SetWidth(40)
+			r.minus = Button(r, 26, 20, "-", "flat")
+			r.minus:SetPoint("LEFT", 114, 0)
+			r.plus = Button(r, 26, 20, "+", "flat")
+			r.plus:SetPoint("LEFT", r.minus, "RIGHT", 4, 0)
+			r.minus:SetScript("OnClick", function() StepSize(P.box, r.idx, -10) end)
+			r.plus:SetScript("OnClick", function() StepSize(P.box, r.idx, 10) end)
+			P.rows[i] = r
+		end
+		if r then
+			local e = list[i]
+			r:SetShown(e ~= nil)
+			if e then
+				r.idx = i
+				local ok, cur = pcall(e.get)
+				r.name:SetText(e.name or "")
+				r.val:SetText(((ok and tonumber(cur)) or 100) .. "%")
+			end
+		end
+	end
+	P.box = box
+	P:SetSize(192, 12 + #list * 24)
+	P:ClearAllPoints()
+	-- embaixo da moldura; colada no pé da tela, vai para cima
+	local bottom = box:GetBottom() or 0
+	if bottom > P:GetHeight() + 12 then
+		P:SetPoint("TOP", box, "BOTTOM", 0, -6)
+	else
+		P:SetPoint("BOTTOM", box, "TOP", 0, 6)
+	end
+	P:Show()
+end
+
 function Movers.SelectBox(box)
+	if sizePanel and not (box and PieceSizes(box.piece)) then sizePanel:Hide() end
+	if box and PieceSizes(box.piece) then Movers.ShowSizes(box) end
 	local prev = Movers.selected
 	if prev and prev ~= box then
 		Movers.PaintBox(prev, false)
@@ -4205,6 +4291,12 @@ local function MoverBox(p)
 		PlaceBox(self)
 		Movers.SelectBox(self)
 	end)
+	box:EnableMouseWheel(true)
+	box:SetScript("OnMouseWheel", function(self, delta)
+		if not PieceSizes(self.piece) then return end
+		Movers.SelectBox(self)
+		StepSize(self, 1, delta > 0 and 5 or -5)
+	end)
 	box:SetScript("OnEnter", function(self)
 		if Movers.selected ~= self then
 			self:SetFrameLevel(25)
@@ -4215,6 +4307,7 @@ local function MoverBox(p)
 		GameTooltip:AddLine(string.format("%s (%d, %d)", self.piece.name or "", Round(x), Round(y)), C.gold[1], C.gold[2], C.gold[3])
 		GameTooltip:AddLine(L.EDIT_BOX_TIP, 1, 1, 1, true)
 		GameTooltip:AddLine(L.MV_NUDGE_HINT, 0.75, 0.85, 1, true)
+		if PieceSizes(self.piece) then GameTooltip:AddLine(L.MV_SIZE_HINT, 0.75, 0.85, 1, true) end
 		GameTooltip:Show()
 	end)
 	box:SetScript("OnLeave", function(self)
@@ -4421,6 +4514,7 @@ function Movers.Stop()
 	editing = false
 	Movers.snap, Movers.moved = nil, nil
 	Movers.SelectBox(nil)
+	if sizePanel then sizePanel:Hide() end
 	for _, b in pairs(Movers.boxes) do b:Hide() end
 	if grid then grid:Hide() end
 	if editBar and editBar:IsShown() then editBar:Hide() end
