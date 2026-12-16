@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Your frames: the focus frame now shows its buffs and debuffs, like the target (buffs above, debuffs on the outer side), smaller and fewer (up to 8 buffs and 6 debuffs). Its default spot moved a bit up so it does not sit on the target's debuffs.
+
 ## 1.0.21
 
 - Orbs: the incoming heal is now a translucent, glowing light green that breathes slowly while the heal is on its way, under the orb's glass (it looked like an opaque green lid before).

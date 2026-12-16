@@ -792,7 +792,7 @@ local function Flow(c, point, rel, relPoint, x, y, h, v, line, scale)
 	c.flow = { point, rel, relPoint, x, y, h, v, scale or 1 }
 	if c.kind == "buff" then
 		local n = tonumber(NS.db and D().buffMax) or AU.buff.n
-		pcall(c.SetAuraGroupMaxFrameCount, c, "main", math.max(1, math.min(40, n)))
+		pcall(c.SetAuraGroupMaxFrameCount, c, "main", math.max(1, math.min(c.cap or 40, n)))
 	end
 	pcall(function()
 		c:SetScale(scale or 1)
@@ -1013,9 +1013,14 @@ local function BuildAuras(S)
 	if S.auraBox or Locked() or not S.auras then return end
 	S.auraBox = {}
 	for side, spec in pairs(S.auras) do
-		local unit = side == "me" and "player" or "target"
+		local unit = (side == "me" and "player") or (side == "fo" and "focus") or "target"
 		local par = spec.parent or spec.piece.art
 		S.auraBox[side] = { buff = AuraBox(par, unit, "buff"), debuff = AuraBox(par, unit, "debuff") }
+		-- (o foco: menos ícones; cap = máximo de cada um)
+		for kind, box in pairs(S.auraBox[side]) do
+			box.cap = spec.cap and spec.cap[kind] or nil
+			if box.cap then pcall(box.SetAuraGroupMaxFrameCount, box, "main", box.cap) end
+		end
 		if side == "me" then S.auraBox[side].ench = ENCH.Build(par, AU.buff.px) end
 	end
 end
@@ -1057,8 +1062,8 @@ local function AuraLayout(S)
 				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, spec.by, "Right", "Up", AU.buff.line)
 				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line)
 			else
-				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", AU.buff.line)
-				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", AU.debuff.line)
+				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", spec.line and spec.line.buff or AU.buff.line)
+				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", spec.line and spec.line.debuff or AU.debuff.line)
 			end
 		end
 		AuraOn(box.buff, on)
@@ -1567,6 +1572,7 @@ do
 		} }
 		S.pieces.fo = fo
 		fo.subOrb = fp
+		S.auras.fo = { piece = fo, bx = 0, by = 22, cap = { buff = 8, debuff = 6 }, line = { buff = 6, debuff = 3 } }
 		S.castFo = BuildCast(fo, "focus", 160, 14)
 		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 		local r = S.Restyle
@@ -1591,6 +1597,7 @@ do
 		} }
 		of.comboF:Hide()
 		S.pieces.fo = fo
+		S.auras.fo = { piece = fo, bx = 0, by = 22, cap = { buff = 8, debuff = 6 }, line = { buff = 6, debuff = 3 } }
 		S.castFo = BuildCast(fo, "focus", 170, 14)
 		S.castFo:SetPoint("TOP", fo, "BOTTOM", 0, -8)
 		local r = S.Restyle
@@ -1606,6 +1613,7 @@ do
 			name = fo.name, port = fo.port, ring = fo.ring, low = fo.lowG, lowAG = fo.lowAG, exec = true,
 		} }
 		S.pieces.fo = fo
+		S.auras.fo = { piece = fo, bx = PORT - 6, by = 12, cap = { buff = 8, debuff = 6 }, line = { buff = 6, debuff = 3 } }
 		S.castFo = BuildCast(fo, "focus", BAR_W + 10, 14, true)
 		S.castFo:SetPoint("TOPLEFT", fo, "BOTTOMLEFT", 2, -10)
 		local r = S.Restyle
@@ -1870,6 +1878,12 @@ local function UpdateFocus()
 	UpdatePortrait("focus")
 	local cb = S.castFo
 	if cb then CastStart(cb) end
+	-- (os efeitos mudam de dono: desliga, troca e liga de novo, como os do alvo)
+	local ab = S.auraBox and S.auraBox.fo
+	if ab then
+		AuraOn(ab.buff, true)
+		AuraOn(ab.debuff, true)
+	end
 	local fo = S.pieces.fo
 	if fo and fo.popAG and AnimOn() then
 		fo.popAG:Stop()
@@ -1967,8 +1981,8 @@ end
 -- Lugar, mostrar / esconder, os quadros do jogo
 ------------------------------------------------------------------------
 local DEFAULT_POS = {
-	orbs = { hp = { -280, -190 }, tg = { 280, -190 }, fo = { 430, -60 } },
-	split = { me = { -270, -190 }, tg = { 270, -190 }, fo = { 430, -60 } },
+	orbs = { hp = { -280, -190 }, tg = { 280, -190 }, fo = { 440, -30 } },
+	split = { me = { -270, -190 }, tg = { 270, -190 }, fo = { 440, -30 } },
 	pulse = { me = { -260, -210 }, tg = { 260, -210 }, fo = { 300, -120 } },
 }
 local function Pos(st, key)
