@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.15 (not released yet)
+
+- Upgrades: new **Weapons** button (Auto / Two-handed / 1-hand + shield or off-hand). Pick 1-hand + shield to see one-handed weapons and, separately, shields and off-hand items even while you hold a two-handed weapon (its value is split between both hands to compare, so the summary is exact for the pair). Works in the Auction House tab, the character window and the item tooltip.
+
 ## 1.0.14
 
 - Tactical (MMO) layout: the deck (you / target) now sits right above your action bars and the Party frames go above it.
