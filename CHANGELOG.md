@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.10
+
+- Controller chat: the typing box stays in its normal place under the messages, and in the controller layouts the chat sits a little higher, so the game's **[A] Send / [X] Channels / [Y] Tab settings / [B] Back** panel fits right under the box instead of covering it (1.0.9 moved the box above the tabs, which made the panel cover the tabs).
+
 ## 1.0.9
 
 - **New: HUD layouts** (*Interface (HUD) → Layouts*): reshape your whole interface with ready-made presets that fit around your action bar without covering buttons.
@@ -8,7 +12,7 @@
   - Health color, numbers, animated liquid, combo points, layout/orb scale, and the option to replace the classic bottom bar (bags and menus parked in the bottom-right corner).
   - Chat, meter, cast bar, party frames, highlight bar, tooltip and loot box find their own spot in each layout, and each layout remembers where you moved them.
 - **Controller support in Engenhoca's window**: navigate every page with the D-pad/left stick, A to select, B to go back, LB/RB for sub-tabs, LT/RT for categories, Y to toggle, right stick to scroll (released automatically in combat).
-- Controller chat: the input box no longer covers the game's **[X] Channels / [Y] Settings / [B] Back** buttons; while typing with a controller it moves above the chat tabs.
+- Controller chat: the input box no longer covers the game's **[X] Channels / [Y] Settings / [B] Back** buttons.
 - MMO Cross layout: the highlight bar (procs/DoTs) no longer sits under the cast bar; it moves just above the cast bar and swing timer.
 - Settings reorganized into clearer groups: *Screen & Chat*, *Interface (HUD)*, *Clicks & Macros*, *Map & Quests*, *Items & Gold*.
 - Chat: profession and skill-up messages can pop up with the chat closed (*What shows up by itself*).

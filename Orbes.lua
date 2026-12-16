@@ -566,7 +566,13 @@ end
 -- Posição padrão do Chat nos modelos personalizados (dono único: Chat.lua!)
 -- x = 36 deixa os botões laterais (canais, rolar, menu) 100% visíveis na borda esquerda
 function OB.ChatDefaultPos()
-	if ReplaceOn() then return 36, 40 end
+	if ReplaceOn() then
+		-- modelos de controle: o jogo põe o painel [A] Enviar / [X] Canais / [Y] Config / [B] Voltar
+		-- embaixo da caixa de digitar -> o chat sobe para o painel caber sem tampar a caixa
+		local t = THEMES[ThemeKey()]
+		if t and t.pad then return 36, 96 end
+		return 36, 40
+	end
 	return nil
 end
 

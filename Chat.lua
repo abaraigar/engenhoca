@@ -318,9 +318,10 @@ local function SkinTab(tab)
 	return sk
 end
 
--- No modo Controle o jogo põe [X] Canais / [Y] Config / [B] Voltar na linha de baixo do chat, onde a
--- caixa de digitar fica: digitando com o controle, a caixa sobe para cima das abas (a linha dos botões
--- fica livre) e volta para o lugar dela quando termina.
+-- No modo Controle o jogo prende o painel [A] Enviar / [X] Canais / [Y] Config / [B] Voltar EMBAIXO da
+-- caixa de digitar (sem espaço ele sobe por cima dela). A caixa fica no lugar dela; quem abre o espaço
+-- é a posição do chat nos modelos de controle (Orbes: OB.ChatDefaultPos). PadBoxUp/PadBoxBack ficam
+-- só para devolver o lugar de quem usou a 1.0.9 (caixa em cima das abas).
 local function PadBoxUp(eb, cf)
 	if not (eb and cf and eb.GetNumPoints) then return end
 	local pb = padBoxes[eb]
@@ -367,7 +368,7 @@ local function EnsurePadEditBox(eb, cf)
 		if padOn and focused then
 			Force(self, 1)
 			bg:Show()
-			PadBoxUp(self, pb.cf or rawget(_G, "ChatFrame1"))
+
 			if not pb.origStrata and self.GetFrameStrata then pb.origStrata = self:GetFrameStrata() end
 			if self.SetFrameStrata then pcall(self.SetFrameStrata, self, "TOOLTIP") end
 		else
