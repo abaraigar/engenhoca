@@ -4005,6 +4005,30 @@ end
 
 function Movers.IsEditing() return editing end
 
+-- Peças que o Modelo de interface (HUD) encaixa sozinho: Dock lê o encaixe atual; Release tira a peça
+-- do encaixe só neste modelo (você a arrastou); Unrelease devolve ao lugar do modelo (true se devolveu)
+function Movers.Dock(getter)
+	local O = NS.Orbs
+	if O and O[getter] then return O[getter]() end
+	return nil
+end
+function Movers.Release(piece, getter)
+	local O = NS.Orbs
+	if O and O.SetDockFree and getter and Movers.Dock(getter) then
+		O.SetDockFree(piece, true)
+		return true
+	end
+	return false
+end
+function Movers.Unrelease(piece)
+	local O = NS.Orbs
+	if O and O.IsDockFree and O.IsDockFree(piece) then
+		O.SetDockFree(piece, false)
+		return true
+	end
+	return false
+end
+
 -- centro de um quadro em relação ao centro da tela (medidas da tela)
 local function Center(f)
 	if not (f and f.GetCenter) then return nil end
@@ -4324,6 +4348,11 @@ function Movers.Cancel()
 				restored = true
 			end
 		end
+		-- peças que saíram do encaixe do modelo nesta edição voltam para ele
+		if restored and Movers.freeSnap and NS.Orbs and NS.Orbs.FreeRestore then
+			pcall(NS.Orbs.FreeRestore, Movers.freeSnap)
+			if NS.PlaceLoot then pcall(NS.PlaceLoot) end
+		end
 	end
 	Movers.Stop()
 	if restored then Print(L.EDIT_CANCELED) end
@@ -4349,6 +4378,7 @@ function Movers.Start()
 	UpdateBar()
 	editBar:Show()
 	Movers.snap, Movers.moved = {}, {}
+	Movers.freeSnap = NS.Orbs and NS.Orbs.FreeSnapshot and NS.Orbs.FreeSnapshot() or nil
 	pcall(function() BuildGrid():SetShown(db.editGrid == true) end)
 	for _, p in ipairs(Movers.list) do
 		-- cada peça separada: uma com problema não atrapalha as outras
@@ -4451,11 +4481,17 @@ Movers.Register({
 		return p.x, p.y
 	end,
 	set = function(x, y)
+		Movers.Release("cast", "CastDockPos")
 		db.castPos = { x = x, y = y }
 		PlaceCastHold()
 		if swing then PlaceSwing() end
 	end,
 	reset = function()
+		if Movers.Unrelease("cast") then
+			PlaceCastHold()
+			if swing then PlaceSwing() end
+			return
+		end
 		db.castPos = { x = CAST_POS.x, y = CAST_POS.y }
 		PlaceCastHold()
 		if swing then PlaceSwing() end
@@ -4587,6 +4623,8 @@ do
 			if dlx and dly then
 				if dlpt == "BOTTOMRIGHT" then
 					f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", dlx / s, dly / s)
+				elseif dlpt == "BOTTOM" then
+					f:SetPoint("BOTTOM", UIParent, "BOTTOM", dlx / s, dly / s)
 				else
 					f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", dlx / s, dly / s)
 				end
@@ -4602,6 +4640,12 @@ do
 		active = function() return LootTarget() ~= nil end,
 		size = function() return LOOT_W, LOOT_H end,
 		get = function()
+			local dlx, dly, dlpt = Movers.Dock("LootDockPos")
+			if dlx and dly then
+				local uw, uh = UIParent:GetWidth() or 1366, UIParent:GetHeight() or 768
+				local cx = (dlpt == "BOTTOMRIGHT" and (uw / 2 + dlx - LOOT_W / 2)) or (dlpt == "BOTTOM" and dlx) or (dlx + LOOT_W / 2)
+				return cx, -uh / 2 + dly + LOOT_H / 2
+			end
 			local lp = db.lootPos
 			if type(lp) == "table" and Num(lp.x) and Num(lp.y) then return lp.x, lp.y end
 			local f = LootTarget()
@@ -4610,10 +4654,12 @@ do
 			return 0, -(UIParent:GetHeight() or 768) / 2 + 160
 		end,
 		set = function(x, y)
+			Movers.Release("loot", "LootDockPos")
 			db.lootPos = { x = x, y = y }
 			NS.PlaceLoot()
 		end,
 		reset = function()
+			if Movers.Unrelease("loot") then NS.PlaceLoot(); return end
 			db.lootPos = nil
 			local f = LootTarget()
 			if f and f.tioMoved then
@@ -4673,14 +4719,26 @@ do
 		active = function() return true end,
 		size = function() return TIP_W, TIP_H end,
 		get = function()
+			local dtx, dty, dtpt = Movers.Dock("TipDockPos")
+			if dtx and dty then
+				local uw, uh = UIParent:GetWidth() or 1366, UIParent:GetHeight() or 768
+				local cx = (dtpt == "BOTTOMRIGHT") and (uw / 2 + dtx - TIP_W / 2) or (dtx + TIP_W / 2)
+				return cx, -uh / 2 + dty + TIP_H / 2
+			end
 			local pos = db.tipPos
 			if pos and Num(pos.x) and Num(pos.y) then return pos.x, pos.y end
 			-- o lugar do jogo: canto de baixo à direita, acima das barras
 			local w, h = UIParent:GetWidth() or 1366, UIParent:GetHeight() or 768
 			return w / 2 - TIP_W / 2 - 13, -h / 2 + TIP_H / 2 + 80
 		end,
-		set = function(x, y) db.tipPos = { x = x, y = y } end,
-		reset = function() db.tipPos = nil end,
+		set = function(x, y)
+			Movers.Release("tooltip", "TipDockPos")
+			db.tipPos = { x = x, y = y }
+		end,
+		reset = function()
+			if Movers.Unrelease("tooltip") then return end
+			db.tipPos = nil
+		end,
 	})
 end
 

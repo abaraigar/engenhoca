@@ -3432,14 +3432,31 @@ if NS.Movers then
 			return nil
 		end,
 		get = function()
+			local M = NS.Movers
+			local hx, hy
+			if M and M.Dock then hx, hy = M.Dock("HighlightDockPos") end
+			if hx and hy then
+				local f = BarFrame()
+				local cx, cy
+				if f and M.Center then cx, cy = M.Center(f) end
+				if cx and cy then return cx, cy end
+				local uh = UIParent:GetHeight() or 768
+				local S = math.max(24, math.min(96, tonumber(B().size) or 44))
+				return hx, -uh / 2 + hy + S / 2
+			end
 			local d = B()
 			return d.x or 0, d.y or -190
 		end,
 		set = function(x, y)
+			if NS.Movers and NS.Movers.Release then NS.Movers.Release("hbar", "HighlightDockPos") end
 			B().x, B().y = x, y
 			CD.LayoutBar()
 		end,
 		reset = function()
+			if NS.Movers and NS.Movers.Unrelease and NS.Movers.Unrelease("hbar") then
+				CD.LayoutBar()
+				return
+			end
 			B().x, B().y = 0, -190
 			CD.LayoutBar()
 		end,

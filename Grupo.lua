@@ -1449,13 +1449,30 @@ if NS.Movers then
 			if IsVert() then return w, #UNITS * h + (#UNITS - 1) * gap end
 			return #UNITS * w + (#UNITS - 1) * gap, h
 		end,
-		get = function() return Pos() end,
+		get = function()
+			local M = NS.Movers
+			local dx, dy
+			if M and M.Dock then dx, dy = M.Dock("PartyDockPos") end
+			if dx and dy and not IsVert() then
+				local _, h = Size()
+				return dx, -(UIParent:GetHeight() or 768) / 2 + dy + h / 2
+			end
+			return Pos()
+		end,
 		set = function(x, y)
+			local freed = NS.Movers and NS.Movers.Release and NS.Movers.Release("party", "PartyDockPos")
 			D().pos = { x = x, y = y }
+			if freed and NS.Orbs and NS.Orbs.Layout then NS.Orbs.Layout() end
 			G.Layout()
 			if DemoShown() then G.PlaceDemo() end
 		end,
 		reset = function()
+			if NS.Movers and NS.Movers.Unrelease and NS.Movers.Unrelease("party") then
+				if NS.Orbs and NS.Orbs.Layout then NS.Orbs.Layout() end
+				G.Layout()
+				if DemoShown() then G.PlaceDemo() end
+				return
+			end
 			D().pos = nil
 			G.Layout()
 			if DemoShown() then G.PlaceDemo() end

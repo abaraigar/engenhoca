@@ -2800,24 +2800,59 @@ local tipDock = nil
 local lootDock = nil
 local inLayout = false
 
+-- Peça encaixada pelo modelo que você arrastou no "Mover peças na tela": sai do encaixe SÓ neste
+-- modelo e usa o lugar que você escolheu (clique direito na moldura = volta para o lugar do modelo)
+local function DockFree(piece)
+	local f = NS.db and D().free
+	local t = type(f) == "table" and f[ThemeKey()] or nil
+	return type(t) == "table" and t[piece] == true
+end
+OB.IsDockFree = DockFree
+function OB.SetDockFree(piece, on)
+	if not NS.db then return end
+	local d, th = D(), ThemeKey()
+	if th == "off" then return end
+	if type(d.free) ~= "table" then d.free = {} end
+	if type(d.free[th]) ~= "table" then d.free[th] = {} end
+	d.free[th][piece] = on and true or nil
+end
+function OB.FreeSnapshot()
+	local out = {}
+	local f = NS.db and D().free
+	if type(f) == "table" then
+		for th, t in pairs(f) do
+			if type(t) == "table" then
+				out[th] = {}
+				for k, v in pairs(t) do out[th][k] = v end
+			end
+		end
+	end
+	return out
+end
+function OB.FreeRestore(t)
+	if not NS.db then return end
+	D().free = type(t) == "table" and t or {}
+	OB.Layout()
+end
+
 function OB.PartyDockPos()
-	if partyDock then return partyDock.x, partyDock.y end
+	if partyDock and not DockFree("party") then return partyDock.x, partyDock.y end
 	return nil
 end
 function OB.CastDockPos()
-	if castDock then return castDock.x, castDock.y end
+	if castDock and not DockFree("cast") then return castDock.x, castDock.y end
 	return nil
 end
 function OB.HighlightDockPos()
-	if hbarDock then return hbarDock.x, hbarDock.y end
+	if hbarDock and not DockFree("hbar") then return hbarDock.x, hbarDock.y end
 	return nil
 end
 function OB.TipDockPos()
-	if tipDock then return tipDock.x, tipDock.y, tipDock.pt end
+	if tipDock and not DockFree("tooltip") then return tipDock.x, tipDock.y, tipDock.pt end
 	return nil
 end
 function OB.LootDockPos()
-	if lootDock then return lootDock.x, lootDock.y, lootDock.pt end
+	if lootDock and not DockFree("loot") then return lootDock.x, lootDock.y, lootDock.pt end
 	return nil
 end
 function OB.OnPartyChanged()
@@ -2906,7 +2941,7 @@ local function RunLayout()
 
 	-- Verifica se o Quadro de Grupo (Healer) da Engenhoca está ativo e horizontal
 	local pActive, pAnchor, pH, pW = false, nil, 0, 0
-	if replace and NS.Grupo and NS.Grupo.IsDockable then
+	if replace and NS.Grupo and NS.Grupo.IsDockable and not DockFree("party") then
 		pActive, pAnchor, pH, pW = NS.Grupo.IsDockable()
 	end
 	local partyTopY = nil
@@ -3302,7 +3337,23 @@ local function RunLayout()
 			hbarDock = { x = pfCenterX, y = zoneTopY }
 		end
 		tipDock  = { x = -14, y = 90, pt = "BOTTOMRIGHT" }
-		lootDock = { x = -14, y = math.max(zoneTopY, 260), pt = "BOTTOMRIGHT" }
+		-- Rolagem de saque (Necessidade/Ganância): logo acima do quadro do Alvo, em todos os modelos
+		do
+			local tf = rawget(_G, "TargetFrame")
+			local tw, tH = 232, 100
+			if tf and tf.GetWidth then
+				local uiS = (UIParent and UIParent:GetEffectiveScale()) or 1
+				local k = ((tf.GetEffectiveScale and tf:GetEffectiveScale()) or uiS) / uiS
+				local w, h = tf:GetWidth(), tf:GetHeight()
+				if type(w) == "number" and w > 20 then tw = w * k end
+				if type(h) == "number" and h > 20 then tH = h * k end
+			end
+			local tcx = anchorSide and (stackX + pfOffX + tw / 2) or (stackX + pfOffX)
+			local uw = (UIParent and UIParent:GetWidth()) or 1366
+			local half = 277 / 2 + 8
+			tcx = math.max(-uw / 2 + half, math.min(uw / 2 - half, tcx))
+			lootDock = { x = math.floor(tcx + 0.5), y = math.floor(pfBotY + tH + 6 + 0.5), pt = "BOTTOM" }
+		end
 		if NS.Cooldowns and NS.Cooldowns.LayoutBar then pcall(NS.Cooldowns.LayoutBar) end
 		if NS.PlaceLoot then pcall(NS.PlaceLoot) end
 	else
@@ -3505,10 +3556,28 @@ end
 
 -- Peça no "Mover peças na tela"
 if NS.Movers then
+	-- quadro principal do modelo (a moldura da edição fica em cima dele, não no meio da tela)
+	local function MainFrame()
+		local th, c = ThemeKey(), nil
+		if th == "diablo" or th == "pad_arpg" then c = ui.dual and { ui.dual.tray, ui.dual.left }
+		elseif th == "split" then c = ui.split and { ui.split.center }
+		elseif th == "souls" or th == "pad_horizon" then c = ui.souls and { ui.souls.box }
+		elseif th == "tactical" then c = ui.tactical and { ui.tactical.deck }
+		elseif th == "pad_ffxiv" then c = { ui.tactical and ui.tactical.deck, ui.padCross and ui.padCross.core } end
+		if not c then return nil end
+		for i = 1, 2 do
+			local f = c[i]
+			if f and f.IsVisible and f:IsVisible() and f.GetCenter and f:GetCenter() then return f end
+		end
+		return nil
+	end
+	local orbNeutral = nil
 	NS.Movers.Register({
 		key = "orbs", name = L.MV_ORBS, order = 56,
 		active = function() return NS.db and IsOn() or false end,
+		frame = MainFrame,
 		size = function()
+			if MainFrame() then return nil end
 			local th = ThemeKey()
 			if th == "souls" or th == "pad_horizon" then return 330, 82 end
 			if th == "split" then return 460, 110 end
@@ -3517,10 +3586,25 @@ if NS.Movers then
 			if th == "pad_arpg" then return 430, 102 end
 			return 640, 114
 		end,
-		get = function() return tonumber(D().x) or 0, tonumber(D().y) or 0 end,
+		get = function()
+			local ox, oy = tonumber(D().x) or 0, tonumber(D().y) or 0
+			local f = MainFrame()
+			local x, y
+			if f and NS.Movers.Center then x, y = NS.Movers.Center(f) end
+			if x and y then
+				orbNeutral = { x - ox, y - oy }
+				return x, y
+			end
+			orbNeutral = nil
+			return ox, oy
+		end,
 		set = function(x, y)
-			D().x = math.floor(x + 0.5)
-			D().y = math.floor(y + 0.5)
+			local nx, ny = 0, 0
+			if orbNeutral then nx, ny = orbNeutral[1], orbNeutral[2] end
+			local uw = (UIParent and UIParent:GetWidth()) or 1366
+			local uh = (UIParent and UIParent:GetHeight()) or 768
+			D().x = math.floor(math.max(-uw / 2, math.min(uw / 2, x - nx)) + 0.5)
+			D().y = math.floor(math.max(-uh / 2, math.min(uh / 2, y - ny)) + 0.5)
 			OB.Layout()
 		end,
 		reset = function()

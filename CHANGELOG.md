@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.13 (not released yet)
+
+- Loot rolls (Need/Greed): in every HUD layout (controller ones too) the roll window now sits right above the Target frame.
+- Move pieces on screen: with a HUD layout on, the frames now show where the pieces really are (the layout box sits on the HUD, not in the middle of the screen; Highlight bar, Party frames, Cast bar, Tooltip box and Loot rolls show their docked spot). Dragging a docked piece takes it out of the layout's spot for that layout only and keeps it where you dropped it; right-click its frame to send it back to the layout's spot. Cancel (Esc) also puts docked pieces back.
+
 ## 1.0.12
 
 - Fixed the keyboard/controller detection from 1.0.11: the game keeps the controller "enabled" even when you play with keyboard and mouse, so the addon thought you were on the controller (controller layouts in the list, FPS box at the top-center). It now looks at what the game actually shows: the classic action bar on screen = keyboard, the controller crosses = controller (vehicles, pet battles and Alt+Z don't count). The same check is used by the HUD layouts, the FPS/ms box and the controller chat.
