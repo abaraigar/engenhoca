@@ -8,22 +8,10 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.11"
+	or "1.0.12"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
-	if rawget(_G, "ConsolePort") ~= nil then return true end
-	-- estilo da interface do jogo (Teclado / Controle): é o que decide se a barra de controle aparece.
-	-- GamePadEnable / C_GamePad.IsEnabled ficam ligados mesmo jogando no teclado -> só se não houver isso
-	local IIS = C_InputInterfaceStyle
-	if IIS and IIS.GetCurrentStyle then
-		local ok, st = pcall(IIS.GetCurrentStyle)
-		if ok and st ~= nil then
-			local E = Enum and Enum.InputDeviceInterfaceType
-			if E and E.GamePad ~= nil then return st == E.GamePad end
-			if type(st) == "string" then return st == "GamePad" end
-		end
-	end
 	if C_GamePad and C_GamePad.IsEnabled then
 		local ok, en = pcall(C_GamePad.IsEnabled)
 		if ok and en then return true end
@@ -34,6 +22,29 @@ function NS.IsGamepadActive()
 	end
 	if rawget(_G, "ConsolePort") ~= nil then return true end
 	return false
+end
+
+-- Interface de Controle do jogo NA TELA (cruzes no lugar da barra clássica)?
+-- GamePadEnable / C_GamePad.IsEnabled ficam ligados mesmo jogando no teclado, então o sinal é o que
+-- o jogo mostra: no Controle ele esconde a barra 1 clássica (ActionButton1). Em veículo, batalha de
+-- mascote ou com a interface escondida (Alt+Z) a barra some por outro motivo -> vale a última resposta.
+local padUICache = nil
+function NS.IsPadUI()
+	if rawget(_G, "ConsolePort") ~= nil then return true end
+	local ab1 = rawget(_G, "ActionButton1")
+	if ab1 and ab1.IsVisible then
+		local uip = rawget(_G, "UIParent")
+		local HV, HO = rawget(_G, "HasVehicleActionBar"), rawget(_G, "HasOverrideActionBar")
+		local special = (uip and uip.IsVisible and not uip:IsVisible())
+			or (HV and HV()) or (HO and HO())
+			or (C_PetBattles and C_PetBattles.IsInBattle and C_PetBattles.IsInBattle())
+		if not special then
+			padUICache = not ab1:IsVisible()
+			return padUICache
+		end
+		if padUICache ~= nil then return padUICache end
+	end
+	return NS.IsGamepadActive()
 end
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
@@ -942,7 +953,7 @@ local function PlacePerf()
 	perf:SetScale(PerfScale())
 	perf:ClearAllPoints()
 	local isDefault = (not p.point or p.point == "TOPLEFT") and (p.x == nil or p.x == 12) and (p.y == nil or p.y == -12)
-	if isDefault and NS.IsGamepadActive and NS.IsGamepadActive() then
+	if isDefault and NS.IsPadUI and NS.IsPadUI() then
 		perf:SetPoint("TOP", UIParent, "TOP", 0, -6)
 		return
 	end

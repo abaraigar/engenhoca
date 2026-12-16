@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.12
+
+- Fixed the keyboard/controller detection from 1.0.11: the game keeps the controller "enabled" even when you play with keyboard and mouse, so the addon thought you were on the controller (controller layouts in the list, FPS box at the top-center). It now looks at what the game actually shows: the classic action bar on screen = keyboard, the controller crosses = controller (vehicles, pet battles and Alt+Z don't count). The same check is used by the HUD layouts, the FPS/ms box and the controller chat.
+
 ## 1.0.11
 
 - HUD layouts follow the game's interface style: with the controller interface off you only see the keyboard layouts, and with it on only the controller layouts. Switching between them is automatic and brings back the last layout you used in that mode (or the game default the first time). It only switches after the mode stays the same for about a second, so a quick touch on the mouse or the controller doesn't flip the whole screen.

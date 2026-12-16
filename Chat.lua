@@ -364,7 +364,7 @@ local function EnsurePadEditBox(eb, cf)
 	bg:Hide()
 	pb = { bg = bg, cf = cf }
 	function pb.apply(self, focused)
-		local padOn = active and NS.IsGamepadActive and NS.IsGamepadActive()
+		local padOn = active and NS.IsPadUI and NS.IsPadUI()
 		if padOn and focused then
 			Force(self, 1)
 			bg:Show()
@@ -662,7 +662,7 @@ local function ApplyState(isOpen)
 		Force(tab, closedOnly)
 		if isOpen and tab then tab:SetAlpha(1) end
 		local eb = EditBoxOf(f)
-		local padOn = NS.IsGamepadActive and NS.IsGamepadActive()
+		local padOn = NS.IsPadUI and NS.IsPadUI()
 		local ebFocused = eb and eb.HasFocus and eb:HasFocus()
 		local pb = eb and EnsurePadEditBox(eb, f) or nil
 		if padOn and not ebFocused then

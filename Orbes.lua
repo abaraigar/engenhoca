@@ -75,11 +75,8 @@ local function HasConsolePort()
 	return false
 end
 local function HasGamepadBar()
-	if NS.IsGamepadActive and NS.IsGamepadActive() then return true end
 	if HasConsolePort() then return true end
-	local ab1 = rawget(_G, "ActionButton1")
-	if ab1 and ab1.IsVisible and not ab1:IsVisible() then return true end
-	return false
+	return NS.IsPadUI and NS.IsPadUI() or false
 end
 
 local function ThemeKey()
@@ -93,8 +90,7 @@ local function ThemeKey()
 end
 -- Modo segue o jogo: interface de Controle ligada (opção do jogo / ConsolePort) = "pad", senão "kb"
 local function PadUIOn()
-	if NS.IsGamepadActive and NS.IsGamepadActive() then return true end
-	return HasConsolePort()
+	return HasGamepadBar()
 end
 local function InputMode()
 	if not NS.db then return "kb" end
@@ -3479,6 +3475,23 @@ do
 		else
 			OB.Layout()
 		end
+	end
+	-- ligou/desligou a interface de Controle: o jogo mostra/esconde a barra 1 clássica
+	local ab1 = rawget(_G, "ActionButton1")
+	if ab1 and ab1.HookScript then
+		local padQueued = false
+		local function PadUIChanged()
+			if padQueued or not NS.db then return end
+			if not (C_Timer and C_Timer.After) then return end
+			padQueued = true
+			C_Timer.After(0.3, function()
+				padQueued = false
+				if NS.PlacePerf then pcall(NS.PlacePerf) end
+				if not Locked() then OB.Layout() end
+			end)
+		end
+		pcall(ab1.HookScript, ab1, "OnShow", PadUIChanged)
+		pcall(ab1.HookScript, ab1, "OnHide", PadUIChanged)
 	end
 	if hooksecurefunc then
 		if rawget(_G, "UIParent_ManageFramePositions") then
