@@ -806,6 +806,26 @@ local function LayoutButtonGrid6x2(prefix, leftFromCenter, bottomY, btnSc, gap)
 	return 6 * w + 5 * g, 2 * h + g
 end
 
+-- o botão mais à esquerda da linha de posturas / totens / ajudante (para o botão de sair do voo)
+function OB.StanceLeftmost()
+	local best, bl
+	local function Try(b)
+		if b and b.IsVisible and b:IsVisible() and b.GetLeft then
+			local l = b:GetLeft()
+			if type(l) == "number" and not IsSecret(l) then
+				l = l * ((b:GetEffectiveScale() or 1))
+				if not bl or l < bl then best, bl = b, l end
+			end
+		end
+	end
+	for i = 1, 10 do
+		Try(rawget(_G, "StanceButton" .. i)); Try(rawget(_G, "ShapeshiftButton" .. i))
+		Try(rawget(_G, "PetActionButton" .. i)); Try(rawget(_G, "MultiCastSlotButton" .. i))
+		Try(rawget(_G, "MultiCastActionButton" .. i))
+	end
+	Try(rawget(_G, "MultiCastSummonSpellButton")); Try(rawget(_G, "MultiCastRecallSpellButton"))
+	return best
+end
 local function PositionStanceAbove(cx, topY)
 	local maxH = 0
 	local moved = false
@@ -3613,6 +3633,9 @@ local function RunLayout()
 		local isPadCP = splitInfo and splitInfo.cp
 		if not isPadCP then
 			local stH = PositionStanceAbove(stackX, stackY)
+			-- o botão de sair do voo: à esquerda da linha de posturas / totens; sem ela,
+			-- no lugar dela (acima do centro do Modelo). Quem põe é o NS.PlaceLeave
+			OB.leaveDock = { x = stackX, y = stackY, stance = stH > 0 }
 			if stH > 0 then stackY = stackY + stH + 10 end
 		end
 
@@ -3733,9 +3756,11 @@ function OB.Layout()
 	inLayout = true
 	pending = false
 	local switched = SyncInputMode()
+	OB.leaveDock = nil
 	local ok, err = pcall(RunLayout)
 	barBusy = false
 	inLayout = false
+	if NS.PlaceLeave then pcall(NS.PlaceLeave) end
 	if switched and NS.Refresh then pcall(NS.Refresh) end
 	if not ok and err and geterrorhandler then
 		pcall(geterrorhandler(), err)

@@ -3782,6 +3782,9 @@ function NS.PlaceLeave()
 	end
 	local last = db.leaveBeside and LastStance()
 	local lp = db.leavePos
+	-- com um Modelo de interface ligado: o lugar dele (à esquerda dos totens / posturas;
+	-- sem essa linha, à esquerda de onde aparece a barra de lançamento)
+	local dock = NS.Orbs and NS.Orbs.leaveDock
 	leaveBusy = true
 	if type(lp) == "table" and tonumber(lp.x) and tonumber(lp.y) then
 		-- lugar escolhido no "Mover peças na tela" (vale mais que "ao lado das posturas")
@@ -3792,6 +3795,21 @@ function NS.PlaceLeave()
 		local k = (btn:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
 		btn:ClearAllPoints()
 		btn:SetPoint("CENTER", UIParent, "CENTER", lp.x / k, lp.y / k)
+		btn.tioMoved = true
+	elseif dock then
+		if not btn.tioGame then
+			local pt = { btn:GetPoint(1) }
+			if pt[1] then btn.tioGame = pt end
+		end
+		local left = dock.stance and NS.Orbs.StanceLeftmost and NS.Orbs.StanceLeftmost()
+		btn:ClearAllPoints()
+		if left then
+			btn:SetPoint("RIGHT", left, "LEFT", -8, 0)
+		else
+			-- (à esquerda de onde a barra de lançamento aparece, na mesma linha)
+			local k = (btn:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+			btn:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOM", (dock.x - 118) / k, dock.y / k)
+		end
 		btn.tioMoved = true
 	elseif last then
 		if not btn.tioGame then
