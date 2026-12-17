@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Your frames: the golden damage trail of the target and focus (and any frame whose health the game hides) now behaves like yours: it holds while hits keep coming and only drains 0.35 s after the last one, instead of dropping right away.
+
 ## 1.0.24
 
 - Max level: the XP globe and the HUD layouts' XP bars now show the reputation you track ("Show as Experience Bar" in the game's Reputation panel), in its standing color. The globe shows the standing (e.g. Honored) and the % to the next one; its tooltip has the faction, the points and how many are left. With no tracked reputation the bars hide and, in Split Orb, your orb comes back in the globe's place (no empty hole). Below max level nothing changes.

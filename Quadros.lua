@@ -218,6 +218,7 @@ local function SetBar(bar, trail, cur, max, instant)
 	pcall(bar.SetValue, bar, cur)
 	if not trail then return end
 	pcall(trail.SetMinMaxValues, trail, 0, max)
+	trail.tok = (trail.tok or 0) + 1 -- (cancela a descida que ainda ia acontecer)
 	if Plain(cur) and Plain(max) then
 		if not instant and Plain(trail.v) and cur < trail.v then
 			trail.goal, trail.hold, trail.speed = cur, 0.35, math.max(1, max * 0.55)
@@ -229,10 +230,21 @@ local function SetBar(bar, trail, cur, max, instant)
 		end
 		return
 	end
-	-- valor secreto: o jogo suaviza a descida (quando sabe); senão o rastro fica junto
+	-- valor secreto (alvo, foco): não dá para fazer conta, mas dá para imitar a sua
+	-- esfera: o rastro segura enquanto os golpes chegam e só desce 0,35 s depois do
+	-- último, com a suavização do jogo (subir não aparece: fica atrás do líquido)
 	trail.v = nil
 	trail:SetScript("OnUpdate", nil)
-	if instant or not (T_EASE and pcall(trail.SetValue, trail, cur, T_EASE)) then pcall(trail.SetValue, trail, cur) end
+	if instant or not (T_EASE and C_Timer and C_Timer.After) then
+		pcall(trail.SetValue, trail, cur)
+		return
+	end
+	trail.pend = cur
+	local tok = trail.tok
+	C_Timer.After(0.35, function()
+		if trail.tok ~= tok then return end
+		if not pcall(trail.SetValue, trail, trail.pend, T_EASE) then pcall(trail.SetValue, trail, trail.pend) end
+	end)
 end
 
 local function SafeText(fs, v)
