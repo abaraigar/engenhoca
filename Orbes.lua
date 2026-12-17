@@ -34,6 +34,7 @@ NS.DEFAULTS.orbs = {
 	scale = 100,         -- escala geral do modelo (70..140 %)
 	orbScale = 100,      -- escala independente só das esferas (70..160 %)
 	soulsPos = "topleft", -- "topleft" (clássico Souls) | "bottom" (acima da barra)
+	splitWings = "info", -- Esfera dividida: "info" = botões à esq. + painel à dir. | "none" = sem o painel | "bars" = botões dos dois lados
 	x = 0,               -- ajuste fino horizontal
 	y = 0,               -- ajuste fino vertical
 	djPos = {},          -- posição salva do Dungeon Journal por modelo de HUD ([th] = { x, y })
@@ -908,6 +909,73 @@ local function MultiBarShown(name)
 	return f and f.IsShown and f:IsShown() or false
 end
 
+-- Esfera dividida com "botões dos dois lados": como no teclado, a fileira das teclas F
+-- fica em cima da fileira dos números. A barra das teclas F é a que tem F1..F12 nos
+-- atalhos (senão, a de baixo-esquerda); as laterais vão para as pontas.
+local BAR_CMD = {
+	MultiBarBottomLeft = "MULTIACTIONBAR1BUTTON", MultiBarBottomRight = "MULTIACTIONBAR2BUTTON",
+	MultiBarRight = "MULTIACTIONBAR3BUTTON", MultiBarLeft = "MULTIACTIONBAR4BUTTON",
+}
+local function FKeyBar()
+	local best, bestN = nil, 0
+	if GetBindingKey then
+		for _, bn in ipairs({ "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft" }) do
+			if MultiBarShown(bn) then
+				local n = 0
+				for i = 1, 12 do
+					local ok, k1, k2 = pcall(GetBindingKey, BAR_CMD[bn] .. i)
+					if ok then
+						for _, k in ipairs({ k1 or "", k2 or "" }) do
+							if type(k) == "string" and not IsSecret(k) and k:match("^[%u%-]*F%d%d?$") then n = n + 1; break end
+						end
+					end
+				end
+				if n > bestN then best, bestN = bn, n end
+			end
+		end
+	end
+	if best then return best end
+	if MultiBarShown("MultiBarBottomLeft") then return "MultiBarBottomLeft" end
+	return nil
+end
+OB.FKeyBar = FKeyBar
+
+-- 6 botões numa fileira a partir de x (coordenadas: BOTTOM da UIParent)
+local function LayoutRow6(prefix, first, x, y, btnSc, w, g)
+	for k = 0, 5 do
+		local b = rawget(_G, prefix .. (first + k))
+		if b then PlaceAtUI(b, "BOTTOMLEFT", "BOTTOM", x + k * (w + g), y, btnSc) end
+	end
+end
+
+-- barras laterais que o modelo puxou: voltam para o lugar do jogo (e a caixa volta a pegar clique)
+local SIDE_BARS = { "MultiBarLeft", "MultiBarRight" }
+local function RestoreSideBars(keep)
+	for _, bn in ipairs(SIDE_BARS) do
+		if not (keep and keep[bn]) then
+			for i = 1, 12 do
+				local b = rawget(_G, bn .. "Button" .. i)
+				if b and savedFrames[b] then
+					RestoreFrame(b, savedFrames[b])
+					savedFrames[b] = nil
+				end
+			end
+			local f = rawget(_G, bn)
+			if f and barMouseOff[f] then
+				pcall(f.EnableMouse, f, true)
+				barMouseOff[f] = nil
+			end
+		end
+	end
+end
+local function MuteBarBox(bn)
+	local f = rawget(_G, bn)
+	if type(f) == "table" and f.EnableMouse and f.IsMouseEnabled and f:IsMouseEnabled() then
+		barMouseOff[f] = true
+		pcall(f.EnableMouse, f, false)
+	end
+end
+
 -- Aplica o layout completo das barras de ação para o tema ativo.
 -- Retorna (bl, br, bb, bt, extraTopY) em coordenadas de UIParent.
 local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
@@ -929,8 +997,78 @@ local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
 
 	local blShown = MultiBarShown("MultiBarBottomLeft")
 	local brShown = MultiBarShown("MultiBarBottomRight")
+	local wings = th == "split" and D().splitWings == "bars"
+	if not wings then RestoreSideBars() end
 
-	if th == "split" then
+	if wings then
+		-- Esfera dividida, botões dos dois lados:
+		--   [lateral esq.] [F1..F6 / 1..6]  (esfera)  [F7..F12 / 7..12] [lateral dir.]
+		-- e a outra barra de baixo, se ligada, numa fileira embaixo.
+		local fbar = FKeyBar()
+		local sideL = fbar ~= "MultiBarLeft" and MultiBarShown("MultiBarLeft")
+		local sideR = fbar ~= "MultiBarRight" and MultiBarShown("MultiBarRight")
+		RestoreSideBars({ MultiBarLeft = sideL or fbar == "MultiBarLeft", MultiBarRight = sideR or fbar == "MultiBarRight" })
+		local extraSc = 0.84 * sc
+		local y = 8 + oy
+		local extraBot, extraTop = y, y
+		local extraL, extraR = uw / 2 - 200, uw / 2 + 200
+		local hasExtra = false
+		for _, bn in ipairs({ "MultiBarBottomRight", "MultiBarBottomLeft" }) do
+			if bn ~= fbar and MultiBarShown(bn) then
+				local l, r, b, t = LayoutButtonRow(bn .. "Button", ox, y, extraSc, 4)
+				if l then
+					if hasExtra then extraL, extraR = math.min(extraL, l), math.max(extraR, r) else extraL, extraR = l, r end
+					extraTop = t; y = t + 4; hasExtra = true
+				end
+			end
+		end
+		local orbSz = math.floor(114 * sc * osc + 0.5)
+		local hubY = hasExtra and (extraTop + 12) or (14 + oy)
+		local ab1 = rawget(_G, "ActionButton1")
+		local rawW = (ab1 and ab1.GetWidth and ab1:GetWidth()) or 36
+		local rawH = (ab1 and ab1.GetHeight and ab1:GetHeight()) or 36
+		local btnSc = (36 / math.max(24, rawW)) * 0.96 * sc
+		local gap = math.max(3, math.floor(4 * sc + 0.5))
+		local w, h = rawW * btnSc, rawH * btnSc
+		local gridW = 6 * w + 5 * gap
+		local gridH = 2 * h + gap
+		local padOut = math.floor(10 * sc + 0.5)
+		local padIn = math.floor(20 * sc + 0.5)
+		local padY = math.floor(8 * sc + 0.5)
+		local sideGap = math.floor(14 * sc + 0.5)
+		local edge = math.floor(6 * sc)
+		local gridBot = hubY + math.floor((orbSz - gridH) / 2)
+		local topY = gridBot + h + gap
+		local lx = ox - orbSz / 2 + edge - padIn - gridW
+		local rx = ox + orbSz / 2 - edge + padIn
+		LayoutRow6("ActionButton", 1, lx, gridBot, btnSc, w, gap)
+		LayoutRow6("ActionButton", 7, rx, gridBot, btnSc, w, gap)
+		if fbar then
+			LayoutRow6(fbar .. "Button", 1, lx, topY, btnSc, w, gap)
+			LayoutRow6(fbar .. "Button", 7, rx, topY, btnSc, w, gap)
+			MuteBarBox(fbar)
+		end
+		local wingL = padIn + gridW + padOut
+		local wingR = wingL
+		if sideL then
+			LayoutButtonGrid6x2("MultiBarLeftButton", lx - sideGap - gridW, gridBot, btnSc, gap)
+			MuteBarBox("MultiBarLeft")
+			wingL = wingL + sideGap + gridW
+		end
+		if sideR then
+			LayoutButtonGrid6x2("MultiBarRightButton", rx + gridW + sideGap, gridBot, btnSc, gap)
+			MuteBarBox("MultiBarRight")
+			wingR = wingR + sideGap + gridW
+		end
+		barBusy = false
+		return extraL, extraR, extraBot, extraTop, {
+			hasExtra = hasExtra, hubY = hubY, orbSz = orbSz, bars = true,
+			wingW = math.floor(wingL + 0.5), wingW2 = math.floor(wingR + 0.5),
+			wingH = math.floor(gridH + padY * 2 + 0.5),
+			sideL = sideL and math.floor(gridW + sideGap / 2 + padOut + 0.5) or nil,
+			sideR = sideR and math.floor(gridW + sideGap / 2 + padOut + 0.5) or nil,
+		}
+	elseif th == "split" then
 		-- Extras (se ativas) em fileiras compactas centralizadas bem embaixo
 		local extraSc = 0.84 * sc
 		local y = 8 + oy
@@ -1655,6 +1793,16 @@ local function EnsureSplit()
 	stTop:SetColorTexture(0.76, 0.62, 0.30, 0.65)
 	skillTray:Hide()
 
+	-- Asa Direita de botões (modo "botões dos dois lados")
+	local skillTray2 = CreateFrame("Frame", nil, trays)
+	skillTray2:SetFrameStrata("BACKGROUND")
+	skillTray2:EnableMouse(false)
+	UI.Box(skillTray2, { 0.52, 0.42, 0.22, 0.95 }, { 0.05, 0.045, 0.04, 0.90 })
+	local st2Top = skillTray2:CreateTexture(nil, "ARTWORK")
+	st2Top:SetHeight(2); st2Top:SetPoint("TOPLEFT", 1, -1); st2Top:SetPoint("TOPRIGHT", -1, -1)
+	st2Top:SetColorTexture(0.76, 0.62, 0.30, 0.65)
+	skillTray2:Hide()
+
 	local extraTray = CreateFrame("Frame", nil, trays)
 	extraTray:SetFrameStrata("BACKGROUND")
 	extraTray:EnableMouse(false)
@@ -1735,7 +1883,7 @@ local function EnsureSplit()
 	rightW.xp:SetPoint("BOTTOMRIGHT", -6, 3)
 
 	ui.split = {
-		root = root, tray = skillTray, extraTray = extraTray,
+		root = root, tray = skillTray, tray2 = skillTray2, extraTray = extraTray,
 		center = center, leftW = leftW, rightW = rightW, tgt = tgt,
 	}
 	return ui.split
@@ -3480,6 +3628,7 @@ local function RunLayout()
 		if type(mod) == "table" then
 			if mod.root then mod.root:Hide() end
 			if mod.tray then mod.tray:Hide() end
+			if mod.tray2 then mod.tray2:Hide() end
 			if mod.extraTray then mod.extraTray:Hide() end
 			if mod.tgt then SetTargetWatch(mod.tgt, false) end
 		end
@@ -3583,6 +3732,27 @@ local function RunLayout()
 			m.tray:SetSize(splitInfo.wingW, splitInfo.wingH)
 			m.tray:SetPoint("RIGHT", m.center, "LEFT", math.floor(6 * sc), 0)
 			m.tray:Show()
+		end
+		if replace and splitInfo and splitInfo.bars then
+			-- botões dos dois lados: a asa direita é outra bandeja igual (o painel de informações sai)
+			m.tray2:ClearAllPoints()
+			m.tray2:SetSize(splitInfo.wingW2, splitInfo.wingH)
+			m.tray2:SetPoint("LEFT", m.center, "RIGHT", -math.floor(6 * sc), 0)
+			m.tray2:Show()
+			m.rightW:Hide()
+			if splitInfo.hasExtra then
+				m.extraTray:ClearAllPoints()
+				m.extraTray:SetSize((br - bl) + 16, (bt - bb) + 10)
+				m.extraTray:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", bl - 8, math.max(2, bb - 5))
+				m.extraTray:Show()
+			end
+			stackY = splitInfo.hubY + splitInfo.orbSz + 6
+			dockOrbTop = stackY
+			dockOrbOffset = splitInfo.orbSz / 2 + math.max(splitInfo.wingW, splitInfo.wingW2) * 0.6
+			stackY = PlacePartyAt(stackY)
+		elseif replace and splitInfo then
+			-- "Sem painel": a asa direita some (fica só a esquerda e a barra de baixo)
+			m.rightW:SetShown(D().splitWings ~= "none")
 
 			-- Asa Direita = painel completo de Interface (Nome, Status, Alvo, Micro-atalhos, XP)
 			m.rightW:SetScale(sc)
@@ -3613,6 +3783,7 @@ local function RunLayout()
 		else
 			local sz = math.floor(110 * sc + 0.5)
 			StyleSplitOrb(m.center, sz, sw, tm)
+			m.rightW:Show()
 			m.leftW:SetScale(sc); m.leftW:Show()
 			m.rightW:SetScale(sc); m.rightW:SetSize(184, 58)
 			m.rightW.pname:Hide(); m.rightW.micro:Hide(); m.rightW.xp:Hide()
@@ -3626,7 +3797,7 @@ local function RunLayout()
 			m.rightW:ClearAllPoints()
 			m.rightW:SetPoint("LEFT", m.center, "RIGHT", -12, -2)
 		end
-		SetTargetWatch(m.tgt, wantTgt)
+		SetTargetWatch(m.tgt, wantTgt and m.rightW:IsShown())
 		m.root:Show()
 
 	elseif th == "souls" then
@@ -4503,11 +4674,32 @@ NS.AddPage({
 		local spChips = UI.Chips(pos, 118, -36, 146, {
 			{ "topleft", L.ORB_SOULS_TL }, { "bottom", L.ORB_SOULS_BOT },
 		}, function() return D().soulsPos or "topleft" end, function(v) D().soulsPos = v; Changed() end)
+		-- Esfera dividida: o que vai na asa direita (mesmo lugar: só um dos dois aparece)
+		local swLbl = UI.Label(pos, L.ORB_WINGS, "GameFontHighlightSmall", C.muted)
+		swLbl:SetPoint("TOPLEFT", 14, -44)
+		local swChips = UI.Chips(pos, 118, -36, 124, {
+			{ "info", L.ORB_WINGS_INFO }, { "none", L.ORB_WINGS_NONE }, { "bars", L.ORB_WINGS_BARS },
+		}, function() return D().splitWings or "info" end, function(v) D().splitWings = v; Changed() end)
+		local swTips = { L.ORB_WINGS_INFO_D, L.ORB_WINGS_NONE_D, L.ORB_WINGS_BARS_D }
+		for i, b in ipairs(swChips) do
+			b:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(self.text:GetText(), 1, 0.82, 0.2)
+				GameTooltip:AddLine(swTips[i], 0.8, 0.8, 0.8, true)
+				if D().replaceBar == false then GameTooltip:AddLine(L.ORB_WINGS_NEEDREP, 1, 0.5, 0.3, true) end
+				GameTooltip:Show()
+			end)
+			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		end
 		UI.track[#UI.track + 1] = {
 			Update = function()
 				local isS = ThemeKey() == "souls"
 				spLbl:SetShown(isS)
 				for _, ch in ipairs(spChips) do ch:SetShown(isS) end
+				local isSp = ThemeKey() == "split"
+				local a = (D().replaceBar == false) and 0.42 or 1
+				swLbl:SetShown(isSp)
+				for _, ch in ipairs(swChips) do ch:SetShown(isSp); ch:SetAlpha(a) end
 			end,
 		}
 

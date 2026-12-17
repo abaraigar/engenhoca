@@ -93,8 +93,8 @@ end
 R.Steps = Steps
 
 -- condição de cada passo (quando ele entra na fila)
-local CONDS = { "always", "tmiss", "smiss", "proc", "cp" }
-local COND_KEY = { always = "ROT_C_ALWAYS", tmiss = "ROT_C_TMISS", smiss = "ROT_C_SMISS", proc = "ROT_C_PROC", cp = "ROT_C_CP" }
+local CONDS = { "always", "prio", "tmiss", "smiss", "proc", "cp" }
+local COND_KEY = { always = "ROT_C_ALWAYS", prio = "ROT_C_PRIO", tmiss = "ROT_C_TMISS", smiss = "ROT_C_SMISS", proc = "ROT_C_PROC", cp = "ROT_C_CP" }
 R.COND_KEY = COND_KEY
 local function HasCombo()
 	local _, class = UnitClass("player")
@@ -303,29 +303,44 @@ end
 
 -- a fila: até "max" habilidades, na ordem da sua prioridade.
 -- Cada uma: { id, noRes = sem recurso (apagada), wait = nenhuma pronta (a que fica primeiro) }
+-- "prio" (Prioridade): pronta, passa na frente de todas; faltando pouco (SOON s),
+-- já aparece como a próxima, com a recarga correndo no ícone.
+local SOON = 2
 function R.Pick(steps, max)
-	local out, used, wait = {}, {}, nil
+	local out, used, wait, soon = {}, {}, nil, nil
 	local skipNoRes = D().noRes == "skip"
-	for _, st in ipairs(steps) do
-		if #out >= max then break end
-		local id = Resolve(st.id)
-		local name = id and SpellName(id)
-		if id and name and not used[name] and CondOK(st.cond, id, name) then
-			local rdy, rem = CdState(id, name)
-			if rdy == false then
-				if rem and (not wait or rem < wait.rem) then wait = { id = id, rem = rem } end
-			else
-				local u, noRes = Usable(id)
-				if u == false and noRes ~= true then
-					-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
-				elseif u == false and skipNoRes then
-					-- sem recurso e você escolheu pular
-				else
-					used[name] = true
-					out[#out + 1] = { id = id, noRes = (u == false) }
+	for pass = 1, 2 do
+		for _, st in ipairs(steps) do
+			if #out >= max then break end
+			local isPrio = st.cond == "prio"
+			if (pass == 1) == isPrio then
+				local id = Resolve(st.id)
+				local name = id and SpellName(id)
+				if id and name and not used[name] and CondOK(st.cond, id, name) then
+					local rdy, rem = CdState(id, name)
+					if rdy == false then
+						if rem and (not wait or rem < wait.rem) then wait = { id = id, rem = rem } end
+						if isPrio and rem and rem <= SOON and (not soon or rem < soon.rem) then
+							soon = { id = id, rem = rem, name = name }
+						end
+					else
+						local u, noRes = Usable(id)
+						if u == false and noRes ~= true then
+							-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
+						elseif u == false and skipNoRes then
+							-- sem recurso e você escolheu pular
+						else
+							used[name] = true
+							out[#out + 1] = { id = id, noRes = (u == false) }
+						end
+					end
 				end
 			end
 		end
+	end
+	if soon and not used[soon.name] and #out > 0 and max > 1 then
+		table.insert(out, 2, { id = soon.id })
+		if #out > max then out[#out] = nil end
 	end
 	if #out == 0 and wait then out[1] = { id = wait.id, wait = true } end
 	return out
