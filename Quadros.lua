@@ -3096,6 +3096,73 @@ NS.Slash.esferas = function()
 		local okS, sc = pcall(function() return p:GetEffectiveScale() end)
 		NS.Print(string.format("%s (escala %.2f): %s", side[1], okS and sc or 0, #list > 0 and table.concat(list, ", ") or "nada animando"))
 	end
+	-- tudo na tela que gira em cima da esfera do alvo (de qualquer addon ou do jogo)
+	local tg = S.pieces.tg
+	local okR, tl, tb, tw, th = pcall(function()
+		local sc = tg:GetEffectiveScale()
+		local l, b2, w, h = tg:GetRect()
+		return l * sc, b2 * sc, w * sc, h * sc
+	end)
+	if okR and tl and EnumerateFrames then
+		local function Path(f)
+			local t = {}
+			local x = f
+			for _ = 1, 6 do
+				if not x then break end
+				local n = x.GetName and x:GetName()
+				t[#t + 1] = n or (x.GetObjectType and x:GetObjectType()) or "?"
+				if n then break end
+				x = x.GetParent and x:GetParent()
+			end
+			return table.concat(t, "<")
+		end
+		local found, n = {}, 0
+		local function Spins(obj)
+			if not (obj and obj.GetAnimationGroups) then return nil end
+			for _, ag in ipairs({ obj:GetAnimationGroups() }) do
+				local okP, playing = pcall(ag.IsPlaying, ag)
+				if okP and playing then
+					for _, an in ipairs({ ag:GetAnimations() }) do
+						local okT, typ = pcall(an.GetObjectType, an)
+						if okT and typ == "Rotation" then
+							local okD, dur = pcall(an.GetDuration, an)
+							return okD and dur or 0
+						end
+					end
+				end
+			end
+		end
+		local f = EnumerateFrames()
+		while f do
+			local okV, vis = pcall(f.IsVisible, f)
+			if okV and vis then
+				local okI, inside = pcall(function()
+					local sc = f:GetEffectiveScale()
+					local l, b2, w, h = f:GetRect()
+					if not l then return false end
+					l, b2, w, h = l * sc, b2 * sc, w * sc, h * sc
+					return l < tl + tw and l + w > tl and b2 < tb + th and b2 + h > tb
+				end)
+				if okI and inside then
+					local regs = { f }
+					if f.GetRegions then for _, r in ipairs({ f:GetRegions() }) do regs[#regs + 1] = r end end
+					for _, r in ipairs(regs) do
+						local okRV, rv = pcall(r.IsVisible, r)
+						local d = okRV and rv and Spins(r)
+						if d then
+							local key = Path(f) .. " (" .. string.format("%.1f", d) .. "s)"
+							if not found[key] then found[key] = true n = n + 1 end
+						end
+					end
+				end
+			end
+			f = EnumerateFrames(f)
+		end
+		local list = {}
+		for k in pairs(found) do list[#list + 1] = k end
+		table.sort(list)
+		NS.Print("girando em cima do alvo (" .. n .. "): " .. (n > 0 and table.concat(list, ", ") or "nada"))
+	end
 	-- o desenho de dentro da esfera grande: área do redemoinho, cores, rastro e cura
 	local function N(v)
 		if IsSecret(v) then return "S" end
