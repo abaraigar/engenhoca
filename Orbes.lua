@@ -34,7 +34,7 @@ NS.DEFAULTS.orbs = {
 	scale = 100,         -- escala geral do modelo (70..140 %)
 	orbScale = 100,      -- escala independente só das esferas (70..160 %)
 	soulsPos = "topleft", -- "topleft" (clássico Souls) | "bottom" (acima da barra)
-	splitWings = "info", -- Esfera dividida: "info" = botões à esq. + painel à dir. | "none" = sem o painel | "bars" = botões dos dois lados
+	splitWings = "info", -- Esfera dividida: "info" = painel à direita | "below" = painel embaixo, botões dos dois lados | "bars" = mais botões, sem painel
 	x = 0,               -- ajuste fino horizontal
 	y = 0,               -- ajuste fino vertical
 	djPos = {},          -- posição salva do Dungeon Journal por modelo de HUD ([th] = { x, y })
@@ -997,76 +997,100 @@ local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
 
 	local blShown = MultiBarShown("MultiBarBottomLeft")
 	local brShown = MultiBarShown("MultiBarBottomRight")
-	local wings = th == "split" and D().splitWings == "bars"
+	-- Esfera dividida: "info" = painel à direita (clássico) | "below" = painel embaixo |
+	-- "bars" = mais botões (sem painel). ("none" era o nome antigo de "below")
+	local wmode = th == "split" and (D().splitWings or "info") or "info"
+	if wmode == "none" then wmode = "below" end
+	local wings = th == "split" and wmode ~= "info"
 	if not wings then RestoreSideBars() end
 
 	if wings then
-		-- Esfera dividida, botões dos dois lados:
-		--   [lateral esq.] [F1..F6 / 1..6]  (esfera)  [F7..F12 / 7..12] [lateral dir.]
-		-- e a outra barra de baixo, se ligada, numa fileira embaixo.
-		local fbar = FKeyBar()
-		local sideL = fbar ~= "MultiBarLeft" and MultiBarShown("MultiBarLeft")
-		local sideR = fbar ~= "MultiBarRight" and MultiBarShown("MultiBarRight")
-		RestoreSideBars({ MultiBarLeft = sideL or fbar == "MultiBarLeft", MultiBarRight = sideR or fbar == "MultiBarRight" })
-		local extraSc = 0.84 * sc
-		local y = 8 + oy
-		local extraBot, extraTop = y, y
-		local extraL, extraR = uw / 2 - 200, uw / 2 + 200
-		local hasExtra = false
-		for _, bn in ipairs({ "MultiBarBottomRight", "MultiBarBottomLeft" }) do
-			if bn ~= fbar and MultiBarShown(bn) then
-				local l, r, b, t = LayoutButtonRow(bn .. "Button", ox, y, extraSc, 4)
-				if l then
-					if hasExtra then extraL, extraR = math.min(extraL, l), math.max(extraR, r) else extraL, extraR = l, r end
-					extraTop = t; y = t + 4; hasExtra = true
-				end
+		-- Os blocos 6x2 saem da esfera para fora, um ao lado do outro:
+		--   Mais botões:    [barra 3] [F1..F6 / 1..6]  (esfera)  [F7..F12 / 7..=] [barra 4]
+		--   Painel embaixo: [barra 3] [1..12]          (esfera)  [barra 2]        [barra 4]
+		--                              [ painel de informações ]
+		-- (barra 2 = baixo-esquerda, 3 = baixo-direita, 4 = lateral direita, como no jogo)
+		local fbar = wmode == "bars" and FKeyBar() or nil
+		local leftList, rightList = {}, {}
+		if wmode == "bars" then
+			for _, bn in ipairs({ "MultiBarBottomRight", "MultiBarBottomLeft" }) do
+				if bn ~= fbar and MultiBarShown(bn) then leftList[#leftList + 1] = bn end
 			end
+			if fbar ~= "MultiBarRight" and MultiBarShown("MultiBarRight") then rightList[1] = "MultiBarRight" end
+		else
+			if MultiBarShown("MultiBarBottomLeft") then rightList[#rightList + 1] = "MultiBarBottomLeft" end
+			if MultiBarShown("MultiBarRight") then rightList[#rightList + 1] = "MultiBarRight" end
+			if MultiBarShown("MultiBarBottomRight") then leftList[1] = "MultiBarBottomRight" end
 		end
+		RestoreSideBars({ MultiBarRight = (fbar == "MultiBarRight") or rightList[#rightList] == "MultiBarRight", MultiBarLeft = fbar == "MultiBarLeft" })
+		-- blocos de cada lado (o de dentro da esquerda é sempre a barra principal)
+		local nL = 1 + #leftList
+		local nR = (wmode == "bars" and 1 or 0) + #rightList
 		local orbSz = math.floor(114 * sc * osc + 0.5)
-		local hubY = hasExtra and (extraTop + 12) or (14 + oy)
 		local ab1 = rawget(_G, "ActionButton1")
 		local rawW = (ab1 and ab1.GetWidth and ab1:GetWidth()) or 36
 		local rawH = (ab1 and ab1.GetHeight and ab1:GetHeight()) or 36
 		local btnSc = (36 / math.max(24, rawW)) * 0.96 * sc
 		local gap = math.max(3, math.floor(4 * sc + 0.5))
-		local w, h = rawW * btnSc, rawH * btnSc
-		local gridW = 6 * w + 5 * gap
-		local gridH = 2 * h + gap
 		local padOut = math.floor(10 * sc + 0.5)
 		local padIn = math.floor(20 * sc + 0.5)
 		local padY = math.floor(8 * sc + 0.5)
 		local sideGap = math.floor(14 * sc + 0.5)
 		local edge = math.floor(6 * sc)
+		local function WingW(n, gw) return n > 0 and (padIn + n * gw + (n - 1) * sideGap + padOut) or 0 end
+		-- não cabe na tela? os botões encolhem até caber
+		local gridW = 6 * rawW * btnSc + 5 * gap
+		local need = orbSz - 2 * edge + 2 * math.max(WingW(nL, gridW), WingW(nR, gridW))
+		if need > uw - 24 then
+			local k = (uw - 24) / need
+			btnSc = btnSc * k
+			gridW = 6 * rawW * btnSc + 5 * gap
+		end
+		local w, h = rawW * btnSc, rawH * btnSc
+		local gridH = 2 * h + gap
+		local wingH = math.floor(gridH + padY * 2 + 0.5)
+		-- embaixo: o painel (Painel embaixo) ou nada
+		local panelH = wmode == "below" and math.max(84 * sc, wingH) or 0
+		local baseY = 8 + oy
+		local hubY = (wmode == "below") and (baseY + panelH + 10) or (14 + oy)
 		local gridBot = hubY + math.floor((orbSz - gridH) / 2)
 		local topY = gridBot + h + gap
-		local lx = ox - orbSz / 2 + edge - padIn - gridW
-		local rx = ox + orbSz / 2 - edge + padIn
-		LayoutRow6("ActionButton", 1, lx, gridBot, btnSc, w, gap)
-		LayoutRow6("ActionButton", 7, rx, gridBot, btnSc, w, gap)
-		if fbar then
-			LayoutRow6(fbar .. "Button", 1, lx, topY, btnSc, w, gap)
-			LayoutRow6(fbar .. "Button", 7, rx, topY, btnSc, w, gap)
-			MuteBarBox(fbar)
+		local inL = ox - orbSz / 2 + edge  -- onde a asa esquerda encosta na esfera
+		local inR = ox + orbSz / 2 - edge
+		local function LX(k) return inL - padIn - gridW - k * (gridW + sideGap) end
+		local function RX(k) return inR + padIn + k * (gridW + sideGap) end
+		if wmode == "bars" then
+			LayoutRow6("ActionButton", 1, LX(0), gridBot, btnSc, w, gap)
+			LayoutRow6("ActionButton", 7, RX(0), gridBot, btnSc, w, gap)
+			if fbar then
+				LayoutRow6(fbar .. "Button", 1, LX(0), topY, btnSc, w, gap)
+				LayoutRow6(fbar .. "Button", 7, RX(0), topY, btnSc, w, gap)
+				MuteBarBox(fbar)
+			end
+			for i, bn in ipairs(rightList) do
+				LayoutButtonGrid6x2(bn .. "Button", RX(i), gridBot, btnSc, gap)
+				MuteBarBox(bn)
+			end
+		else
+			LayoutButtonGrid6x2("ActionButton", LX(0), gridBot, btnSc, gap)
+			for i, bn in ipairs(rightList) do
+				LayoutButtonGrid6x2(bn .. "Button", RX(i - 1), gridBot, btnSc, gap)
+				MuteBarBox(bn)
+			end
 		end
-		local wingL = padIn + gridW + padOut
-		local wingR = wingL
-		if sideL then
-			LayoutButtonGrid6x2("MultiBarLeftButton", lx - sideGap - gridW, gridBot, btnSc, gap)
-			MuteBarBox("MultiBarLeft")
-			wingL = wingL + sideGap + gridW
+		for i, bn in ipairs(leftList) do
+			LayoutButtonGrid6x2(bn .. "Button", LX(i), gridBot, btnSc, gap)
+			MuteBarBox(bn)
 		end
-		if sideR then
-			LayoutButtonGrid6x2("MultiBarRightButton", rx + gridW + sideGap, gridBot, btnSc, gap)
-			MuteBarBox("MultiBarRight")
-			wingR = wingR + sideGap + gridW
-		end
+		local wL, wR = WingW(nL, gridW), WingW(nR, gridW)
+		local trayBot = gridBot - padY
 		barBusy = false
-		return extraL, extraR, extraBot, extraTop, {
-			hasExtra = hasExtra, hubY = hubY, orbSz = orbSz, bars = true,
-			wingW = math.floor(wingL + 0.5), wingW2 = math.floor(wingR + 0.5),
-			wingH = math.floor(gridH + padY * 2 + 0.5),
-			sideL = sideL and math.floor(gridW + sideGap / 2 + padOut + 0.5) or nil,
-			sideR = sideR and math.floor(gridW + sideGap / 2 + padOut + 0.5) or nil,
+		local half = math.max(wL, wR) + orbSz / 2
+		return uw / 2 + ox - half, uw / 2 + ox + half, baseY, hubY + orbSz, {
+			hasExtra = false, hubY = hubY, orbSz = orbSz, bars = true, mode = wmode,
+			wingW = math.floor(wL + 0.5), wingW2 = math.floor(wR + 0.5), wingH = wingH,
+			trayL = { inL - wL, trayBot }, trayR = { inR, trayBot },
+			panelY = baseY, panelH = panelH,
 		}
 	elseif th == "split" then
 		-- Extras (se ativas) em fileiras compactas centralizadas bem embaixo
@@ -3479,6 +3503,23 @@ local function UpdateXPAndInfo()
 end
 
 ------------------------------------------------------------------------
+-- o painel de informações da Esfera dividida (nome, status, alvo, atalhos, XP) num tamanho
+-- (w, h na escala do painel); quem chama põe o ponto
+local function SplitPanel(m, sc, w, h)
+	m.rightW:SetScale(sc)
+	m.rightW:SetSize(w, math.max(84, h))
+	m.rightW:ClearAllPoints()
+	m.rightW.pname:Show(); m.rightW.pname:SetWordWrap(false)
+	m.rightW.pname:ClearAllPoints(); m.rightW.pname:SetPoint("TOPLEFT", 18, -7)
+	m.rightW.micro:Show(); m.rightW.micro:ClearAllPoints(); m.rightW.micro:SetPoint("BOTTOMLEFT", 18, 12)
+	m.rightW.xp:SetShown(not m.xpHidden) -- (com o globo de XP no lugar da esfera, sai)
+	m.rightW.xp:ClearAllPoints(); m.rightW.xp:SetPoint("BOTTOMLEFT", 16, 3); m.rightW.xp:SetPoint("BOTTOMRIGHT", -6, 3)
+	m.rightW.xp:LayoutTicks()
+	m.tgt:ClearAllPoints(); m.tgt:SetPoint("TOPLEFT", 18, -24); m.tgt:SetPoint("TOPRIGHT", -8, -24)
+	m.rightW.idle:ClearAllPoints(); m.rightW.idle:SetPoint("TOPLEFT", 18, -28)
+	m.rightW.stats:ClearAllPoints(); m.rightW.stats:SetPoint("TOPRIGHT", -8, -7)
+end
+
 -- Layout principal (posiciona cada tema sem sobrepor barras de ação!)
 ------------------------------------------------------------------------
 local function BuildRoot()
@@ -3734,41 +3775,36 @@ local function RunLayout()
 			m.tray:Show()
 		end
 		if replace and splitInfo and splitInfo.bars then
-			-- botões dos dois lados: a asa direita é outra bandeja igual (o painel de informações sai)
-			m.tray2:ClearAllPoints()
-			m.tray2:SetSize(splitInfo.wingW2, splitInfo.wingH)
-			m.tray2:SetPoint("LEFT", m.center, "RIGHT", -math.floor(6 * sc), 0)
-			m.tray2:Show()
-			m.rightW:Hide()
-			if splitInfo.hasExtra then
-				m.extraTray:ClearAllPoints()
-				m.extraTray:SetSize((br - bl) + 16, (bt - bb) + 10)
-				m.extraTray:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", bl - 8, math.max(2, bb - 5))
-				m.extraTray:Show()
+			-- bandejas medidas pelos próprios botões (não pela esfera): sempre alinhadas
+			m.tray:ClearAllPoints()
+			m.tray:SetSize(math.max(1, splitInfo.wingW), splitInfo.wingH)
+			m.tray:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", splitInfo.trayL[1], splitInfo.trayL[2])
+			m.tray:Show()
+			if splitInfo.wingW2 > 0 then
+				m.tray2:ClearAllPoints()
+				m.tray2:SetSize(splitInfo.wingW2, splitInfo.wingH)
+				m.tray2:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", splitInfo.trayR[1], splitInfo.trayR[2])
+				m.tray2:Show()
+			end
+			if splitInfo.mode == "below" then
+				-- Painel embaixo: o mesmo painel de informações, no lugar da barra de baixo
+				m.rightW:Show()
+				SplitPanel(m, sc, math.max(256, math.floor(splitInfo.wingW / sc + 0.5)), math.floor(splitInfo.panelH / sc + 0.5))
+				m.rightW:SetPoint("BOTTOM", UIParent, "BOTTOM", ox / sc, splitInfo.panelY / sc)
+			else
+				m.rightW:Hide()
 			end
 			stackY = splitInfo.hubY + splitInfo.orbSz + 6
 			dockOrbTop = stackY
 			dockOrbOffset = splitInfo.orbSz / 2 + math.max(splitInfo.wingW, splitInfo.wingW2) * 0.6
 			stackY = PlacePartyAt(stackY)
 		elseif replace and splitInfo then
-			-- "Sem painel": a asa direita some (fica só a esquerda e a barra de baixo)
-			m.rightW:SetShown(D().splitWings ~= "none")
+			m.rightW:Show()
 
 			-- Asa Direita = painel completo de Interface (Nome, Status, Alvo, Micro-atalhos, XP)
-			m.rightW:SetScale(sc)
-			m.rightW:SetSize(math.max(256, math.floor(splitInfo.wingW / sc + 0.5)), math.max(84, math.floor(splitInfo.wingH / sc + 0.5)))
-			m.rightW:ClearAllPoints()
+			SplitPanel(m, sc, math.max(256, math.floor(splitInfo.wingW / sc + 0.5)), math.max(84, math.floor(splitInfo.wingH / sc + 0.5)))
 			m.rightW:SetPoint("LEFT", m.center, "RIGHT", -6, 0)
 			m.center:SetFrameLevel(m.rightW:GetFrameLevel() + 6)
-			m.rightW.pname:Show(); m.rightW.pname:SetWordWrap(false)
-			m.rightW.pname:ClearAllPoints(); m.rightW.pname:SetPoint("TOPLEFT", 18, -7)
-			m.rightW.micro:Show(); m.rightW.micro:ClearAllPoints(); m.rightW.micro:SetPoint("BOTTOMLEFT", 18, 12)
-			m.rightW.xp:SetShown(not m.xpHidden) -- (com o globo de XP no lugar da esfera, sai)
-			m.rightW.xp:ClearAllPoints(); m.rightW.xp:SetPoint("BOTTOMLEFT", 16, 3); m.rightW.xp:SetPoint("BOTTOMRIGHT", -6, 3)
-			m.rightW.xp:LayoutTicks()
-			m.tgt:ClearAllPoints(); m.tgt:SetPoint("TOPLEFT", 18, -24); m.tgt:SetPoint("TOPRIGHT", -8, -24)
-			m.rightW.idle:ClearAllPoints(); m.rightW.idle:SetPoint("TOPLEFT", 18, -28)
-			m.rightW.stats:ClearAllPoints(); m.rightW.stats:SetPoint("TOPRIGHT", -8, -7)
 
 			if splitInfo.hasExtra then
 				m.extraTray:ClearAllPoints()
@@ -4678,8 +4714,8 @@ NS.AddPage({
 		local swLbl = UI.Label(pos, L.ORB_WINGS, "GameFontHighlightSmall", C.muted)
 		swLbl:SetPoint("TOPLEFT", 14, -44)
 		local swChips = UI.Chips(pos, 118, -36, 124, {
-			{ "info", L.ORB_WINGS_INFO }, { "none", L.ORB_WINGS_NONE }, { "bars", L.ORB_WINGS_BARS },
-		}, function() return D().splitWings or "info" end, function(v) D().splitWings = v; Changed() end)
+			{ "info", L.ORB_WINGS_INFO }, { "below", L.ORB_WINGS_NONE }, { "bars", L.ORB_WINGS_BARS },
+		}, function() local v = D().splitWings or "info" if v == "none" then v = "below" end return v end, function(v) D().splitWings = v; Changed() end)
 		local swTips = { L.ORB_WINGS_INFO_D, L.ORB_WINGS_NONE_D, L.ORB_WINGS_BARS_D }
 		for i, b in ipairs(swChips) do
 			b:HookScript("OnEnter", function(self)

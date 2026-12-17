@@ -9,7 +9,7 @@
 - Rotation: new "Next:" option for the queue: Lit (as before), Dimmed (the next abilities in gray, so the current one stands out) or Hide (only the current ability, no queue).
 - Rotation and Highlight bar: Horizontal and Vertical sliders in their options. The rotation queue and the highlight bar never sit on top of each other: when you drag one (or make it bigger) over the other, the other steps aside and goes back to its place when you move away.
 - Rotation: new condition "Priority (as soon as ready)": the ability jumps ahead of all others when ready, and with 2 s left it already shows as the next one with its cooldown running.
-- Split orb layout: new "Right wing" option. Info panel (as before), No panel (only the left buttons, the orb and the bottom bar) or More buttons: 1-6 on the left and 7-= on the right with the F-key bar right above (F1-F6 / F7-F12), side bars at the ends and the other bottom bar below.
+- Split orb layout: new "Layout" option. Panel beside (as before); Panel below (buttons on both sides of the orb: 1-12 on the left and bar 2 on the right, info panel at the bottom); or More buttons (no panel: 1-6 on the left and 7-= on the right with the F-key bar right above). In both new layouts bar 3 goes to the left end and bar 4 to the right end, and the trays line up with the buttons.
 
 ## 1.0.24
 
