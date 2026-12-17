@@ -1071,7 +1071,14 @@ local function AuraLayout(S)
 		else
 			local p = spec.piece
 			if isMe then
-				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, spec.by, "Right", "Up", AU.buff.line)
+				-- (ladino / druida: as bolinhas de combo passam um pouco do topo da esfera;
+				-- os buffs sobem para não ficar em cima delas)
+				local by = spec.by
+				if spec.comboLift then
+					local okC, _, cls = pcall(UnitClass, "player")
+					if okC and (cls == "ROGUE" or cls == "DRUID") then by = by + spec.comboLift end
+				end
+				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", AU.buff.line)
 				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line)
 			else
 				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", spec.line and spec.line.buff or AU.buff.line)
@@ -1187,7 +1194,7 @@ local function BuildOrbs()
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 	S.ringTg = BuildCastRing(tg, "target", 140, "right")
 	S.castMe, S.castTg = S.barMe, S.barTg
-	S.auras = { me = { piece = hp, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
+	S.auras = { me = { piece = hp, bx = 0, by = 6, comboLift = 8 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function()
 		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
 		op.valText:Hide(); op.pctText:Hide()
@@ -1259,7 +1266,7 @@ local function BuildSplit()
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
 	S.ringTg = BuildCastRing(tg, "target", 128, "left", true)
 	S.castMe, S.castTg = S.barMe, S.barTg
-	S.auras = { me = { piece = me, bx = 0, by = 6 }, tg = { piece = tg, bx = 0, by = 22 } }
+	S.auras = { me = { piece = me, bx = 0, by = 6, comboLift = 16 }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
 	S.tgColor = S.hpColor -- (esfera: vida sempre vermelha, a sua e a do alvo)
