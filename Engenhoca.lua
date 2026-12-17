@@ -4294,6 +4294,97 @@ local function Move(p, x, y)
 	pcall(p.set, Round(x), Round(y))
 end
 
+-- Peças que não ficam uma em cima da outra (avoid = true: a fila da Rotação, a
+-- barra de destaque). Quando uma anda ou cresce por cima da outra, a outra abre
+-- espaço (sobe ou desce, para o lado mais perto) e volta ao lugar dela quando a
+-- primeira sai de cima. Quem você mexeu fica sempre onde você pôs.
+local AVOID_GAP = 6
+local pushed, avoiding = {}, false -- [key] = { x, y (onde foi parar), hx, hy (o lugar dela) }
+local function PieceActive(p)
+	if not p.active then return true end
+	local ok, v = pcall(p.active)
+	return ok and v and true or false
+end
+local function FindPiece(key)
+	for _, p in ipairs(Movers.list) do
+		if p.key == key then return p end
+	end
+	return nil
+end
+function Movers.Avoid(key)
+	if avoiding or (InCombatLockdown and InCombatLockdown()) then return end
+	local me = FindPiece(key)
+	if not (me and me.avoid and PieceActive(me)) then return end
+	avoiding = true
+	pushed[key] = nil
+	local ax, ay = PiecePos(me)
+	local aw, ah = PieceSize(me)
+	local half = (UIParent:GetHeight() or 768) / 2
+	for _, b in ipairs(Movers.list) do
+		if b ~= me and b.avoid and PieceActive(b) then
+			local bx, by = PiecePos(b)
+			local bw, bh = PieceSize(b)
+			local rec = pushed[b.key]
+			local hx, hy = bx, by
+			if rec and Round(bx) == rec.x and Round(by) == rec.y then hx, hy = rec.hx, rec.hy end
+			local ty = hy
+			local dy = (ah + bh) / 2 + AVOID_GAP
+			if math.abs(ax - hx) < (aw + bw) / 2 + AVOID_GAP and math.abs(ay - hy) < dy then
+				local up = hy >= ay
+				ty = up and (ay + dy) or (ay - dy)
+				if math.abs(ty) + bh / 2 > half then ty = up and (ay - dy) or (ay + dy) end
+			end
+			if Round(hx) ~= Round(bx) or Round(ty) ~= Round(by) then
+				Move(b, hx, ty)
+				local box = Movers.boxes[b.key]
+				if box and box:IsShown() then PlaceBox(box) end
+			end
+			if Round(ty) == Round(hy) then
+				pushed[b.key] = nil
+			else
+				pushed[b.key] = { x = Round(hx), y = Round(ty), hx = hx, hy = hy }
+			end
+		end
+	end
+	avoiding = false
+end
+
+-- põe uma peça num lugar (pelos controles das opções) e abre espaço nas outras
+function Movers.SetPos(key, x, y)
+	local p = FindPiece(key)
+	if not p then return end
+	Move(p, x, y)
+	Movers.Avoid(key)
+	local box = Movers.boxes[key]
+	if box and box:IsShown() then PlaceBox(box) end
+end
+
+-- Horizontal e Vertical de uma peça, lado a lado, num cartão das opções:
+-- a da esquerda vai de x até o meio (mid = deslocamento do meio a partir do CENTER do cartão)
+function Movers.PosSliders(card, key, y, mid, right)
+	local function Get(i)
+		local p = FindPiece(key)
+		if not p then return 0 end
+		local px, py = PiecePos(p)
+		return Round(i == 1 and px or py)
+	end
+	local function Set(i, v)
+		local p = FindPiece(key)
+		if not p then return end
+		local px, py = PiecePos(p)
+		if i == 1 then px = v else py = v end
+		Movers.SetPos(key, px, py)
+	end
+	local function Fmt(v) return v .. " px" end
+	local sx = UI.Slider(card, L.MV_X, -700, 700, 1, function() return Get(1) end, function(v) Set(1, v) end, Fmt)
+	sx:SetPoint("TOPLEFT", 14, y)
+	sx:SetPoint("RIGHT", card, "CENTER", mid - 12, 0)
+	local sy = UI.Slider(card, L.MV_Y, -400, 400, 1, function() return Get(2) end, function(v) Set(2, v) end, Fmt)
+	sy:SetPoint("TOPLEFT", card, "TOP", mid + 12, y)
+	sy:SetPoint("RIGHT", card, "RIGHT", right, 0)
+	return sx, sy
+end
+
 local function MoverBox(p)
 	local box = Movers.boxes[p.key]
 	if box then
@@ -4330,6 +4421,7 @@ local function MoverBox(p)
 			local x, y = Center(s)
 			if x then
 				Move(s.piece, x, y)
+				Movers.Avoid(s.piece.key)
 				if s.coords then s.coords:SetText(string.format("%d, %d", Round(x), Round(y))) end
 				if editBar and editBar.selInfo then
 					editBar.selInfo:SetText(string.format("%s (%d, %d) · %s", s.piece.name or "", Round(x), Round(y), L.MV_NUDGE_HINT))
@@ -4344,6 +4436,7 @@ local function MoverBox(p)
 		if x then
 			if db.editGrid then x, y = Snap(x), Snap(y) end
 			Move(self.piece, x, y)
+			Movers.Avoid(self.piece.key)
 		end
 		PlaceBox(self)
 		Movers.SelectBox(self)
@@ -4357,6 +4450,7 @@ local function MoverBox(p)
 		if mouse ~= "RightButton" then return end
 		if Movers.moved then Movers.moved[self.piece.key] = true end
 		pcall(self.piece.reset)
+		Movers.Avoid(self.piece.key)
 		PlaceBox(self)
 		Movers.SelectBox(self)
 	end)
@@ -4475,6 +4569,7 @@ local function BuildBar()
 		if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, false) end
 		local x, y = PiecePos(sel.piece)
 		Move(sel.piece, x + dx, y + dy)
+		Movers.Avoid(sel.piece.key)
 		PlaceBox(sel)
 		Movers.SelectBox(sel)
 	end)

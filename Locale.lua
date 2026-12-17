@@ -1018,7 +1018,7 @@ local ptBR = {
 	CD_EMPTY = "Nenhuma habilidade nas suas barras de ação.",
 	CD_ALL = "Marcar todas", CD_NONE = "Desmarcar todas", CD_COUNT = "%d escolhidas",
 	-- Rotação (Combate)
-	ROT_TAB = "Rotação", ROT_SHORT = "Rotação", MV_ROT = "Fila da rotação",
+	ROT_TAB = "Rotação", ROT_SHORT = "Rotação", MV_ROT = "Fila da rotação", MV_X = "Horizontal", MV_Y = "Vertical",
 	ROT_SUB = "Uma fila na tela com a próxima habilidade a apertar. É separada das Recargas e dos Procs e DoTs: não muda nada neles.",
 	ROT_DESC = "Monte a ordem das suas habilidades",
 	SEC_ROT_HOW = "Como mostrar", ROT_WHEN = "Mostrar:", ROT_W_COMBAT = "Em combate", ROT_W_TARGET = "Com alvo", ROT_W_ALWAYS = "Sempre",
@@ -2483,7 +2483,7 @@ local enUS = {
 	CD_EMPTY = "No abilities on your action bars.",
 	CD_ALL = "Pick all", CD_NONE = "Clear all", CD_COUNT = "%d picked",
 	-- Rotation (Combat)
-	ROT_TAB = "Rotation", ROT_SHORT = "Rotation", MV_ROT = "Rotation queue",
+	ROT_TAB = "Rotation", ROT_SHORT = "Rotation", MV_ROT = "Rotation queue", MV_X = "Horizontal", MV_Y = "Vertical",
 	ROT_SUB = "An on-screen queue with the next ability to press. It is separate from Cooldowns and Procs and DoTs: nothing there changes.",
 	ROT_DESC = "Set the order of your abilities",
 	SEC_ROT_HOW = "How to show", ROT_WHEN = "Show:", ROT_W_COMBAT = "In combat", ROT_W_TARGET = "With target", ROT_W_ALWAYS = "Always",
@@ -4436,7 +4436,7 @@ local esES = {
 	CD_NONE = "Desmarcar todas",
 	CD_COUNT = "%d elegidas",
 	-- Rotación (Combate)
-	ROT_TAB = "Rotación", ROT_SHORT = "Rotación", MV_ROT = "Cola de rotación",
+	ROT_TAB = "Rotación", ROT_SHORT = "Rotación", MV_ROT = "Cola de rotación", MV_X = "Horizontal", MV_Y = "Vertical",
 	ROT_SUB = "Una cola en pantalla con la próxima habilidad a pulsar. Es aparte de Reutilización y de Procs y DoTs: no cambia nada en ellos.",
 	ROT_DESC = "Arma el orden de tus habilidades",
 	SEC_ROT_HOW = "Cómo mostrar", ROT_WHEN = "Mostrar:", ROT_W_COMBAT = "En combate", ROT_W_TARGET = "Con objetivo", ROT_W_ALWAYS = "Siempre",

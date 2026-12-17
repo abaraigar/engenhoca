@@ -734,6 +734,8 @@ function R.Changed()
 	Rebuild()
 	if lane then Layout() end
 	R.UpdateShown()
+	-- cresceu (tamanho, quantas)? a barra de destaque abre espaço
+	if NS.Movers and NS.Movers.Avoid then NS.Movers.Avoid("rot") end
 	if NS.Refresh then NS.Refresh() end
 end
 
@@ -795,7 +797,7 @@ end)
 -- peça do "Mover peças na tela"
 if NS.Movers then
 	NS.Movers.Register({
-		key = "rot", name = L.MV_ROT, order = 52,
+		key = "rot", name = L.MV_ROT, order = 52, avoid = true,
 		active = function() return D().enabled == true end,
 		frame = function() return lane and lane.f end,
 		size = function()
@@ -979,7 +981,7 @@ NS.AddPage({
 		end)
 
 		-- como mostrar
-		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 258)
+		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 306)
 		local function ChipRow(y, label, w, options, key)
 			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
 			return UI.Chips(how, 104, y, w, options,
@@ -1019,13 +1021,17 @@ NS.AddPage({
 			function(v) return v .. " px" end)
 		size:SetPoint("TOPLEFT", 14, -168)
 		size:SetPoint("RIGHT", how, "RIGHT", NS.PREV_R, 0)
+		-- onde na tela (o meio dos controles fica em PREV_R/2 do centro do cartão)
+		if NS.Movers and NS.Movers.PosSliders then
+			NS.Movers.PosSliders(how, "rot", -216, math.floor(NS.PREV_R / 2), NS.PREV_R)
+		end
 		local move = UI.Button(how, 150, 24, L.ROT_MOVE)
 		move:SetPoint("BOTTOMLEFT", 14, 12)
 		move:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
 		Preview(how)
 
 		-- a rotação (ordem)
-		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -268, 200)
+		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -316, 200)
 		local hint = UI.Label(lc, L.ROT_LIST_HINT, "GameFontHighlightSmall", C.muted)
 		hint:SetPoint("TOPLEFT", 14, -34)
 		hint:SetPoint("RIGHT", lc, "RIGHT", -14, 0)

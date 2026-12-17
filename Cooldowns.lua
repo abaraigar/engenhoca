@@ -3421,7 +3421,7 @@ function CD.BarUnlocked() return unlocked end
 -- peça do modo de edição: a barra inteira (vazia: o espaço de 4 botões)
 if NS.Movers then
 	NS.Movers.Register({
-		key = "hbar", name = L.MV_HBAR, order = 50,
+		key = "hbar", name = L.MV_HBAR, order = 50, avoid = true,
 		active = function() return B().enabled == true end,
 		frame = function() return BarFrame() end,
 		size = function()
@@ -3694,12 +3694,13 @@ NS.AddPage({
 		BarPreview(how)
 
 		-- tamanho, espaço e o que aparece
-		local what = NS.CardAt(body, L.SEC_HB_WHAT, -224, 240)
+		local what = NS.CardAt(body, L.SEC_HB_WHAT, -224, 292)
 		local size = UI.Slider(what, L.HB_SIZE, 24, 96, 2,
 			function() return B().size end,
 			function(v)
 				B().size = v
 				CD.LayoutBar()
+				if NS.Movers and NS.Movers.Avoid then NS.Movers.Avoid("hbar") end
 			end,
 			function(v) return v .. " px" end)
 		size:SetPoint("TOPLEFT", 14, -36)
@@ -3709,16 +3710,18 @@ NS.AddPage({
 			function(v)
 				B().gap = v
 				CD.LayoutBar()
+				if NS.Movers and NS.Movers.Avoid then NS.Movers.Avoid("hbar") end
 			end,
 			function(v) return v .. " px" end)
 		gap:SetPoint("TOPLEFT", what, "TOP", 12, -36)
 		gap:SetPoint("RIGHT", what, "RIGHT", -14, 0)
+		if NS.Movers and NS.Movers.PosSliders then NS.Movers.PosSliders(what, "hbar", -88, 0, -14) end
 		local hint = UI.Label(what, L.HB_WHAT_HINT, "GameFontHighlightSmall", C.muted)
-		hint:SetPoint("TOPLEFT", 14, -88)
+		hint:SetPoint("TOPLEFT", 14, -140)
 		hint:SetPoint("RIGHT", what, "RIGHT", -110, 0)
 		local resetOrd = CreateFrame("Button", nil, what)
 		resetOrd:SetSize(96, 16)
-		resetOrd:SetPoint("TOPRIGHT", what, "TOPRIGHT", -14, -88)
+		resetOrd:SetPoint("TOPRIGHT", what, "TOPRIGHT", -14, -140)
 		resetOrd.t = UI.Label(resetOrd, L.HB_ORDER_RESET, "GameFontHighlightSmall", C.gold)
 		resetOrd.t:SetPoint("RIGHT", 0, 0)
 		resetOrd:SetScript("OnClick", function()
@@ -3729,7 +3732,7 @@ NS.AddPage({
 		end)
 		resetOrd:Hide()
 		local previewBox = CreateFrame("Frame", nil, what)
-		previewBox:SetPoint("TOPLEFT", 14, -118)
+		previewBox:SetPoint("TOPLEFT", 14, -170)
 		previewBox:SetPoint("RIGHT", what, "RIGHT", -14, 0)
 		previewBox:SetHeight(56)
 		UI.Box(previewBox, C.line, { 0.04, 0.038, 0.035, 0.9 })
@@ -3986,7 +3989,7 @@ NS.AddPage({
 				remEmpty:SetShown(#cands == 0)
 				local remH = math.max(96, -y + 6)
 				remWrap:SetHeight(remH)
-				what:SetHeight(118 + trayH + 12 + remH + 26)
+				what:SetHeight(170 + trayH + 12 + remH + 26)
 			end,
 		}
 	end,

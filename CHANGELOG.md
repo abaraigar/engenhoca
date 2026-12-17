@@ -7,6 +7,7 @@
 - Your frames: the golden damage trail of the target and focus (and any frame whose health the game hides) now behaves like yours: it holds while hits keep coming and only drains 0.35 s after the last one, instead of dropping right away.
 
 - Rotation: new "Next:" option for the queue: Lit (as before), Dimmed (the next abilities in gray, so the current one stands out) or Hide (only the current ability, no queue).
+- Rotation and Highlight bar: Horizontal and Vertical sliders in their options. The rotation queue and the highlight bar never sit on top of each other: when you drag one (or make it bigger) over the other, the other steps aside and goes back to its place when you move away.
 
 ## 1.0.24
 
