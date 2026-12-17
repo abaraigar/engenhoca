@@ -20,8 +20,6 @@ NS.DEFAULTS.orbs = {
 	lastTheme = "diablo",
 	lastPadTheme = "pad_ffxiv",
 	when = "always",     -- "always" | "combat"
-	portrait = "keep",   -- "keep" | "combat" | "hide" (retrato do jogador)
-	targetPortrait = "keep", -- "keep" | "combat" | "hide" (retrato do alvo)
 	replaceBar = true,   -- substitui a barra clássica larga de baixo pelo layout completo
 	hideEndCaps = true,  -- esconde os grifos/leões (quando replaceBar estiver desligado)
 	hideGameXP = false,  -- esconde a barra de XP padrão (quando replaceBar estiver desligado)
@@ -157,14 +155,6 @@ function OB.ThemePalette()
 	return THEME_PALETTES[ThemeKey()] or THEME_PALETTES.off
 end
 
-function OB.PortraitMode()
-	if not (NS.db and IsOn()) then return "keep" end
-	return D().portrait or "keep"
-end
-function OB.TargetPortraitMode()
-	if not (NS.db and IsOn()) then return "keep" end
-	return D().targetPortrait or "keep"
-end
 
 local function Short(n)
 	if n >= 1000000 then return string.format("%.1fM", n / 1000000) end
@@ -4688,67 +4678,14 @@ NS.AddPage({
 				for _, ch in ipairs(padRow2) do ch:SetShown(isPad) end
 			end,
 		}
-		LayoutPreview(card)
-
-		-- Cartão 2: Comportamento e detalhes
-		local beh = NS.CardAt(body, L.SEC_ORB_BEH, -182, 376)
-		local function ChipRow(parent, y, label, w, options, key)
-			UI.Label(parent, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
-			UI.Chips(parent, 118, y, w, options,
-				function() return D()[key] end,
-				function(v) D()[key] = v; Changed() end)
-		end
-		ChipRow(beh, -36, L.PB_WHEN, 128, {
-			{ "always", L.PB_WHEN_ALWAYS }, { "combat", L.PB_WHEN_COMBAT },
-		}, "when")
-		ChipRow(beh, -68, L.PB_PORTRAIT, 108, {
-			{ "keep", L.PB_P_KEEP }, { "combat", L.PB_P_COMBAT }, { "hide", L.PB_P_HIDE },
-		}, "portrait")
-		ChipRow(beh, -100, L.ORB_TGT_PORTRAIT, 108, {
-			{ "keep", L.PB_P_KEEP }, { "combat", L.PB_P_COMBAT }, { "hide", L.PB_P_HIDE },
-		}, "targetPortrait")
-		ChipRow(beh, -132, L.ORB_TEXT, 92, {
-			{ "both", L.PARTY_HP_BOTH }, { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "off", L.PB_POW_OFF },
-		}, "textMode")
-
-		UI.Check(beh, L.ORB_REPLACE,
-			function() return D().replaceBar ~= false end,
-			function(v) D().replaceBar = v; Changed() end,
-			L.ORB_REPLACE_D):SetPoint("TOPLEFT", 14, -166)
-
-		UI.Check(beh, L.ORB_TARGET,
-			function() return D().showTarget ~= false end,
-			function(v) D().showTarget = v; Changed() end,
-			L.ORB_TARGET_D):SetPoint("TOPLEFT", 14, -204)
-
-		local cbSwirl = UI.Check(beh, L.ORB_SWIRL,
-			function() return D().swirl ~= false end,
-			function(v) D().swirl = v; Changed() end,
-			L.ORB_SWIRL_D)
-		cbSwirl:SetPoint("TOPLEFT", 14, -242)
-
-		UI.Check(beh, L.ORB_COMBO,
-			function() return D().combo ~= false end,
-			function(v) D().combo = v; Changed() end,
-			L.ORB_COMBO_D):SetPoint("TOPLEFT", 14, -280)
-
-		local cbCaps = UI.Check(beh, L.ORB_HIDECAPS,
-			function() return D().hideEndCaps ~= false end,
-			function(v) D().hideEndCaps = v; Changed() end,
-			L.ORB_HIDECAPS_D)
-		cbCaps:SetPoint("TOPLEFT", 14, -318)
-
-		-- Cartão 3: Escala e ajuste fino de posição
-		local pos = NS.CardAt(body, L.SEC_PB_SIZE, -568, 196)
-		local spLbl = UI.Label(pos, L.ORB_SOULS_POS, "GameFontHighlightSmall", C.muted)
-		spLbl:SetPoint("TOPLEFT", 14, -44)
-		local spChips = UI.Chips(pos, 118, -36, 146, {
+		-- o jeito do Modelo escolhido (só nos que têm): fica junto da escolha do Modelo
+		local lyLbl = UI.Label(card, L.ORB_WINGS, "GameFontHighlightSmall", C.muted)
+		lyLbl:SetPoint("TOPLEFT", 14, -142)
+		local spChips = UI.Chips(card, 76, -134, 150, {
 			{ "topleft", L.ORB_SOULS_TL }, { "bottom", L.ORB_SOULS_BOT },
 		}, function() return D().soulsPos or "topleft" end, function(v) D().soulsPos = v; Changed() end)
-		-- Esfera dividida: o que vai na asa direita (mesmo lugar: só um dos dois aparece)
-		local swLbl = UI.Label(pos, L.ORB_WINGS, "GameFontHighlightSmall", C.muted)
-		swLbl:SetPoint("TOPLEFT", 14, -44)
-		local swChips = UI.Chips(pos, 118, -36, 124, {
+		-- Esfera dividida: o que vai na asa direita
+		local swChips = UI.Chips(card, 76, -134, 108, {
 			{ "info", L.ORB_WINGS_INFO }, { "below", L.ORB_WINGS_NONE }, { "bars", L.ORB_WINGS_BARS },
 		}, function() local v = D().splitWings or "info" if v == "none" then v = "below" end return v end, function(v) D().splitWings = v; Changed() end)
 		local swTips = { L.ORB_WINGS_INFO_D, L.ORB_WINGS_NONE_D, L.ORB_WINGS_BARS_D }
@@ -4764,28 +4701,75 @@ NS.AddPage({
 		end
 		UI.track[#UI.track + 1] = {
 			Update = function()
-				local isS = ThemeKey() == "souls"
-				spLbl:SetShown(isS)
+				local isS = ThemeKey() == "souls" and InputMode() ~= "pad"
+				local isSp = ThemeKey() == "split" and InputMode() ~= "pad"
+				lyLbl:SetShown(isS or isSp)
 				for _, ch in ipairs(spChips) do ch:SetShown(isS) end
-				local isSp = ThemeKey() == "split"
 				local a = (D().replaceBar == false) and 0.42 or 1
-				swLbl:SetShown(isSp)
 				for _, ch in ipairs(swChips) do ch:SetShown(isSp); ch:SetAlpha(a) end
 			end,
 		}
+		LayoutPreview(card)
+
+		-- Cartão 2: Comportamento e detalhes
+		-- (os antigos "Retrato" / "Retrato alvo" saíram: não faziam mais nada; os seus
+		-- quadros e os do alvo ficam em Seus quadros)
+		local beh = NS.CardAt(body, L.SEC_ORB_BEH, -182, 300)
+		local function ChipRow(parent, y, label, w, options, key)
+			UI.Label(parent, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
+			UI.Chips(parent, 118, y, w, options,
+				function() return D()[key] end,
+				function(v) D()[key] = v; Changed() end)
+		end
+		ChipRow(beh, -36, L.PB_WHEN, 128, {
+			{ "always", L.PB_WHEN_ALWAYS }, { "combat", L.PB_WHEN_COMBAT },
+		}, "when")
+		ChipRow(beh, -68, L.ORB_TEXT, 92, {
+			{ "both", L.PARTY_HP_BOTH }, { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "off", L.PB_POW_OFF },
+		}, "textMode")
+
+		UI.Check(beh, L.ORB_REPLACE,
+			function() return D().replaceBar ~= false end,
+			function(v) D().replaceBar = v; Changed() end,
+			L.ORB_REPLACE_D):SetPoint("TOPLEFT", 14, -102)
+		-- (depende da de cima: só vale com a barra do jogo; fica logo embaixo, recuada)
+		local cbCaps = UI.Check(beh, L.ORB_HIDECAPS,
+			function() return D().hideEndCaps ~= false end,
+			function(v) D().hideEndCaps = v; Changed() end,
+			L.ORB_HIDECAPS_D)
+		cbCaps:SetPoint("TOPLEFT", 36, -140)
+
+		UI.Check(beh, L.ORB_TARGET,
+			function() return D().showTarget ~= false end,
+			function(v) D().showTarget = v; Changed() end,
+			L.ORB_TARGET_D):SetPoint("TOPLEFT", 14, -178)
+
+		local cbSwirl = UI.Check(beh, L.ORB_SWIRL,
+			function() return D().swirl ~= false end,
+			function(v) D().swirl = v; Changed() end,
+			L.ORB_SWIRL_D)
+		cbSwirl:SetPoint("TOPLEFT", 14, -216)
+
+		UI.Check(beh, L.ORB_COMBO,
+			function() return D().combo ~= false end,
+			function(v) D().combo = v; Changed() end,
+			L.ORB_COMBO_D):SetPoint("TOPLEFT", 14, -254)
+
+		-- Cartão 3: Escala e ajuste fino de posição
+		local pos = NS.CardAt(body, L.SEC_PB_SIZE, -492, 158)
 
 		local sScale = UI.Slider(pos, L.ORB_SCALE, 70, 140, 2,
 			function() return tonumber(D().scale) or 100 end,
 			function(v) D().scale = v; Changed() end,
 			function(v) return v .. "%" end)
-		sScale:SetPoint("TOPLEFT", 14, -74)
+		sScale:SetPoint("TOPLEFT", 14, -36)
 		sScale:SetPoint("RIGHT", pos, "CENTER", -12, 0)
 
 		local sOrb = UI.Slider(pos, L.ORB_SPHERE_SCALE, 70, 160, 2,
 			function() return tonumber(D().orbScale) or 100 end,
 			function(v) D().orbScale = v; Changed() end,
 			function(v) return v .. "%" end)
-		sOrb:SetPoint("TOPLEFT", pos, "TOP", 12, -74)
+		sOrb:SetPoint("TOPLEFT", pos, "TOP", 12, -36)
 		sOrb:SetPoint("RIGHT", pos, "RIGHT", -14, 0)
 		UI.track[#UI.track + 1] = {
 			Update = function()
@@ -4804,18 +4788,18 @@ NS.AddPage({
 			function() return math.floor((tonumber(D().x) or 0) + 0.5) end,
 			function(v) D().x = v; Changed() end,
 			function(v) return v .. " px" end)
-		sX:SetPoint("TOPLEFT", 14, -120)
+		sX:SetPoint("TOPLEFT", 14, -82)
 		sX:SetPoint("RIGHT", pos, "CENTER", -12, 0)
 
 		local sY = UI.Slider(pos, L.PARTY_Y, -160, 400, 2,
 			function() return math.floor((tonumber(D().y) or 0) + 0.5) end,
 			function(v) D().y = v; Changed() end,
 			function(v) return v .. " px" end)
-		sY:SetPoint("TOPLEFT", pos, "TOP", 12, -120)
+		sY:SetPoint("TOPLEFT", pos, "TOP", 12, -82)
 		sY:SetPoint("RIGHT", pos, "RIGHT", -14, 0)
 
 		local reset = UI.Button(pos, 180, 24, L.PB_RESET)
-		reset:SetPoint("TOPLEFT", 14, -162)
+		reset:SetPoint("TOPLEFT", 14, -124)
 		reset:SetScript("OnClick", function()
 			local d = D()
 			local th = ThemeKey()

@@ -2,6 +2,7 @@
 
 ## Next
 
+- HUD Layouts page: removed "Portrait" and "Target portrait" (they no longer did anything); the Split orb "Layout" and the Souls position now sit right under the layout choice; "Hide the bar's gryphons" sits under "Replace the classic bar", which it depends on.
 - Your frames: a target with no real resource (mobs whose rage or energy is always empty) no longer shows an empty resource: on Orbs the small orb hides, and on Split orb the whole orb becomes health (same ring, without the middle bar).
 - Orbs: the target's orb no longer has a fast "swirl" inside when it is an enemy (the incoming heal layer kept pulsing because the game hides enemy heals); incoming heals now breathe slower.
 - Interrupts: two clear rows, "Interrupt with" (casts that can be interrupted) and "Stun with" (casts that cannot), each with the ability you pick among the ones you know (for example Pummel or Shield Bash, and Intercept or Intimidating Shout for Warriors), or "Don't alert".
