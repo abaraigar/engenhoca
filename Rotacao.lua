@@ -1070,6 +1070,18 @@ NS.AddPage({
 		local move = UI.Button(how, 150, 24, L.ROT_MOVE)
 		move:SetPoint("BOTTOMLEFT", 14, 12)
 		move:SetScript("OnClick", function() if NS.Movers and NS.Movers.Start then NS.Movers.Start() end end)
+		-- o botão único do próprio jogo (assistente de rotação): a única tecla que escolhe
+		-- sozinha em combate; segue a sugestão do jogo, não a sua lista
+		local one = UI.Button(how, 170, 24, L.ROT_ONE)
+		one:SetPoint("LEFT", move, "RIGHT", 10, 0)
+		one:SetScript("OnClick", function() NS.Slash.assist() end)
+		one:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(L.ROT_ONE, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.ROT_ONE_TT, 0.85, 0.85, 0.85, true)
+			GameTooltip:Show()
+		end)
+		one:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		Preview(how)
 
 		-- a rotação (ordem)
