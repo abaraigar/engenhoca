@@ -23,6 +23,7 @@ NS.DEFAULTS.rot = {
 	when = "combat",   -- "combat" = em combate | "target" = com alvo inimigo | "always"
 	noRes = "dim",     -- sem mana/fúria/energia: "dim" = mostra apagada | "skip" = pula
 	ahead = 3,         -- quantas próximas depois da da vez (2..4)
+	next = "on",       -- as próximas: "on" = acesas | "dim" = apagadas | "hide" = só a da vez
 	size = 48,         -- tamanho do ícone da vez
 	x = 0, y = -120,   -- centro da fila em relação ao centro da tela
 	lists = {},        -- [personagem#árvore] = { { id = spellID, cond = "always" }, ... }
@@ -495,13 +496,13 @@ do
 		return o
 	end
 
-	-- S = tamanho da da vez; n = quantas depois dela
-	function Lane.Layout(o, S, n)
+	-- S = tamanho da da vez; n = quantas depois dela (0 = só a da vez); dim = próximas apagadas
+	function Lane.Layout(o, S, n, dim)
 		S = math.max(20, math.min(96, math.floor(S + 0.5)))
-		n = math.max(1, math.min(4, n))
+		n = math.max(0, math.min(4, n))
 		local s2 = math.floor(S * 0.7 + 0.5)
 		local G = math.max(4, math.floor(S * 0.12 + 0.5))
-		o.S, o.s2, o.n, o.G = S, s2, n, G
+		o.S, o.s2, o.n, o.G, o.dim = S, s2, n, G, dim and true or false
 		local W = S + n * (s2 + G)
 		o.f:SetSize(W, S)
 		for i = 1, n + 1 do
@@ -536,6 +537,8 @@ do
 		o.line:ClearAllPoints()
 		o.line:SetPoint("TOPLEFT", o.track, "BOTTOMLEFT", 0, 0)
 		o.line:SetPoint("TOPRIGHT", o.track, "BOTTOMRIGHT", 0, 0)
+		o.track:SetShown(n > 0)
+		o.line:SetShown(n > 0)
 		o.glow:SetSize(S * 1.55, S * 1.55)
 		o.glow:ClearAllPoints()
 		o.glow:SetPoint("CENTER", o.slots[1], "CENTER", 0, 0)
@@ -561,8 +564,14 @@ do
 	-- list = { { id | tex, noRes, wait }, ... }; animate = a fila andou? desliza
 	function Lane.Apply(o, list, animate)
 		local n = o.n or 3
-		local adv = animate and o.shown[2] ~= nil and list[1] ~= nil
-			and (list[1].id or list[1].tex) == o.shown[2] and o.shown[1] ~= o.shown[2]
+		local adv
+		if n == 0 then
+			-- só a da vez: trocou de habilidade = a fila andou
+			adv = animate and o.shown[1] ~= nil and list[1] ~= nil and (list[1].id or list[1].tex) ~= o.shown[1]
+		else
+			adv = animate and o.shown[2] ~= nil and list[1] ~= nil
+				and (list[1].id or list[1].tex) == o.shown[2] and o.shown[1] ~= o.shown[2]
+		end
 		if adv and o.slots[1]:IsShown() then
 			o.ghost.icon:SetTexture(o.slots[1].icon:GetTexture())
 			o.ghost:Show()
@@ -585,8 +594,10 @@ do
 					end
 				end
 				s.res:SetShown(e.noRes and true or false)
-				s.icon:SetDesaturated(e.wait and true or false)
-				s:SetAlpha(e.wait and 0.6 or 1)
+				-- apagadas: as próximas em cinza, para a da vez chamar a atenção
+				local faint = o.dim and i > 1
+				s.icon:SetDesaturated((e.wait or faint) and true or false)
+				s:SetAlpha((e.wait and 0.6 or 1) * (faint and 0.45 or 1))
 				s:Show()
 			else
 				s:Hide()
@@ -624,7 +635,10 @@ local testUntil, testList, testStep = 0, nil, 0
 local dyn           -- eventos que só valem com a fila na tela
 local acc = 0
 
-local function Ahead() return math.max(2, math.min(4, tonumber(D().ahead) or 3)) end
+local function Ahead()
+	if D().next == "hide" then return 0 end
+	return math.max(2, math.min(4, tonumber(D().ahead) or 3))
+end
 local function Size() return math.max(28, math.min(96, tonumber(D().size) or 48)) end
 
 local function Place()
@@ -636,7 +650,7 @@ R.Place = Place
 
 local function Layout()
 	if not lane then return end
-	Lane.Layout(lane, Size(), Ahead())
+	Lane.Layout(lane, Size(), Ahead(), D().next == "dim")
 	Place()
 end
 R.Layout = Layout
@@ -914,7 +928,6 @@ local function Preview(card)
 	local p = UI.Preview(card)
 	local o = Lane.New(p, false)
 	o.f:SetPoint("TOP", p, "TOP", 0, -46)
-	Lane.Layout(o, 40, 3)
 	o.f:Show()
 	local now = UI.Label(p, L.ROT_PV_NOW, "GameFontHighlightSmall", C.gold)
 	now:SetPoint("TOP", o.slots[1], "BOTTOM", 0, -6)
@@ -924,8 +937,15 @@ local function Preview(card)
 	info:SetPoint("TOP", 0, -126)
 	info:SetWidth(NS.PREV_W - 16)
 	info:SetJustifyH("CENTER")
-	local t, k = 1.5, 0
+	local t, k, mode = 1.5, 0, nil
 	p:SetScript("OnUpdate", function(_, e)
+		-- segue a opção "Próximas" na hora
+		if D().next ~= mode then
+			mode = D().next
+			Lane.Layout(o, 40, mode == "hide" and 0 or 3, mode == "dim")
+			nxt:SetShown(mode ~= "hide")
+			t = 1.5
+		end
 		t = t + e
 		if t < 1.5 then return end
 		t = 0
@@ -959,10 +979,10 @@ NS.AddPage({
 		end)
 
 		-- como mostrar
-		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 226)
+		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 258)
 		local function ChipRow(y, label, w, options, key)
 			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
-			UI.Chips(how, 104, y, w, options,
+			return UI.Chips(how, 104, y, w, options,
 				function() return D()[key] end,
 				function(v)
 					D()[key] = v
@@ -971,7 +991,25 @@ NS.AddPage({
 		end
 		ChipRow(-36, L.ROT_WHEN, 104, { { "combat", L.ROT_W_COMBAT }, { "target", L.ROT_W_TARGET }, { "always", L.ROT_W_ALWAYS } }, "when")
 		ChipRow(-68, L.ROT_NORES, 160, { { "dim", L.ROT_NR_DIM }, { "skip", L.ROT_NR_SKIP } }, "noRes")
-		ChipRow(-100, L.ROT_AHEAD, 44, { { 2, "2" }, { 3, "3" }, { 4, "4" } }, "ahead")
+		local shows = ChipRow(-100, L.ROT_NEXT, 104, { { "on", L.ROT_NX_ON }, { "dim", L.ROT_NX_DIM }, { "hide", L.ROT_NX_HIDE } }, "next")
+		local tips = { L.ROT_NX_ON_D, L.ROT_NX_DIM_D, L.ROT_NX_HIDE_D }
+		for i, b in ipairs(shows) do
+			b:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(self.text:GetText(), 1, 0.82, 0.2)
+				GameTooltip:AddLine(tips[i], 0.8, 0.8, 0.8, true)
+				GameTooltip:Show()
+			end)
+			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		end
+		-- "só a da vez": quantas próximas não vale nada, fica apagado
+		for _, b in ipairs(ChipRow(-132, L.ROT_AHEAD, 44, { { 2, "2" }, { 3, "3" }, { 4, "4" } }, "ahead")) do
+			local up = b.Update
+			b.Update = function()
+				up()
+				b:SetAlpha(D().next == "hide" and 0.35 or 1)
+			end
+		end
 		local size = UI.Slider(how, L.ROT_SIZE, 28, 96, 2,
 			function() return Size() end,
 			function(v)
@@ -979,7 +1017,7 @@ NS.AddPage({
 				R.Changed()
 			end,
 			function(v) return v .. " px" end)
-		size:SetPoint("TOPLEFT", 14, -136)
+		size:SetPoint("TOPLEFT", 14, -168)
 		size:SetPoint("RIGHT", how, "RIGHT", NS.PREV_R, 0)
 		local move = UI.Button(how, 150, 24, L.ROT_MOVE)
 		move:SetPoint("BOTTOMLEFT", 14, 12)
@@ -987,7 +1025,7 @@ NS.AddPage({
 		Preview(how)
 
 		-- a rotação (ordem)
-		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -236, 200)
+		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -268, 200)
 		local hint = UI.Label(lc, L.ROT_LIST_HINT, "GameFontHighlightSmall", C.muted)
 		hint:SetPoint("TOPLEFT", 14, -34)
 		hint:SetPoint("RIGHT", lc, "RIGHT", -14, 0)
