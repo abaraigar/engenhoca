@@ -3103,7 +3103,7 @@ NS.Slash.esferas = function()
 		local l, b2, w, h = tg:GetRect()
 		return l * sc, b2 * sc, w * sc, h * sc
 	end)
-	if okR and tl and EnumerateFrames then
+	if okR and tl and EnumerateFrames then pcall(function()
 		local function Path(f)
 			local t = {}
 			local x = f
@@ -3119,7 +3119,9 @@ NS.Slash.esferas = function()
 		local found, n = {}, 0
 		local function Spins(obj)
 			if not (obj and obj.GetAnimationGroups) then return nil end
-			for _, ag in ipairs({ obj:GetAnimationGroups() }) do
+			local okG, groups = pcall(function() return { obj:GetAnimationGroups() } end)
+			if not okG then return nil end
+			for _, ag in ipairs(groups) do
 				local okP, playing = pcall(ag.IsPlaying, ag)
 				if okP and playing then
 					for _, an in ipairs({ ag:GetAnimations() }) do
@@ -3132,8 +3134,7 @@ NS.Slash.esferas = function()
 				end
 			end
 		end
-		local f = EnumerateFrames()
-		while f do
+		local function Check(f)
 			local okV, vis = pcall(f.IsVisible, f)
 			if okV and vis then
 				local okI, inside = pcall(function()
@@ -3145,7 +3146,10 @@ NS.Slash.esferas = function()
 				end)
 				if okI and inside then
 					local regs = { f }
-					if f.GetRegions then for _, r in ipairs({ f:GetRegions() }) do regs[#regs + 1] = r end end
+					if f.GetRegions then
+						local okRg, rr = pcall(function() return { f:GetRegions() } end)
+						if okRg then for _, r in ipairs(rr) do regs[#regs + 1] = r end end
+					end
 					for _, r in ipairs(regs) do
 						local okRV, rv = pcall(r.IsVisible, r)
 						local d = okRV and rv and Spins(r)
@@ -3156,13 +3160,20 @@ NS.Slash.esferas = function()
 					end
 				end
 			end
-			f = EnumerateFrames(f)
+		end
+		-- (quadros protegidos do jogo dão erro só de olhar: pula esses)
+		local okF, f = pcall(EnumerateFrames)
+		local guard = 0
+		while okF and f and guard < 200000 do
+			guard = guard + 1
+			pcall(Check, f)
+			okF, f = pcall(EnumerateFrames, f)
 		end
 		local list = {}
 		for k in pairs(found) do list[#list + 1] = k end
 		table.sort(list)
 		NS.Print("girando em cima do alvo (" .. n .. "): " .. (n > 0 and table.concat(list, ", ") or "nada"))
-	end
+	end) end
 	-- o desenho de dentro da esfera grande: área do redemoinho, cores, rastro e cura
 	local function N(v)
 		if IsSecret(v) then return "S" end
