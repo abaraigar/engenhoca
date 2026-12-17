@@ -39,6 +39,7 @@ NS.DEFAULTS.uf = {
 	auraSize = 100,  -- tamanho dos buffs/debuffs nos quadros (%): 80 | 100 | 125 | 150
 	auraTopMe = "buff", -- o que fica em cima da sua esfera ("buff" | "debuff"); o outro vai para a esquerda
 	auraTopTg = "buff", -- idem no alvo (e no foco); o outro vai para a direita
+	nameMe = false,  -- seu nome e nível em cima da sua esfera (como o do alvo); só nas esferas
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -1094,6 +1095,8 @@ local function AuraLayout(S)
 					local okC, _, cls = pcall(UnitClass, "player")
 					if okC and (cls == "ROGUE" or cls == "DRUID") then by = by + spec.comboLift end
 				end
+				-- com o seu nome em cima da esfera, os efeitos sobem por cima dele (como no alvo)
+				if spec.nameOpt and D().nameMe then by = by + 16 end
 			end
 			-- o que fica em cima (o outro vai para o lado de fora: você = esquerda; alvo / foco = direita)
 			local topKind = (isMe and D().auraTopMe or D().auraTopTg) == "debuff" and "debuff" or "buff"
@@ -1175,7 +1178,12 @@ local function BuildOrbs()
 	mpW:SetPoint("CENTER", hp, "BOTTOMRIGHT", -4, 12)
 	mpW:SetFrameLevel(oh:GetFrameLevel() + 10)
 	local om = FullOrb(mpW, 62, MEDIA .. "orb_ring", false)
+	local meName = hp.art:CreateFontString(nil, "OVERLAY")
+	meName:SetFont(FONT, 12, "OUTLINE")
+	meName:SetWidth(200)
+	meName:SetWordWrap(false)
 	S.me[#S.me + 1] = {
+		name = meName, nameOpt = { piece = hp, lift = 8 }, -- (opcional; sobe acima das bolinhas de combo)
 		hp = oh.bar, trail = oh.trailCh.bar, incMask = MEDIA .. "orb_mask", hpVal = oh.valText, hpPct = oh.pctText,
 		tintHp = function(r, g, b) k.TintChamber(oh.ch, r, g, b) end,
 		low = hp.halo.core, lowAG = hp.haloAG, orb = oh, orb2 = om,
@@ -1220,7 +1228,7 @@ local function BuildOrbs()
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", 0, -26) -- (abaixo da esferinha do recurso)
 	S.ringTg = BuildCastRing(tg, "target", 140, "right")
 	S.castMe, S.castTg = S.barMe, S.barTg
-	S.auras = { me = { piece = hp, bx = 0, by = 6, comboLift = 8 }, tg = { piece = tg, bx = 0, by = 22 } }
+	S.auras = { me = { piece = hp, bx = 0, by = 6, comboLift = 8, nameOpt = true }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function()
 		oh.Restyle(); om.Restyle(); ot.Restyle(); op.Restyle()
 		op.valText:Hide(); op.pctText:Hide()
@@ -1257,7 +1265,12 @@ local function BuildSplit()
 	me.halo = Halo(me.art, 136, { 1, 0.1, 0.08 })
 	me.haloAG = Pulse(me.halo, 0.35, 1, 0.45)
 	local o = SplitOrb(me.art, 136)
+	local meName = me.art:CreateFontString(nil, "OVERLAY")
+	meName:SetFont(FONT, 12, "OUTLINE")
+	meName:SetWidth(200)
+	meName:SetWordWrap(false)
 	S.me[#S.me + 1] = {
+		name = meName, nameOpt = { piece = me, lift = 16 },
 		hp = o.hpCh.bar, trail = o.trailCh.bar, incMask = MEDIA .. "orb_mask_left", hpVal = o.hpVal, hpPct = o.hpPct,
 		tintHp = function(r, g, b) k.TintChamber(o.hpCh, r, g, b) end,
 		pow = o.powCh.bar, powVal = o.powVal, powPct = o.powPct,
@@ -1292,7 +1305,7 @@ local function BuildSplit()
 	S.barTg:SetPoint("TOP", tg, "BOTTOM", -9, -10)
 	S.ringTg = BuildCastRing(tg, "target", 128, "left", true)
 	S.castMe, S.castTg = S.barMe, S.barTg
-	S.auras = { me = { piece = me, bx = 0, by = 6, comboLift = 16 }, tg = { piece = tg, bx = 0, by = 22 } }
+	S.auras = { me = { piece = me, bx = 0, by = 6, comboLift = 16, nameOpt = true }, tg = { piece = tg, bx = 0, by = 22 } }
 	S.Restyle = function() o.Restyle(); ot.Restyle(); ot.comboF:Hide() end
 	S.hpColor = function() return k.RED[1], k.RED[2], k.RED[3] end
 	S.tgColor = S.hpColor -- (esfera: vida sempre vermelha, a sua e a do alvo)
@@ -1801,7 +1814,19 @@ local function UpdateInfo(unit)
 			if w.orb2 then tint(w.orb2) end
 		end
 		if w.name then
-			if unit == "player" then SafeText(w.name, UnitName("player") or "") else PaintName(w.name, unit) end
+			if w.nameOpt then
+				-- o seu nome e nível em cima da esfera (opcional), acima das bolinhas de combo
+				local on = D().nameMe == true
+				w.name:SetShown(on)
+				if on then
+					local y = 4
+					local okC, _, cls = pcall(UnitClass, "player")
+					if okC and (cls == "ROGUE" or cls == "DRUID") then y = y + w.nameOpt.lift end
+					w.name:ClearAllPoints()
+					w.name:SetPoint("BOTTOM", w.nameOpt.piece, "TOP", 0, y)
+					PaintName(w.name, "player")
+				end
+			elseif unit == "player" then SafeText(w.name, UnitName("player") or "") else PaintName(w.name, unit) end
 		end
 		if w.ring then
 			if unit == "player" then
@@ -2885,6 +2910,7 @@ function UF.BuildCard(body)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
 	local rASz = ChipRow(L.UF_AUSIZE, "auraSize", { { 80, "80%" }, { 100, "100%" }, { 125, "125%" }, { 150, "150%" } }, L.UF_AUSIZE_TT)
 	local rTopMe = ChipRow(L.UF_TOPME, "auraTopMe", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPME_TT)
+	local rName = ChipRow(L.UF_NAMEME, "nameMe", { { true, L.UF_NM_ON }, { false, L.UF_NM_OFF } }, L.UF_NAMEME_TT)
 	local rTopTg = ChipRow(L.UF_TOPTG, "auraTopTg", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPTG_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
@@ -2980,6 +3006,12 @@ function UF.BuildCard(body)
 			rTopMe:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rTopMe.Paint(D().auraTopMe == "debuff" and "debuff" or "buff")
 			if meOn then y = y - 28 end
+			-- seu nome em cima da esfera: só nos estilos de esfera (no Gibi o nome já fica no quadro)
+			rName:SetShown(orb)
+			rName:ClearAllPoints()
+			rName:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rName.Paint(D().nameMe == true)
+			if orb then y = y - 28 end
 			rTopTg:SetShown(not game)
 			rTopTg:ClearAllPoints()
 			rTopTg:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
