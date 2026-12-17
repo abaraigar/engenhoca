@@ -1,10 +1,10 @@
 # Engenhoca
 
-## Next
+## 1.0.25
 
 - HUD Layouts page: removed "Portrait" and "Target portrait" (they no longer did anything); the Split orb "Layout" and the Souls position now sit right under the layout choice; "Hide the bar's gryphons" sits under "Replace the classic bar", which it depends on.
 - Your frames: a target with no real resource (mobs whose rage or energy is always empty) no longer shows an empty resource: on Orbs the small orb hides, and on Split orb the whole orb becomes health (same ring, without the middle bar).
-- Orbs: the target's orb no longer has a fast "swirl" inside when it is an enemy (the incoming heal layer kept pulsing because the game hides enemy heals); incoming heals now breathe slower.
+- Orbs: the incoming heal layer no longer pulses on enemy targets (the game hides their heals, so it kept pulsing); on you and allies it breathes slower. New /eng esferas lists what is animating on your orb and the target's.
 - Interrupts: two clear rows, "Interrupt with" (casts that can be interrupted) and "Stun with" (casts that cannot), each with the ability you pick among the ones you know (for example Pummel or Shield Bash, and Intercept or Intimidating Shout for Warriors), or "Don't alert".
 - Rotation: each ability's resource button now has "Only with resource" (it only shows when you can use it); "Only with X%" also hides it below that, instead of dimming.
 - Rotation: "Game's single button" only shows when the game allows its rotation assistant (Forever's server can keep it off); it now says on screen what happened and, if the game does not let it pick up the button, tells you where to find it in the spellbook.
@@ -13,7 +13,6 @@
 - Orbs and HUD layouts: the combo point dots only show for Rogues and Druids in Cat Form (Warriors and other classes had empty dots above the orb).
 - Your frames (Orbs, Split orb): for Rogues and Druids your buffs sit a bit higher, so they never cover the combo point dots.
 - Your frames: the golden damage trail of the target and focus (and any frame whose health the game hides) now behaves like yours: it holds while hits keep coming and only drains 0.35 s after the last one, instead of dropping right away.
-
 - Rotation: new "Next:" option for the queue: Lit (as before), Dimmed (the next abilities in gray, so the current one stands out) or Hide (only the current ability, no queue).
 - Rotation and Highlight bar: Horizontal and Vertical sliders in their options. The rotation queue and the highlight bar never sit on top of each other: when you drag one (or make it bigger) over the other, the other steps aside and goes back to its place when you move away.
 - Rotation: new condition "Priority (as soon as ready)": the ability jumps ahead of all others when ready, and with 2 s left it already shows as the next one with its cooldown running.
@@ -22,7 +21,7 @@
 - New /eng assist: checks whether the game's own rotation assistant (single button) works for your class and, if it does, puts it on your cursor to drop on a bar.
 - Your frames: new "Above you" and "Above target" options: choose whether buffs or debuffs sit above each orb; the other goes to the outer side (left for you, right for the target and focus).
 - New "Profile" page: copy all your options as a text (to another computer, account or a friend), paste one to import it, or reset everything to default. What Engenhoca learned (auction prices, history, word notebook, recipes) is kept.
-- Rotation: each ability can have a minimum resource (20% to 80%; below it, it counts as "no resource"), and a new condition "Only with the ones above on cooldown" for fillers.
+- Rotation: new condition "Only with the ones above on cooldown" for fillers.
 - Rotation: new "Out of range" option, like "No resource": show the ability in red (as before) or skip to the next one while the target is out of its range.
 
 ## 1.0.24
