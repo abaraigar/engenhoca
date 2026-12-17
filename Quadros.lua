@@ -3096,4 +3096,35 @@ NS.Slash.esferas = function()
 		local okS, sc = pcall(function() return p:GetEffectiveScale() end)
 		NS.Print(string.format("%s (escala %.2f): %s", side[1], okS and sc or 0, #list > 0 and table.concat(list, ", ") or "nada animando"))
 	end
+	-- o desenho de dentro da esfera grande: área do redemoinho, cores, rastro e cura
+	local function N(v)
+		if IsSecret(v) then return "S" end
+		if type(v) == "number" then return string.format("%.2f", v) end
+		return tostring(v)
+	end
+	local function Box(f)
+		if not f then return "-" end
+		local okW, w = pcall(f.GetWidth, f)
+		local okH, h = pcall(f.GetHeight, f)
+		local vis = f.IsVisible and f:IsVisible() and "v" or "x"
+		local okA, a = pcall(f.GetAlpha, f)
+		return N(okW and w) .. "x" .. N(okH and h) .. vis .. " a" .. N(okA and a)
+	end
+	for _, side in ipairs({ { "você", S.me }, { "alvo", S.tg } }) do
+		local w = side[2] and side[2][1]
+		local o = w and w.orb
+		local ch = o and (o.ch or o.hpCh)
+		if ch then
+			local r, g, b = ch.sw1:GetVertexColor()
+			local okV, v = pcall(ch.bar.GetValue, ch.bar)
+			local okR, lo, hi = pcall(ch.bar.GetMinMaxValues, ch.bar)
+			local tex = ch.bar:GetStatusBarTexture()
+			local tr = o.trailCh
+			local tv = tr and select(2, pcall(tr.bar.GetValue, tr.bar))
+			local inc = ch.bar.engInc
+			NS.Print(string.format("%s líquido: valor %s/%s, fundo %s, redemoinho %s (área %s) cor %s %s %s; rastro %s valor %s; cura %s",
+				side[1], N(okV and v), N(okR and hi), Box(tex), Box(ch.sw1), Box(ch.clip), N(r), N(g), N(b),
+				tr and Box(tr.bar) or "-", N(tv), inc and Box(inc.all) or "-"))
+		end
+	end
 end
