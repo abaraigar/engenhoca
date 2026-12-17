@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.30
+
+- HUD: the row of effects above your sphere now starts on the side nearest the middle of the screen and grows outward: yours to the left, your target's to the right. Weapon enchants stay next to where your buffs start.
+- Chat: weapon and defense skill-ups, which rise during fights, now pop up when the fight ends (the last one of each skill), instead of never showing with the chat closed.
+- Numbers (Animated): new option *When you miss*. Your misses on the target (Miss, Dodge, Parry, Resist...) now show up from the target, in purple; before they never showed in WoW Forever. In a group, only the ones that match your own swings and abilities.
+- HUD: the effects beside your sphere and your target's now keep a small gap from the ring instead of touching it.
+- Rotation: fixed icons that sometimes turned black, or invisible with only the glow around them, in combat. The global cooldown after each cast no longer counts as a cooldown even when the game hides it, and an icon on cooldown now hides whole (frame and glow together).
+
 ## 1.0.29
 
 - Rotation: "Only with ≥X%" now works in combat. The game hides your resource number there, so the icon keeps its place and the game itself only shows it once you reach the minimum (before, it acted like "Only with resource").

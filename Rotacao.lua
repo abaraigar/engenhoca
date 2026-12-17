@@ -286,25 +286,46 @@ R.BelowMin = BelowMin
 
 -- recarga escondida (combate) e o nosso relógio não sabe: o próprio jogo apaga o
 -- ícone enquanto ela estiver em recarga (a recarga global de 1,5 s não conta)
-function R.CdGate(s, e)
-	local parts = { s.icon, s.res, s.cd, s.key }
-	local function Show() s.cdZero = nil; for _, p in ipairs(parts) do pcall(p.SetAlpha, p, 1) end end
-	if not (e and e.cdGate and e.id and C_Spell and C_Spell.GetSpellCooldownDuration) then Show() return nil end
+function R.CdGate(s, e, top)
+	top = top or 1
+	-- apaga o botão inteiro (fundo preto junto); se o recurso mínimo já usa o botão
+	-- inteiro, apaga as partes de dentro
+	local inner = { s.icon, s.res, s.cd, s.key, s.edgeTex }
+	local whole = not (e and e.gate)
+	local function Reset() for _, p in ipairs(inner) do if p then pcall(p.SetAlpha, p, 1) end end end
+	if not (e and e.cdGate and e.id and C_Spell and C_Spell.GetSpellCooldownDuration) then
+		s.cdZero = nil
+		Reset()
+		return nil
+	end
+	-- recarga global: o jogo diz; se ele esconder, a nossa conta (1,6 s depois de você lançar algo)
 	local okC, info = pcall(C_Spell.GetSpellCooldown, e.id)
-	if okC and type(info) == "table" and not IsSecret(info.isOnGCD) and info.isOnGCD then
+	local g = okC and type(info) == "table" and info.isOnGCD or nil
+	if g == nil or IsSecret(g) then g = GetTime() < (R.gcdUntil or 0) end
+	if g then
 		-- só a recarga global: fica como estava (trocou de habilidade: aparece)
-		if s.cdGateId ~= e.id then Show() end
+		if s.cdGateId ~= e.id then s.cdZero = nil; Reset() end
 		s.cdGateId = e.id
+		if whole and s.cdZero ~= nil and not pcall(s.SetAlphaFromBoolean, s, s.cdZero, top, 0) then s:SetAlpha(top) end
 		return nil
 	end
 	s.cdGateId = e.id
 	local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, e.id)
 	local okZ, zero = false, nil
 	if okD and dur then okZ, zero = pcall(dur.IsZero, dur) end
-	if not okZ then Show() return nil end
+	if not okZ then
+		s.cdZero = nil
+		Reset()
+		return nil
+	end
 	s.cdZero = zero
-	for _, p in ipairs(parts) do
-		if not pcall(p.SetAlphaFromBoolean, p, zero, 1, 0) then pcall(p.SetAlpha, p, 1) end
+	if whole then
+		Reset()
+		if not pcall(s.SetAlphaFromBoolean, s, zero, top, 0) then s:SetAlpha(top) end
+	else
+		for _, p in ipairs(inner) do
+			if p and not pcall(p.SetAlphaFromBoolean, p, zero, 1, 0) then pcall(p.SetAlpha, p, 1) end
+		end
 	end
 	return zero
 end
@@ -925,7 +946,7 @@ do
 					local a = R.GateAlpha(e.gate, faint and 0.45 or 1)
 					if a ~= nil then pcall(s.SetAlpha, s, a) end
 				end
-				R.CdGate(s, e)
+				R.CdGate(s, e, (e.wait and 0.6 or 1) * (faint and 0.45 or 1))
 				s:Show()
 			else
 				s:Hide()
@@ -939,11 +960,7 @@ do
 			-- a da vez com a recarga escondida: o brilho some junto com o ícone
 			-- (na recarga global fica como estava)
 			local zero = list[1] and list[1].cdGate and o.slots[1].cdZero
-			if zero ~= nil then
-				if not pcall(o.glow.SetAlphaFromBoolean, o.glow, zero, 1, 0) then o.glow:SetAlpha(1) end
-			elseif not (list[1] and list[1].cdGate) then
-				o.glow:SetAlpha(1)
-			end
+			if zero == nil or not pcall(o.glow.SetAlphaFromBoolean, o.glow, zero, 1, 0) then o.glow:SetAlpha(1) end
 		end
 	end
 
@@ -1117,6 +1134,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		return
 	end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		if a1 == "player" then R.gcdUntil = GetTime() + 1.6 end
 		if a1 == "player" and D().enabled then OnCast(a3) end
 		-- usou o Subjugar: a janela da esquiva acabou
 		if a1 == "player" and not IsSecret(a3) and R.IsOverpower(SpellName(a3)) then R.dodgeUntil = 0 end

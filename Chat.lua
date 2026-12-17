@@ -849,10 +849,33 @@ local function Allowed(info)
 	return true
 end
 
+-- subiu perícia em combate (armas, defesa: sobem batendo): guarda e mostra quando a
+-- luta acabar, a última de cada uma ("Machados 120" e "Machados 121" -> só a 121)
+CH.skillQ = {}
+function CH.QueueSkill(text)
+	local key = text:gsub("%d+", "#")
+	for i, e in ipairs(CH.skillQ) do
+		if e.key == key then table.remove(CH.skillQ, i) break end
+	end
+	CH.skillQ[#CH.skillQ + 1] = { key = key, text = text }
+end
+function CH.FlushSkills()
+	local q = CH.skillQ
+	CH.skillQ = {}
+	if open or #q == 0 then return end
+	local ct = ChatTypeInfo and ChatTypeInfo.SKILL
+	for _, e in ipairs(q) do PeekLine(e.text, ct and ct.r, ct and ct.g, ct and ct.b, 8) end
+end
+
 function CH.OnMessage(event, msg, sender, guid)
 	local info = EVENTS[event]
 	if not info or (info[1] ~= "skill" and IsMe(sender)) then return end
 	if open then return end -- aberto: o próprio chat já mostra
+	if info[1] == "skill" and D().peekSkill ~= false and D().combat ~= "all" and InCombat() then
+		local text = Format(info, msg, sender, guid)
+		if text then CH.QueueSkill(text) end
+		return
+	end
 	if info[3] then
 		unread = unread + 1
 		if info[1] == "whisper" then unreadWhisper = unreadWhisper + 1 end
@@ -1751,6 +1774,10 @@ ev:SetScript("OnEvent", function(_, event, msg, sender, a3, a4, a5, a6, a7, a8, 
 		open = nil -- reaplica (telas de carregamento mexem no chat)
 		return
 	end
+	if event == "PLAYER_REGEN_ENABLED" then
+		pcall(CH.FlushSkills)
+		return
+	end
 	pcall(CH.OnMessage, event, msg, sender, guid)
 end)
 
@@ -1762,6 +1789,7 @@ local function Enable()
 	CreatePeek()
 	for e in pairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
 	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_ENABLED")
 	CH.HookShortChannels()
 	open, frameCount = nil, 0
 	driver:Show()

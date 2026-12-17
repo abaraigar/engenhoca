@@ -242,6 +242,7 @@ local SCHOOL = {
 	[1] = { 1, 1, 1 }, [2] = { 1, 0.9, 0.5 }, [4] = { 1, 0.5, 0.15 }, [8] = { 0.45, 1, 0.35 },
 	[16] = { 0.5, 0.85, 1 }, [32] = { 0.7, 0.5, 1 }, [64] = { 1, 0.55, 1 },
 }
+CT.MISS_COL = { 0.75, 0.45, 1 }
 local A = { pool = {}, live = {}, n = 0, src = nil, logHits = 0, ucHits = 0, logSecret = 0 }
 CT.A = A
 local MAXLIVE = 24
@@ -415,7 +416,8 @@ function CT.Spawn(amount, kind, crit, school, icon, other, self, ox, oy)
 	if kind == "state" then col = type(school) == "table" and school or { 1, 1, 1 }
 	elseif kind == "hurt" then col = { 1, 0.25, 0.2 }
 	elseif kind == "heal" then col = { 0.35, 1, 0.35 }
-	elseif kind == "miss" then col = { 0.75, 0.75, 0.75 }
+	-- seu erro no alvo (Errou, Esquiva, Aparo...): roxo, para não sumir no meio do dano
+	elseif kind == "miss" then col = self and { 0.75, 0.75, 0.75 } or CT.MISS_COL
 	else col = (Plain(school) and SCHOOL[school]) or SCHOOL[1] end
 	if crit and kind ~= "heal" and kind ~= "hurt" and kind ~= "state" then col = { 1, 0.85, 0.25 } end
 	-- de outro jogador: cinza (não confunde com os seus)
@@ -530,7 +532,7 @@ function CT.OnLog(...)
 		A.logHits = A.logHits + 1
 		CT.Spawn(amt, "heal", Plain(t[18]) == true, nil, SpellIcon(t[12]), nil, nil, ox, oy)
 	elseif sub == "SWING_MISSED" or sub == "SPELL_MISSED" or sub == "RANGE_MISSED" then
-		if not CT.Shows("dmg") then return end
+		if not CT.Shows("miss") then return end
 		local miss = Plain(sub == "SWING_MISSED" and t[12] or t[15])
 		local txt = miss and rawget(_G, miss) or rawget(_G, "MISS") or "Miss"
 		CT.Spawn(txt, "miss", false, nil, sub ~= "SWING_MISSED" and SpellIcon(t[12]) or nil)
@@ -682,7 +684,16 @@ function CT.Flush()
 		local w = A.wait[i]
 		if now - w.t >= WAIT - 0.01 then
 			table.remove(A.wait, i)
-			if w.heal then
+			if w.miss then
+				-- erro: só se bate com um golpe ou habilidade sua (os dos outros somem)
+				if TakeMark(w.t, false) then
+					A.missShown = (A.missShown or 0) + 1
+					CT.Spawn(w.miss, "miss", false, nil, nil)
+				elseif D().others then
+					-- de outro jogador: menor e cinza, como os números dele
+					CT.Spawn(w.miss, "miss", false, nil, nil, true)
+				end
+			elseif w.heal then
 				if TakeMark(w.t, true) then
 					A.ucMine = A.ucMine + 1
 					CT.Spawn(w.amount, "heal", w.crit, nil, nil, nil, nil, w.x, w.y)
@@ -772,6 +783,19 @@ function CT.OnUnitCombat(unit, action, flag, amount, school)
 		CT.OnUnitHeal(unit, not IsSecret(flag) and flag == "CRITICAL", amount)
 		return
 	end
+	-- errou / o alvo esquivou, aparou, resistiu... (sem o registro de combate)
+	if unit == "target" and SELF_MISS[action] and action ~= "REFLECT" and CT.Shows("miss") then
+		local txt = rawget(_G, action) or action
+		A.missSeen = (A.missSeen or 0) + 1
+		if not InGroup() and not TargetIsOthers() then
+			A.missShown = (A.missShown or 0) + 1
+			CT.Spawn(txt, "miss", false, nil, nil)
+			return
+		end
+		A.wait[#A.wait + 1] = { t = Now(), miss = txt }
+		if C_Timer and C_Timer.After then C_Timer.After(WAIT, CT.Flush) else CT.Flush() end
+		return
+	end
 	if unit ~= "target" or action ~= "WOUND" or not CT.Shows("dmg") then return end
 	A.ucHits = A.ucHits + 1
 	A.src = A.src or "unit"
@@ -804,6 +828,13 @@ do
 			if CT.Anim() then pcall(DispatchLog) end
 		elseif event == "UNIT_COMBAT" then
 			local u = (...)
+			-- (para o /engenhoca numeros: os últimos avisos do alvo, como o jogo mandou)
+			if not IsSecret(u) and u == "target" then
+				local act = select(2, ...)
+				A.ucLast = A.ucLast or {}
+				table.insert(A.ucLast, 1, IsSecret(act) and "secreto" or tostring(act))
+				A.ucLast[9] = nil
+			end
 			if not IsSecret(u) and u == "player" then pcall(CT.OnSelfCombat, select(2, ...)) end
 			if CT.Anim() then pcall(CT.OnUnitCombat, ...) end
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
@@ -834,6 +865,9 @@ NS.Slash.numeros = function()
 	NS.Print(L.CT_TAB .. ":")
 	print(string.format("   animados: %s | registro de combate: %s (%d números, %d secretos) | dano no alvo: %s (%d; seus %d, dos outros %d)",
 		tostring(CT.Anim()), tostring(A.logOk), A.logHits, A.logSecret, tostring(A.ucOk), A.ucHits, A.ucMine, A.ucOther))
+	print("   últimos avisos do alvo (o mais novo primeiro): " .. (A.ucLast and #A.ucLast > 0 and table.concat(A.ucLast, ", ") or "nenhum")
+		.. " | erros: " .. (CT.Shows("miss") and "ligado" or "desligado")
+		.. string.format(" (vistos %d, mostrados %d) | em grupo: %s", A.missSeen or 0, A.missShown or 0, tostring(InGroup())))
 end
 
 ------------------------------------------------------------------------
@@ -849,7 +883,7 @@ local function TargetPreview(card)
 	bar:SetPoint("TOP", name, "BOTTOM", 0, -3)
 	UI.Box(bar, { 0, 0, 0, 1 }, { 0.75, 0.10, 0.10, 1 })
 	local nums = {}
-	for i = 1, 3 do
+	for i = 1, 4 do
 		local fs = p:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 		fs:Hide()
 		nums[i] = fs
@@ -861,6 +895,8 @@ local function TargetPreview(card)
 		{ cvar = "floatingCombatTextCombatDamage", key = "dmg", text = "1.234", col = { 1, 1, 1 } },
 		{ cvar = "floatingCombatTextCombatHealing", key = "heal", text = "+856", col = { 0.3, 1, 0.3 } },
 		{ cvar = "floatingCombatTextCombatLogPeriodicSpells", key = "dot", text = "312", col = { 1, 0.9, 0.3 } },
+		-- seu erro (no estilo do jogo vem junto com o dano)
+		{ cvar = "floatingCombatTextCombatDamage", key = "miss", text = rawget(_G, "DODGE") or "Esquiva", col = CT.MISS_COL },
 	}
 	local t, side = 0, 1
 	p:SetScript("OnUpdate", function(_, e)
@@ -875,8 +911,8 @@ local function TargetPreview(card)
 			local on
 			if anim then on = CT.Shows(k.key) else on = On(k.cvar) end
 			any = any or on
-			-- cada um sai num momento (a cada 0,6 s, um ciclo de 1,8 s)
-			local age = (t - (i - 1) * 0.6) % 1.8
+			-- cada um sai num momento (a cada 0,6 s, um ciclo de 0,6 s por número)
+			local age = (t - (i - 1) * 0.6) % (#kinds * 0.6)
 			fs:SetShown(on and age < 1.2)
 			if on then
 				SafeFont(fs, path, math.max(8, 15 * scale), anim and "THICKOUTLINE" or "OUTLINE")
@@ -972,7 +1008,7 @@ NS.AddPage({
 	icon = "Interface\\Icons\\Ability_Warrior_Rampage", desc = L.CT_DESC,
 	build = function(body)
 		-- 1) números sobre o alvo
-		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 392)
+		local c1 = NS.CardAt(body, L.CT_SEC_TARGET, 0, 416)
 		-- quem desenha: o jogo (as opções dele) ou a Engenhoca (números animados nossos)
 		local wl = UI.TipLabel(c1, L.CT_WHO, L.CT_WHO_TT)
 		wl:SetPoint("TOPLEFT", 14, -44)
@@ -998,6 +1034,16 @@ NS.AddPage({
 			ck:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
 			y = y - 24
 			end
+			-- seus erros no alvo (Errou, Esquiva, Aparo...): só no estilo Animado (no do jogo
+			-- vêm junto com o dano)
+			local miss = UI.Check(c1, L.CT_MISS, function() return CT.Anim() and CT.Shows("miss") end, function(v)
+				if not CT.Anim() then return end
+				CT.SetShows("miss", v)
+				NS.Refresh()
+			end)
+			miss:SetPoint("TOPLEFT", 14, y)
+			miss:SetPoint("RIGHT", c1, "RIGHT", NS.PREV_R, 0)
+			y = y - 24
 			-- números dos outros (só no estilo Animado; no do jogo só aparecem os seus)
 			local oth = UI.Check(c1, L.CT_OTHERS, function() return CT.Anim() and D().others == true end, function(v)
 				if not CT.Anim() then return end
@@ -1010,6 +1056,7 @@ NS.AddPage({
 				Update = function()
 					local anim = CT.Anim()
 					oth:SetAlpha(anim and 1 or 0.45)
+					miss:SetAlpha(anim and 1 or 0.45)
 					if oth.desc then oth.desc:SetText(anim and L.CT_OTHERS_DESC or L.CT_OTHERS_GAME) end
 				end,
 			}
@@ -1068,7 +1115,7 @@ NS.AddPage({
 		TargetPreview(c1)
 
 		-- 2) texto no meio da tela (sobre você)
-		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -402, 270)
+		local c2 = NS.CardAt(body, L.CT_SEC_SELF, -426, 270)
 		-- estilo: o texto do jogo ou o nosso animado (mesmo motor, letra e tamanho de cima)
 		local sl = UI.TipLabel(c2, L.CT_WHO, L.CT_SELF_WHO_TT)
 		sl:SetPoint("TOPLEFT", 14, -44)

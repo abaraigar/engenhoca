@@ -721,6 +721,7 @@ end
 -- (AuraContainer), que vale em combate mesmo com valores secretos.
 -- Alvo: buffs em cima, debuffs do lado de fora (à direita). Os seus, com
 -- "No quadro": buffs em cima, debuffs à esquerda. Montados fora de combate.
+-- A fileira de cima começa do lado do meio da tela e cresce para fora.
 ------------------------------------------------------------------------
 local AU = { buff = { px = 22, n = 12, line = 10 }, debuff = { px = 28, n = 8, line = 4 } }
 local function MyAuras() return NS.db ~= nil and D().auras == "frame" end
@@ -955,7 +956,7 @@ do
 				b:SetShown(exp ~= nil)
 				if exp then
 					b:ClearAllPoints()
-					b:SetPoint("RIGHT", row, "RIGHT", -x, 0)
+					if row.fromLeft then b:SetPoint("LEFT", row, "LEFT", x, 0) else b:SetPoint("RIGHT", row, "RIGHT", -x, 0) end
 					x = x + row.px + 3
 				end
 			end
@@ -1022,9 +1023,16 @@ do
 		if not row.on then row:Hide() return end
 		row:SetScale(f[8])
 		row:ClearAllPoints()
-		if f[1] == "TOPRIGHT" then
+		row.fromLeft = nil
+		if f[1] == "TOPRIGHT" and f[3] == "LEFT" then
 			-- buffs ao lado (à esquerda da esfera): a arma fica logo acima da coluna deles
 			row:SetPoint("BOTTOMRIGHT", f[2], f[3], f[4], f[5] + 4)
+		elseif f[1]:find("RIGHT") then
+			-- buffs crescendo para a esquerda: a arma fica à direita de onde eles começam
+			-- (mão principal mais perto deles)
+			row.fromLeft = true
+			local pt = f[1]:gsub("RIGHT", "LEFT")
+			row:SetPoint(pt, f[2], f[3], f[4] + 4, f[5])
 		else
 			local pt = f[1]:gsub("LEFT", "RIGHT")
 			row:SetPoint(pt, f[2], f[3], f[4] - 4, f[5])
@@ -1084,8 +1092,9 @@ local function AuraLayout(S)
 				local sc = row * ratio / px
 				local line = math.max(1, math.floor(hw * ratio / ((px + 3) * sc)))
 				local top = kind == "buff"
-				local pt = (top and "TOP" or "BOTTOM") .. (isMe and "LEFT" or "RIGHT")
-				Flow(box[kind], pt, hole, pt, 0, 0, isMe and "Right" or "Left", top and "Down" or "Up", line, sc)
+				-- começam perto do meio da tela e crescem para fora (você: esquerda; alvo: direita)
+				local pt = (top and "TOP" or "BOTTOM") .. (isMe and "RIGHT" or "LEFT")
+				Flow(box[kind], pt, hole, pt, 0, 0, isMe and "Left" or "Right", top and "Down" or "Up", line, sc)
 			end
 		else
 			local p = spec.piece
@@ -1109,17 +1118,19 @@ local function AuraLayout(S)
 			local topLine = (ln and ln.buff or AU.buff.line) * (topKind == "buff" and 1 or AU.buff.px / AU.debuff.px)
 			local sideLine = (ln and ln.debuff or AU.debuff.line) * (sideKind == "debuff" and 1 or AU.debuff.px / AU.buff.px)
 			topLine, sideLine = math.max(1, math.floor(topLine)), math.max(1, math.floor(sideLine))
-			-- o do lado: colado na borda redonda, começando um pouco acima do meio (no canto do
+			-- o do lado: perto da borda redonda (com um respiro de 5), começando um pouco acima do meio (no canto do
 			-- quadrado ficava solto no ar, longe da esfera); desce pela borda, onde ela é mais larga
 			local sh = p.GetHeight and tonumber(p:GetHeight()) or 0
 			if not sh or sh <= 0 then sh = 124 end
 			local sy = math.floor(sh * 0.25 + 0.5)
+			-- a fileira de cima começa do lado do meio da tela e cresce para fora
+			-- (a sua para a esquerda, a do alvo para a direita)
 			if isMe then
-				Flow(box[topKind], "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", topLine, ak)
-				Flow(box[sideKind], "TOPRIGHT", p, "LEFT", 2, sy, "Left", "Down", sideLine, ak)
-			else
 				Flow(box[topKind], "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, by, "Left", "Up", topLine, ak)
-				Flow(box[sideKind], "TOPLEFT", p, "RIGHT", -2, sy, "Right", "Down", sideLine, ak)
+				Flow(box[sideKind], "TOPRIGHT", p, "LEFT", -5, sy, "Left", "Down", sideLine, ak)
+			else
+				Flow(box[topKind], "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", topLine, ak)
+				Flow(box[sideKind], "TOPLEFT", p, "RIGHT", 5, sy, "Right", "Down", sideLine, ak)
 			end
 		end
 		AuraOn(box.buff, on)
