@@ -226,14 +226,41 @@ local function GetButton(p, i)
 	b.ilvlText:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
 	b.ilvlText:SetPoint("TOPLEFT", 2, -2)
 	b.ilvlText:SetTextColor(1, 1, 1)
+	b.bugOwner = p
 	p.buttons[i] = b
 	return b
 end
 
+-- um quadro por bolsa, com o número dela (SetID): o botão do jogo acha a bolsa
+-- pelo quadro-pai. Gravar a bolsa no próprio botão (SetBagID) deixava o valor
+-- "do addon", e usar um item que lança magia era bloqueado pelo jogo
+-- ("Engenhoca tentou executar uma ação que foi bloqueada").
+local function Holder(p, bag)
+	p.holders = p.holders or {}
+	local h = p.holders[bag]
+	if not h then
+		h = CreateFrame("Frame", nil, p.win.content)
+		h:SetAllPoints(p.win.content)
+		h:SetID(bag)
+		p.holders[bag] = h
+	end
+	return h
+end
+
 local function Fill(b, e)
 	local info = e.info
-	if b.SetBagID then b:SetBagID(e.bag) else b.bagID = e.bag end
+	local p = b.bugOwner
+	if p then
+		local h = Holder(p, e.bag)
+		if b:GetParent() ~= h then b:SetParent(h) end
+	end
 	b:SetID(e.slot)
+	-- (se este cliente não ler a bolsa do quadro-pai, grava no botão como antes)
+	local okB, got = false, nil
+	if b.GetBagID then okB, got = pcall(b.GetBagID, b) end
+	if not p or not okB or got ~= e.bag then
+		if b.SetBagID then b:SetBagID(e.bag) else b.bagID = e.bag end
+	end
 	b.bugBag, b.bugSlot = e.bag, e.slot
 	if SetItemButtonTexture then SetItemButtonTexture(b, info and info.iconFileID) end
 	if SetItemButtonCount then SetItemButtonCount(b, info and info.stackCount or 0) end

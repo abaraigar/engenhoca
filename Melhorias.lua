@@ -42,7 +42,7 @@ NS.DEFAULTS.up = {
 	-- Filtro avançado (botão "Filtro"): atributos exigidos (com mínimo/máximo), "qualquer um",
 	-- DPS e dano médio mínimos da arma, preço por peça (ouro), só conjunto, mostrar o que não
 	-- melhora e a ordem da lista ("gain" melhoria, "price" preço, "stat" soma dos atributos)
-	adv = { stats = {}, any = false, dps = 0, avg = 0, pmin = 0, pmax = 0, set = false, notUp = false, allLv = false, sort = "gain" },
+	adv = { stats = {}, any = false, dps = 0, avg = 0, pmin = 0, pmax = 0, set = false, notUp = false, allLv = false, noRaid = false, sort = "gain" },
 }
 local function D() return NS.db.up end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -198,11 +198,13 @@ local ROLES = { "str", "agi", "tank", "caster", "healer" }
 M.ROLES = ROLES
 
 -- pesos por ponto de atributo
+-- DPS da arma: 14 de poder de ataque = 1 de DPS (regra clássica), então 1 de DPS vale 14x o AP
+local WPN_DPS = 0.45 * 14
 local WEIGHTS = {
 	str = { STR = 1.0, AGI = 0.6, AP = 0.45, CRIT = 0.8, HIT = 0.9, HASTE = 0.6, MASTERY = 0.5, VERS = 0.5,
-		STA = 0.25, INT = 0.1, ARMOR = 0.005, DPS = 3.0 },
+		STA = 0.25, INT = 0.1, ARMOR = 0.005, DPS = WPN_DPS },
 	agi = { AGI = 1.0, STR = 0.4, AP = 0.45, CRIT = 0.8, HIT = 0.9, HASTE = 0.6, MASTERY = 0.5, VERS = 0.5,
-		STA = 0.25, ARMOR = 0.005, DPS = 3.0 },
+		STA = 0.25, ARMOR = 0.005, DPS = WPN_DPS },
 	tank = { STA = 1.0, ARMOR = 0.04, DEF = 1.0, DODGE = 0.9, PARRY = 0.8, BLOCK = 0.6, BLOCKV = 0.3,
 		STR = 0.5, AGI = 0.5, HIT = 0.3, VERS = 0.5, MASTERY = 0.4, DPS = 1.0 },
 	caster = { INT = 0.6, SP = 1.0, CRIT = 0.7, HIT = 0.9, HASTE = 0.7, MASTERY = 0.5, VERS = 0.5,
@@ -255,8 +257,10 @@ local function WeightsFor(class, role)
 	if share and sp > 0 then
 		for code, f in pairs(share) do t[code] = sp * f end
 	end
+	-- druida em forma de gato/urso: o DPS da arma não entra no golpe
+	if class == "DRUID" and t.DPS then t.DPS = 0 end
 	if class == "HUNTER" then
-		t.DPS_R = 3.0
+		t.DPS_R = WPN_DPS
 		if role ~= "tank" then t.DPS = 0.8 end
 		t.INT = math.max(t.INT or 0, 0.25) -- (o caçador usa mana)
 		t.MP5 = math.max(t.MP5 or 0, 0.2)
@@ -308,6 +312,31 @@ local function StatCode(key)
 	end
 	return c or nil
 end
+-- Forever: peça de cura também dá dano mágico (⅓ da cura) e o jogo mostra os
+-- dois ("+15 de cura / +5 de dano"). Aqui o "dano mágico" (SP) já vale para
+-- cura também, então a cura extra da peça é a cura menos esse dano; sem isso a
+-- peça de cura contava ⅓ a mais (15 + 5 = 20). Peça antiga com "dano e cura X"
+-- nos dois campos fica certa também (X de dano, X de cura).
+function M.FixStats(st)
+	if type(st) ~= "table" then return st end
+	local sp, healKeys = 0, nil
+	for k, v in pairs(st) do
+		local code = type(k) == "string" and StatCode(k)
+		local n = Plain(v, "number")
+		if n and code == "SP" then sp = sp + n
+		elseif n and code == "HEAL" then healKeys = healKeys or {} healKeys[#healKeys + 1] = k end
+	end
+	if not healKeys or sp <= 0 then return st end
+	local out = {}
+	for k, v in pairs(st) do out[k] = v end
+	for _, k in ipairs(healKeys) do
+		local n = Plain(st[k], "number") or 0
+		local cut = math.min(n, sp)
+		out[k] = n - cut
+		sp = sp - cut
+	end
+	return out
+end
 
 -- onde cada tipo de item vai (anéis e berloques: 2 lugares)
 local LOC_SLOTS = {
@@ -318,7 +347,8 @@ local LOC_SLOTS = {
 	INVTYPE_SHIELD = 17, INVTYPE_WEAPONOFFHAND = 17, INVTYPE_HOLDABLE = 17,
 	INVTYPE_RANGED = 18, INVTYPE_RANGEDRIGHT = 18, INVTYPE_THROWN = 18,
 }
-local SLOT_ORDER = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 13, 16, 17, 18 }
+-- (12 e 14: o segundo anel / berloque, comparado com o mais forte dos dois que você usa)
+local SLOT_ORDER = { 1, 2, 3, 15, 5, 9, 10, 6, 7, 8, 11, 12, 13, 14, 16, 17, 18 }
 local EQ_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }
 local function SlotName(slot)
 	if slot == 16 and UnitClass then
@@ -344,6 +374,26 @@ local function FDJText(kind, key)
 	local v = type(t) == "table" and t[key]
 	if kind == "dungeons" or kind == "quests" then v = type(v) == "table" and v.name or nil end
 	return type(v) == "string" and v ~= "" and v or nil
+end
+-- raides: a lista pública do Forever Dungeon Journal (ns.RAIDS[i].page = nome no DB)
+M.raidSet = nil
+function M.IsRaid(dname)
+	if type(dname) ~= "string" then return false end
+	if not M.raidSet then
+		local set = {}
+		local ns = rawget(_G, "ForeverDungeonJournal_NS")
+		local r = type(ns) == "table" and rawget(ns, "RAIDS")
+		if type(r) == "table" then
+			for _, e in ipairs(r) do
+				if type(e) == "table" and type(e.page) == "string" then set[e.page] = true end
+			end
+		end
+		if next(set) == nil then
+			set = { ["Barrow Deeps"] = true, ["Hyjal Summit"] = true, ["Onyxia's Lair"] = true }
+		end
+		M.raidSet = set
+	end
+	return M.raidSet[dname] == true
 end
 local function FDJOpenItem(id)
 	local ns = rawget(_G, "ForeverDungeonJournal_NS")
@@ -391,6 +441,7 @@ local function StatsOf(link)
 	if not fn then return nil end
 	local ok, t = pcall(fn, link)
 	if not ok or type(t) ~= "table" then return nil end
+	t = M.FixStats(t)
 	if next(t) ~= nil then statsCache[link] = t end
 	return t
 end
@@ -480,6 +531,34 @@ do
 	local ADV_STATS = { "STR", "AGI", "STA", "INT", "SPI", "AP", "SP", "HEAL", "CRIT", "HIT", "HASTE", "MP5",
 		"DEF", "DODGE", "PARRY", "BLOCK", "BLOCKV", "ARMOR" }
 	M.ADV_STATS = ADV_STATS
+	-- Totais: somam o que vale a mesma coisa para a sua classe (como os "pseudo" do Path of Exile)
+	local ADV_TOTALS = {}
+	local totalsIn = false
+	local function AddTotals()
+		if totalsIn then return end
+		local _, cls = UnitClass("player")
+		if not cls then return end
+		totalsIn = true
+		local noMana = cls == "WARRIOR" or cls == "ROGUE" or cls == "DEATHKNIGHT"
+		local caster = cls == "MAGE" or cls == "WARLOCK" or cls == "PRIEST"
+		local physical = cls == "WARRIOR" or cls == "ROGUE" or cls == "HUNTER" or cls == "DEATHKNIGHT"
+		local healer = cls == "PRIEST" or cls == "PALADIN" or cls == "SHAMAN" or cls == "DRUID"
+		ADV_TOTALS[#ADV_TOTALS + 1] = "T_HP"
+		if not noMana then ADV_TOTALS[#ADV_TOTALS + 1] = "T_MANA" end
+		if not caster then ADV_TOTALS[#ADV_TOTALS + 1] = "T_AP" end
+		if not physical then ADV_TOTALS[#ADV_TOTALS + 1] = "T_SPELL" end
+		if healer then ADV_TOTALS[#ADV_TOTALS + 1] = "T_HEAL" end
+	end
+	-- atributos + totais, na ordem da tela
+	local allCodes
+	local function AllCodes()
+		if not (allCodes and totalsIn) then
+			allCodes = {}
+			for _, c in ipairs(ADV_STATS) do allCodes[#allCodes + 1] = c end
+			for _, c in ipairs(ADV_TOTALS) do allCodes[#allCodes + 1] = c end
+		end
+		return allCodes
+	end
 	-- dano das escolas que a SUA classe usa (xamã: Natureza; bruxo: Sombra e Fogo...):
 	-- entram no fim da lista quando o jogo já diz a classe
 	local SCHOOLS = { "SP_NAT", "SP_FIRE", "SP_FROST", "SP_SHADOW", "SP_ARCANE", "SP_HOLY" }
@@ -497,12 +576,14 @@ do
 	end
 	local function Adv()
 		AddSchools()
+		AddTotals()
 		local d = D()
 		local a = type(d.adv) == "table" and d.adv or {}
 		d.adv = a
 		if type(a.stats) ~= "table" then a.stats = {} end
 		a.dps, a.avg = tonumber(a.dps) or 0, tonumber(a.avg) or 0
 		a.pmin, a.pmax = tonumber(a.pmin) or 0, tonumber(a.pmax) or 0
+		a.sumMin = tonumber(a.sumMin) or 0
 		if a.sort ~= "price" and a.sort ~= "stat" then a.sort = "gain" end
 		return a
 	end
@@ -515,13 +596,15 @@ do
 		if a.avg > 0 then n = n + 1 end
 		if a.pmin > 0 or a.pmax > 0 then n = n + 1 end
 		if a.set then n = n + 1 end
+		if a.noRaid then n = n + 1 end
 		return n
 	end
-	local function AdvOn(a) return AdvCount(a) > 0 or a.notUp == true or a.allLv == true or a.sort ~= "gain" end
+	local function AdvOn(a) return AdvCount(a) > 0 or a.notUp == true or a.allLv == true or a.noRaid == true or a.sort ~= "gain" end
 	local function AdvReset()
 		local a = Adv()
 		wipe(a.stats)
-		a.any, a.set, a.notUp, a.allLv, a.sort = false, false, false, false, "gain"
+		a.any, a.set, a.notUp, a.allLv, a.noRaid, a.sort = false, false, false, false, false, "gain"
+		a.sumOn, a.sumMin = false, 0
 		a.dps, a.avg, a.pmin, a.pmax = 0, 0, 0, 0
 	end
 	-- (o L devolve a própria chave quando falta o texto: nome curto se houver, senão o nome do atributo)
@@ -566,6 +649,25 @@ do
 			local v = gen + (sch[code] or 0)
 			if v > 0 then t[code] = v end
 		end
+		-- totais (as mesmas contas do quadro "Como ficaria")
+		local _, cls = UnitClass("player")
+		local function Put(code, v) if v and v > 0 then t[code] = v end end
+		Put("T_HP", (t.STA or 0) * 10)
+		Put("T_MANA", (t.INT or 0) * 15)
+		local dd = M.Derive and M.Derive({ AP = t.AP, STR = t.STR, AGI = t.AGI }, cls)
+		Put("T_AP", dd and dd.AP or t.AP)
+		-- dano mágico: o geral + o de cada escola vezes o quanto a classe usa aquela escola
+		local share = cls and SchoolShare(cls)
+		local spell = gen
+		if share then
+			for code, v in pairs(sch) do spell = spell + v * (share[code] or 0) end
+		else
+			spell = gen + school
+		end
+		Put("T_SPELL", spell)
+		Put("T_HEAL", (t.HEAL or 0) + gen)
+		-- "Cura" igual ao tooltip da peça (a cura extra + o dano mágico, que também cura)
+		if t.HEAL then t.HEAL = t.HEAL + gen end
 		if next(st) ~= nil then totCache[link] = t end
 		return t
 	end
@@ -638,7 +740,20 @@ do
 	end
 	-- atributos, arma e conjunto (o preço fica na conta, que sabe de onde vem o item)
 	local function AdvMatch(a, link, info)
-		if next(a.stats) then
+		if next(a.stats) and a.sumOn then
+			-- Soma: cada um dentro do mín./máx. dele e a soma de todos pelo menos o valor pedido
+			local t = StatTotals(link)
+			if not t then return false end
+			local sum = 0
+			for code, r in pairs(a.stats) do
+				local v = t[code] or 0
+				local lo = type(r) == "table" and tonumber(r.min) or 0
+				local hi = type(r) == "table" and tonumber(r.max) or 0
+				if (lo > 0 and v < lo) or (hi > 0 and v > hi) then return false end
+				sum = sum + v
+			end
+			if sum <= 0 or sum < (a.sumMin or 0) then return false end
+		elseif next(a.stats) then
 			local t = StatTotals(link)
 			if not t then return false end
 			local hits = 0
@@ -672,7 +787,7 @@ do
 		local AH = NS.Leilao
 		local function Money(g) return (AH and AH.Money) and AH.Money(math.floor(g * 10000 + 0.5)) or (AdvNum(g) .. "g") end
 		local stats = {}
-		for _, code in ipairs(ADV_STATS) do
+		for _, code in ipairs(AllCodes()) do
 			local r = a.stats[code]
 			if r then
 				local s = AdvLabel(code)
@@ -685,7 +800,11 @@ do
 			end
 		end
 		local out = {}
-		if #stats > 0 then out[#out + 1] = table.concat(stats, a.any and L.UP_ADV_OR or ", ") end
+		if #stats > 0 and a.sumOn then
+			out[#out + 1] = table.concat(stats, " + ") .. ((a.sumMin or 0) > 0 and (" ≥ " .. AdvNum(a.sumMin)) or "")
+		elseif #stats > 0 then
+			out[#out + 1] = table.concat(stats, a.any and L.UP_ADV_OR or ", ")
+		end
 		if a.dps > 0 then out[#out + 1] = "DPS " .. AdvNum(a.dps) .. "+" end
 		if a.avg > 0 then out[#out + 1] = L.UP_ADV_AVG_S .. " " .. AdvNum(a.avg) .. "+" end
 		if a.pmin > 0 and a.pmax > 0 then out[#out + 1] = Money(a.pmin) .. " - " .. Money(a.pmax)
@@ -694,20 +813,24 @@ do
 		if a.set then out[#out + 1] = L.UP_ADV_SETW end
 		if a.notUp then out[#out + 1] = L.UP_ADV_NOTUP_S end
 		if a.allLv then out[#out + 1] = L.UP_ADV_ALLLV_S end
+		if a.noRaid then out[#out + 1] = L.UP_ADV_NORAID_S end
 		return table.concat(out, " · ")
 	end
 	local function AdvKey()
 		local a = Adv()
 		if not AdvOn(a) then return "-" end
 		local s = {}
-		for _, code in ipairs(ADV_STATS) do
+		for _, code in ipairs(AllCodes()) do
 			local r = a.stats[code]
 			if r then s[#s + 1] = code .. "=" .. tostring(type(r) == "table" and r.min or 0) .. "/" .. tostring(type(r) == "table" and r.max or 0) end
 		end
 		return table.concat(s, ",") .. "|" .. tostring(a.any) .. "|" .. a.dps .. "|" .. a.avg .. "|" .. a.pmin .. "|" .. a.pmax
-			.. "|" .. tostring(a.set) .. "|" .. tostring(a.notUp) .. "|" .. tostring(a.allLv) .. "|" .. a.sort
+			.. "|" .. tostring(a.set) .. "|" .. tostring(a.notUp) .. "|" .. tostring(a.allLv) .. "|" .. tostring(a.noRaid) .. "|" .. a.sort
+			.. "|" .. tostring(a.sumOn) .. "|" .. tostring(a.sumMin)
 	end
 	AF.ADV_STATS = ADV_STATS
+	AF.ADV_TOTALS = ADV_TOTALS
+	AF.AllCodes = AllCodes
 	AF.Adv = Adv
 	AF.AdvCount = AdvCount
 	AF.AdvOn = AdvOn
@@ -1127,14 +1250,17 @@ local function Ruler(class, level, weights)
 		return best
 	end
 	local function Base(slot, loc)
-		if slot == 11 or slot == 13 then
-			-- anéis e berloques: a régua é o mais fraco dos 2 melhores que você tem
-			local a, b = slot, slot + 1
-			local vs = (eq[a] <= eq[b]) and a or b
+		if slot >= 11 and slot <= 14 then
+			-- anéis e berloques: o 1º compara com o mais fraco dos 2 melhores que você tem;
+			-- o 2º (12 / 14) com o mais forte (trocar os dois)
+			local a = (slot == 12 or slot == 14) and slot - 1 or slot
+			local b = a + 1
+			local weak = (eq[a] <= eq[b]) and a or b
 			local all = { { eq[a] }, { eq[b] } }
-			for _, x in ipairs(bag[slot] or {}) do all[#all + 1] = x end
+			for _, x in ipairs(bag[a] or {}) do all[#all + 1] = x end
 			table.sort(all, function(x, y) return x[1] > y[1] end)
-			return all[2][1], vs, all[2][2] or all[1][2]
+			if slot == a then return all[2][1], weak, all[2][2] or all[1][2] end
+			return all[1][1], weak == a and b or a, all[1][2]
 		end
 		local own = eq[slot]
 		if slot == 16 and loc == "INVTYPE_2HWEAPON" then own = eq[16] + eq[17]
@@ -1168,6 +1294,23 @@ function M.Compute(filterOverride, useAdv)
 	if not list then
 		if filter ~= "ah" then res.noFDJ = true return res end
 		list = {}
+	end
+	-- Tudo: também o que só existe no leilão (drop do mundo, profissão), da
+	-- última varredura; peça de masmorra continua a de masmorra (com chefe e lugar)
+	if filter == "all" then
+		local extra = AHCandidates(class, level, ahead)
+		if #extra > 0 then
+			local ids, merged = {}, {}
+			for _, c in ipairs(list) do
+				ids[c.id] = true
+				merged[#merged + 1] = c
+			end
+			for _, c in ipairs(extra) do
+				if not ids[c.id] then merged[#merged + 1] = c end
+			end
+			list = merged
+			res.withAH = true
+		end
 	end
 	-- filtro Leilão: também as peças vistas na varredura (todas, não só de masmorra)
 	if filter == "ah" then
@@ -1233,6 +1376,8 @@ function M.Compute(filterOverride, useAdv)
 			end
 			local link = c.link or info.link
 			local okUse = baseSlot and wOK and CanUse(class, info, level, role)
+			-- "Sem raides": o que cai em raide (e as missões de raide) fica de fora
+			if okUse and adv and adv.noRaid and M.IsRaid(c.dname) then okUse = false end
 			if okUse and adv then
 				-- preço por peça: só para o que se compra (no leilão sem preço conhecido, sai)
 				if (adv.pmin > 0 or adv.pmax > 0) and (isAH or src == "ah") then
@@ -1240,16 +1385,22 @@ function M.Compute(filterOverride, useAdv)
 					okUse = g ~= nil and g >= adv.pmin and (adv.pmax <= 0 or g <= adv.pmax)
 				end
 				okUse = okUse and AF.AdvMatch(adv, link, info)
+				if okUse then res.advHits = (res.advHits or 0) + 1 end
 			end
+			local upAny = false
 			if okUse then
 				local sc
 				local bothHands = info.loc == "INVTYPE_WEAPON" and dw and not twoHand and (wm == "auto" or wm == "1h_dw")
-				local trySlots = bothHands and { 16, 17 } or { baseSlot }
+				local trySlots = bothHands and { 16, 17 } or (baseSlot == 11 or baseSlot == 13) and { baseSlot, baseSlot + 1 } or { baseSlot }
 				for _, slot in ipairs(trySlots) do
 					if not (slot == 17 and twoHand) then
 						sc = sc or Score(c.link or info.link, weights)
 						local base, vs, bagLink = Base(slot, info.loc)
 						local up = sc > 0 and sc > base and sc - base >= minPts
+						if up and adv and not upAny and ClassAllowed(link, info.id) then
+							upAny = true
+							res.advUps = (res.advUps or 0) + 1
+						end
 						if (up or (adv and adv.notUp)) and ClassAllowed(link, info.id) then
 							if limit and pr and pr > limit then
 								-- acima do limite: guarda só o mais barato ("a partir de")
@@ -1257,10 +1408,24 @@ function M.Compute(filterOverride, useAdv)
 							else
 								local s = res.bySlot[slot]
 								if not s then
-									s = { list = {} }
+									s = { list = {}, seen = {} }
 									res.bySlot[slot] = s
 								end
-								s.list[#s.list + 1] = {
+								-- o mesmo item em dois anúncios (no Forever o link traz bônus e aparência: o mesmo
+								-- item vem em variantes, às vezes com ícone diferente): com o mesmo nome e quase os
+								-- mesmos pontos (até 2%), fica só o mais barato. "do Tigre", "da Águia"... têm outro
+								-- nome e ficam separados; variante bem mais forte também fica.
+								local dk = tostring(info.id) .. ":" .. tostring(info.name)
+								local seen = s.seen[dk]
+								local di, old
+								for _, i in ipairs(seen or {}) do
+									local o = s.list[i]
+									if math.abs(sc - o.score) <= 0.02 * math.max(sc, o.score) then di, old = i, o break end
+								end
+								if old and not (pr and (not old.price or pr < old.price or (pr == old.price and sc > old.score))) then
+									-- (já tem um igual mais barato ou do mesmo preço)
+								else
+								s.list[di or (#s.list + 1)] = {
 									info = info, where = c.where or L.UP_FROM_AH, short = c.short or L.UP_FROM_AH,
 									quest = c.quest, dname = c.dname, dshow = c.dshow,
 									boss = c.boss, dlevel = c.dlevel, slot = slot, ahKey = c.key,
@@ -1271,6 +1436,12 @@ function M.Compute(filterOverride, useAdv)
 									value = pr and ((sc - base) / ((pr + floorC) / 10000)) or 0,
 									fval = adv and adv.sort == "stat" and AF.AdvValue(adv, link) or nil,
 								}
+								if not di then
+									seen = seen or {}
+									seen[#seen + 1] = #s.list
+									s.seen[dk] = seen
+								end
+								end
 							end
 						end
 					end
@@ -1367,7 +1538,7 @@ function M.Compute(filterOverride, useAdv)
 			local AH = NS.Leilao
 			local money = AH and AH.Money and AH.Money(res.over[slot]) or tostring(res.over[slot])
 			res.overList[#res.overList + 1] = string.format(L.UP_FROM_PRICE, SlotName(slot), money)
-		elseif not (slot == 17 and wm == "2h") then
+		elseif not (slot == 17 and wm == "2h") and slot ~= 12 and slot ~= 14 then
 			res.none[#res.none + 1] = SlotName(slot)
 		end
 	end
@@ -1401,17 +1572,133 @@ function M.Compute(filterOverride, useAdv)
 			end
 		end
 	end
+	-- anel / berloque "Único": o mesmo não entra nas duas vagas (o 2º passa para a próxima opção)
+	for _, a in ipairs({ 11, 13 }) do
+		local s1, s2 = res.bySlot[a], res.bySlot[a + 1]
+		local it1 = s1 and not s1.off and s1.list[s1.def or 1]
+		local it2 = s2 and not s2.off and s2.list[s2.def or 1]
+		if it1 and it2 and it1.info.id == it2.info.id and M.IsUnique(it2.info.link, it2.info.id) then
+			local nxt
+			for i, o in ipairs(s2.list) do
+				if o.info.id ~= it1.info.id and o.score > o.base and (not (isAH and not budget) or o.price) then nxt = i break end
+			end
+			if (isAH or budget) and it2.best and it2.price then res.sumPrice, res.sumN = res.sumPrice - it2.price, res.sumN - 1 end
+			it2.best, it2.fit = nil, nil
+			if budget then it2.dim = true end
+			if nxt then
+				local o = s2.list[nxt]
+				s2.def, o.best = nxt, true
+				if budget then o.dim, o.fit, o.kind = false, true, "fit" end
+				if (isAH or budget) and o.price then res.sumPrice, res.sumN = res.sumPrice + o.price, res.sumN + 1 end
+			else
+				s2.off = true
+			end
+		end
+	end
+	-- peças fixadas (cadeado): entram na conta da parte delas, em qualquer papel
+	local locks = M.LockStore()
+	for slot, lk in pairs(locks) do
+		-- já vestiu: é sua, o cadeado sai sozinho
+		local other = ({ [11] = 12, [12] = 11, [13] = 14, [14] = 13, [16] = 17 })[slot]
+		local worn = EquippedID(slot) == lk.id or (other and EquippedID(other) == lk.id)
+		if worn then
+			locks[slot] = nil
+		else
+			local info = ItemInfo(lk.link) or ItemInfo(lk.id)
+			if info then
+				local s = res.bySlot[slot]
+				if not s then
+					s = { list = {}, seen = {} }
+					res.bySlot[slot] = s
+					for i = #res.none, 1, -1 do if res.none[i] == SlotName(slot) then table.remove(res.none, i) end end
+				end
+				local prior = not s.off and s.list[s.def or 1] or nil
+				local it
+				for i, o in ipairs(s.list) do
+					if o.info.id == lk.id and (o.ahKey or false) == (lk.key or false) then
+						it = table.remove(s.list, i)
+						break
+					end
+				end
+				if not it then
+					-- (de outro papel: não está nesta lista; faz a conta dela com os pesos de agora)
+					local sc = Score(lk.link, weights)
+					local base, vs, bagLink = Base(slot, info.loc)
+					local AH = NS.Leilao
+					local pr = (lk.key and AH and AH.GearPrice and AH.GearPrice(lk.key)) or (price and (price(lk.id))) or nil
+					it = {
+						info = info, where = lk.where or L.UP_FROM_AH, short = lk.short or lk.where or L.UP_FROM_AH,
+						quest = lk.quest, dname = lk.dname, dshow = lk.dshow, boss = lk.boss, dlevel = lk.dlevel,
+						slot = slot, ahKey = lk.key, src = lk.src or "ah", buy = lk.src == "ah" or pr ~= nil, vsBag = bagLink,
+						score = sc, base = base, vs = vs, empty = EquippedLink(vs) == nil and not bagLink,
+						gain = total > 0 and ((sc - base) / total * 100) or nil, price = pr, value = 0,
+					}
+				end
+				it.locked, it.dim = true, false
+				table.insert(s.list, 1, it)
+				-- o custo do resumo: sai o da escolhida de antes, entra o da fixada
+				if isAH or budget then
+					if prior and prior ~= it and prior.best and prior.price then
+						res.sumPrice, res.sumN = res.sumPrice - prior.price, res.sumN - 1
+					end
+					if it.price and not (prior == it and it.best) then
+						res.sumPrice, res.sumN = res.sumPrice + it.price, res.sumN + 1
+					end
+				end
+				if budget then for _, o in ipairs(s.list) do o.dim = o ~= it end end
+				s.def, s.off = 1, nil
+				s.using = s.using or EquippedLink(it.vs)
+				-- arma de duas mãos fixada: a mão secundária sai da conta
+				if slot == 16 and info.loc == "INVTYPE_2HWEAPON" and res.bySlot[17] then res.bySlot[17].off = true end
+			end
+		end
+	end
+	-- modos de uma mão com arma de duas mãos vestida: cada mão sozinha compara com 0, mas a troca
+	-- de verdade é "esta + a melhor da outra mão" no lugar da duas mãos (it.pair: essa conta em %)
+	res.wx, res.eq16, res.eq17 = wx, eqR[16] or 0, eqR[17] or 0
+	if wx and wx.split and total > 0 then
+		local function Best(sl)
+			local b = Base(sl) or 0
+			local s = res.bySlot[sl]
+			for _, it in ipairs(s and s.list or {}) do
+				if it.score > b then b = it.score end
+			end
+			return b
+		end
+		local mates = { [16] = Best(17), [17] = Best(16) }
+		for sl, mate in pairs(mates) do
+			local s = res.bySlot[sl]
+			for _, it in ipairs(s and s.list or {}) do
+				if it.info.loc ~= "INVTYPE_2HWEAPON" then
+					it.two, it.mate = res.eq16, mate
+					it.pair = (it.score + mate - res.eq16) / total * 100
+				end
+			end
+		end
+	end
+	-- mão secundária de outro tipo vestida (ex.: escudo no modo de duas armas): a peça nova
+	-- compara com 0, mas o seu escudo sai (it.lost: os pontos dele)
+	if wx and wx.ohLost and total > 0 then
+		local s = res.bySlot[17]
+		for _, it in ipairs(s and s.list or {}) do
+			it.lost = res.eq17
+			it.pair = (it.score - res.eq17) / total * 100
+		end
+	end
 	-- resumo: pegando a melhor de cada parte, quanto o personagem melhora e
 	-- quais atributos sobem mais
 	local sum, diff = 0, {}
-	local function AddStats(link, sign)
+	local function AddStats(link, sign, slot)
 		local fn = (C_Item and C_Item.GetItemStats) or rawget(_G, "GetItemStats")
 		if not (link and fn) then return end
 		local ok, st = pcall(fn, link)
 		if not ok or type(st) ~= "table" then return end
+		st = M.FixStats(st)
 		for k, v in pairs(st) do
 			local n = Plain(v, "number")
 			local code = type(k) == "string" and StatCode(k)
+			-- (DPS: só o da arma principal; somar a da outra mão ou a de longe não é DPS de nada)
+			if code == "DPS" and slot ~= 16 then code = nil end
 			-- todos os atributos que mudam (não só os que pesam no seu papel: um tank
 			-- que filtra por Intelecto quer ver o Intelecto subir)
 			if n and code and L["UP_ST_" .. code] ~= "UP_ST_" .. code then
@@ -1428,19 +1715,25 @@ function M.Compute(filterOverride, useAdv)
 		local it = s and not s.off and s.list[s.def or 1]
 		if it and not (slot == 17 and pick2H) then
 			sum = sum + (it.gain or 0)
-			AddStats(it.info.link, 1)
-			AddStats(EquippedLink(it.vs), -1)
-			if slot == 16 and pick2H then AddStats(EquippedLink(17), -1) end
+			AddStats(it.info.link, 1, slot)
+			AddStats(EquippedLink(it.vs), -1, it.vs)
+			if slot == 16 and pick2H then AddStats(EquippedLink(17), -1, 17) end
 		end
 	end
 	-- modos de uma mão: a troca tira a arma de duas mãos (uma vez) e a peça de outro tipo da mão secundária
 	if wx and total > 0 then
 		local s16, s17 = res.bySlot[16], res.bySlot[17]
 		local p16, p17 = s16 and not s16.off, s17 and not s17.off
-		if wx.split and (p16 or p17) then sum = sum - (eqR[16] or 0) / total * 100 end
+		-- (só o escudo novo: a duas mãos sai do mesmo jeito)
+		if not pick2H then
+			if wx.split and p17 and not p16 then AddStats(EquippedLink(16), -1, 16) end
+			if wx.split and (p16 or p17) then sum = sum - (eqR[16] or 0) / total * 100 end
+		end
 		if wx.ohLost and p17 then sum = sum - (eqR[17] or 0) / total * 100 end
 	end
 	res.sumGain = sum > 0 and sum or nil
+	-- "Cura" como no tooltip: o dano mágico também cura (ver M.FixStats)
+	if diff.HEAL and diff.SP then diff.HEAL.n = diff.HEAL.n + diff.SP.n end
 	local top = {}
 	local want = adv and adv.stats or {}
 	for code, e in pairs(diff) do
@@ -1459,11 +1752,6 @@ function M.Compute(filterOverride, useAdv)
 		if t.w > 0 then parts[#parts + 1] = string.format("+%d %s", math.floor(t.n + 0.5), L["UP_ST_" .. t.code]) end
 	end
 	res.sumStats = #parts > 0 and table.concat(parts, ", ") or nil
-	-- todos, um por linha (a caixinha "atributos ›" do resumo)
-	res.sumList = {}
-	for _, t in ipairs(top) do
-		res.sumList[#res.sumList + 1] = { L["UP_ST_" .. t.code] or t.code, math.floor(t.n + 0.5) }
-	end
 	res.loading = pendingCount
 	return res
 end
@@ -1614,7 +1902,8 @@ function M.Route(it)
 	return T:Go(dest, "dungeon")
 end
 
-local ROW_H, HEAD_H, HUNT_H, PAD, PANEL_W = 40, 26, 32, 10, 510
+-- (580: o cartão do Filtro avançado cabe dentro da janela, com duas colunas)
+local ROW_H, HEAD_H, HUNT_H, PAD, PANEL_W = 40, 26, 32, 10, 580
 
 ------------------------------------------------------------------------
 -- Lista para pegar (por personagem): as peças escolhidas, por masmorra.
@@ -1673,6 +1962,78 @@ local function HuntStore()
 	return h
 end
 M.HuntStore = HuntStore
+
+------------------------------------------------------------------------
+-- Peças fixadas (cadeado): por personagem, valem em todos os papéis. A peça
+-- fixada entra na conta daquela parte no lugar da escolha automática; sai
+-- clicando de novo, com "Soltar fixadas" ou sozinha quando você a veste.
+------------------------------------------------------------------------
+function M.LockStore()
+	local d = D()
+	if type(d.locks) ~= "table" then d.locks = {} end
+	local realm = GetRealmName and GetRealmName() or ""
+	local key = tostring(UnitName("player")) .. "-" .. tostring(realm)
+	if type(d.locks[key]) ~= "table" then d.locks[key] = {} end
+	return d.locks[key]
+end
+function M.IsLocked(it)
+	local lk = it and it.slot and M.LockStore()[it.slot]
+	return lk ~= nil and lk.id == it.info.id and (lk.key or false) == (it.ahKey or false)
+end
+function M.LockCount()
+	local n = 0
+	for _ in pairs(M.LockStore()) do n = n + 1 end
+	return n
+end
+function M.LockToggle(it)
+	local st = M.LockStore()
+	M.pick[it.slot] = nil
+	if M.IsLocked(it) then
+		st[it.slot] = nil
+		return false
+	end
+	st[it.slot] = { id = it.info.id, key = it.ahKey, link = it.info.link, src = it.src, where = it.where, short = it.short,
+		quest = it.quest, dname = it.dname, dshow = it.dshow, dlevel = it.dlevel, boss = it.boss }
+	return true
+end
+function M.UnlockAll()
+	local st = M.LockStore()
+	for slot in pairs(st) do
+		st[slot] = nil
+		M.pick[slot] = nil
+	end
+end
+-- "Único" / "Único-Equipado" na dica: só dá para usar um (lê a dica do jogo uma vez por item)
+M.uniqueCache = {}
+function M.IsUnique(link, id)
+	local key = id or link
+	local c = key and M.uniqueCache[key]
+	if c ~= nil then return c end
+	c = false
+	local TI = C_TooltipInfo
+	local u = rawget(_G, "ITEM_UNIQUE")
+	if link and TI and TI.GetHyperlink and type(u) == "string" and u ~= "" then
+		local ok, data = pcall(TI.GetHyperlink, link)
+		if ok and type(data) == "table" and type(data.lines) == "table" then
+			for i = 1, math.min(#data.lines, 6) do
+				local t = data.lines[i] and Plain(data.lines[i].leftText, "string")
+				if t and t:sub(1, #u) == u then c = true break end
+			end
+		end
+	end
+	if key then M.uniqueCache[key] = c end
+	return c
+end
+-- o desenho do cadeado: o do jogo (atlas que existir); sem nenhum, a chave
+function M.LockTexture(tex)
+	local CT = C_Texture
+	for _, a in ipairs({ "communities-icon-lock", "AdventureMapIcon-Lock", "Garr_LockedBuilding" }) do
+		local ok, info = pcall(function() return CT and CT.GetAtlasInfo and CT.GetAtlasInfo(a) end)
+		if ok and info and pcall(tex.SetAtlas, tex, a) then return end
+	end
+	tex:SetTexture("Interface\\Icons\\INV_Misc_Key_03")
+	tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+end
 -- as funções que têm lista (com algo), a de agora primeiro
 function M.HuntRoles()
 	local h = HuntStore()
@@ -1865,6 +2226,7 @@ local function Upgrade(x, weights, eq, total, taken)
 		links[#links + 1] = EquippedLink(s)
 	end
 	local sc = Score(info.link, weights)
+	x.vs = olds[1]
 	x.gain = (total > 0 and sc > base) and ((sc - base) / total * 100) or nil
 	x.diff = StatDiff(info.link, links)
 end
@@ -1892,6 +2254,22 @@ local function HuntEval()
 	return out
 end
 M.HuntEval = HuntEval
+
+-- a Lista no formato da conta da aba Itens: uma peça por parte (as que faltam),
+-- para o painel de atributos mostrar "agora › com os itens" com a mesma conta
+function M.HuntRes()
+	local res = { bySlot = {}, noPick = true }
+	for _, x in ipairs(HuntEval()) do
+		local e = x.e
+		local info = not x.done and e.slot and ItemInfo(e.link or e.id)
+		if info then
+			local it = { info = info, slot = e.slot, vs = x.vs or e.slot, gain = x.gain, where = e.where, src = e.src }
+			local s = res.bySlot[e.slot]
+			if not s or (it.gain or 0) > (s.list[1].gain or 0) then res.bySlot[e.slot] = { list = { it }, def = 1 } end
+		end
+	end
+	return res
+end
 
 -- caixinha: inverte; se ficar igual ao automático, volta a ser automático
 function M.HuntCheck(x)
@@ -2043,7 +2421,8 @@ local function HuntLines()
 		return tostring(a.title) < tostring(b.title)
 	end)
 	local lines = {}
-	if next(all) ~= nil then lines[1] = { hsum = { d = all, w = allW }, h = 20 } end
+	-- (com o painel de atributos ao lado, a linha resumida ficaria repetida)
+	if next(all) ~= nil and not M.splitOn then lines[1] = { hsum = { d = all, w = allW }, h = 20 } end
 	for _, g in ipairs(order) do
 		-- o que mais melhora primeiro; o que já pegou no fim; empate: pela parte
 		table.sort(g.items, function(a, b)
@@ -2155,6 +2534,7 @@ local TAG = {
 	buy = { 0.30, 0.90, 0.35 }, -- ESCOLHIDA ("Gastar até"): fundo cheio
 	lv = { 1.00, 0.55, 0.20 },
 	hunt = { 0.45, 0.75, 1.00 },
+	lock = { 1.00, 0.70, 0.25 },
 }
 local function NewTag(parent)
 	local t = CreateFrame("Frame", nil, parent)
@@ -2245,33 +2625,58 @@ local function NewRow(parent)
 	r.useIcon = r:CreateTexture(nil, "ARTWORK")
 	r.useIcon:SetSize(16, 16)
 	r.useIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	-- alfinete: leva até a entrada da masmorra (ou quem dá a missão)
+	-- cadeado: fixa a peça nesta parte (vale em todos os papéis)
 	r.pin = CreateFrame("Button", nil, r)
-	r.pin:SetSize(18, 18)
-	r.pin:SetPoint("RIGHT", -2, 0)
-	local pt = r.pin:CreateTexture(nil, "ARTWORK")
-	pt:SetAllPoints()
-	local okAtlas = pcall(pt.SetAtlas, pt, "Waypoint-MapPin-ChatIcon")
-	if not (okAtlas and pt.GetAtlas and pt:GetAtlas()) then
-		pt:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
-		pt:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	r.pin:SetSize(16, 16)
+	r.pin:SetPoint("RIGHT", -4, 0)
+	r.pin.tex = r.pin:CreateTexture(nil, "ARTWORK")
+	r.pin.tex:SetAllPoints()
+	M.LockTexture(r.pin.tex)
+	function r.pin:Paint()
+		local on = r.item and r.item.locked
+		pcall(self.tex.SetDesaturated, self.tex, not on)
+		if on then self.tex:SetVertexColor(1, 0.82, 0.3) else self.tex:SetVertexColor(1, 1, 1) end
+		self:SetAlpha((on or self:IsMouseOver()) and 1 or 0.35)
 	end
-	r.pin:SetAlpha(0.8)
 	r.pin:SetScript("OnEnter", function(self)
-		self:SetAlpha(1)
+		self:Paint()
 		local it = r.item
 		if not it then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(L.UP_PIN, 1, 0.82, 0.2)
-		local k = type(it.quest) == "number" and L.UP_PIN_QUEST or L.UP_PIN_DUNGEON
-		GameTooltip:AddLine(string.format(k, it.dshow or it.dname or "?"), 0.9, 0.9, 0.9, true)
+		GameTooltip:SetText(it.locked and L.UP_LOCK_ON_T or L.UP_LOCK_T, 1, 0.82, 0.2)
+		GameTooltip:AddLine(string.format(it.locked and L.UP_LOCK_ON_TT or L.UP_LOCK_TT, SlotName(it.slot)), 0.9, 0.9, 0.9, true)
 		GameTooltip:Show()
 	end)
 	r.pin:SetScript("OnLeave", function(self)
-		self:SetAlpha(0.8)
+		self:Paint()
 		GameTooltip:Hide()
 	end)
-	r.pin:SetScript("OnClick", function() if r.item then M.Route(r.item) end end)
+	r.pin:SetScript("OnClick", function(self)
+		local it = r.item
+		if not it then return end
+		M.LockToggle(it)
+		M.Dirty()
+		M.Paint()
+		if self:IsMouseOver() and r.item then self:GetScript("OnEnter")(self) end
+	end)
+	-- a seta: passar o mouse em CHEFE / MISSÃO / no lugar; clique marca o caminho (Questie)
+	r.whereBtn = CreateFrame("Button", nil, r)
+	r.whereBtn:SetScript("OnEnter", function(self)
+		local it = r.item
+		if not it then return end
+		r.where:SetTextColor(1, 0.82, 0.3)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(it.where or L.UP_PIN, 1, 0.82, 0.2)
+		local k = type(it.quest) == "number" and L.UP_PIN_QUEST or L.UP_PIN_DUNGEON
+		GameTooltip:AddLine(string.format(k, it.dshow or it.dname or "?"), 0.9, 0.9, 0.9, true)
+		GameTooltip:AddLine(L.UP_PIN_CLICK, 0.4, 1, 0.4, true)
+		GameTooltip:Show()
+	end)
+	r.whereBtn:SetScript("OnLeave", function()
+		r.where:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		GameTooltip:Hide()
+	end)
+	r.whereBtn:SetScript("OnClick", function() if r.item then M.Route(r.item) end end)
 	r:SetScript("OnEnter", function(self)
 		local it = self.item
 		if not it then return end
@@ -2279,7 +2684,21 @@ local function NewRow(parent)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		pcall(GameTooltip.SetHyperlink, GameTooltip, it.info.link)
 		GameTooltip:AddLine(" ")
-		GameTooltip:AddLine(string.format(L.UP_TIP_GAIN, GainText(it), math.floor(it.score + 0.5), math.floor(it.base + 0.5)), 0.4, 1, 0.4, true)
+		if it.pair then
+			local up = it.pair > 0
+			local pct = (GainText({ gain = math.max(math.abs(it.pair), 0.1) }):gsub("^%+", ""))
+			local text
+			if it.lost then
+				text = string.format(up and L.UP_TIP_OHLOST_UP or L.UP_TIP_OHLOST_DOWN, math.floor(it.lost + 0.5),
+					math.floor(it.score + 0.5), pct)
+			else
+				text = string.format(up and L.UP_TIP_SPLIT_UP or L.UP_TIP_SPLIT_DOWN, math.floor(it.two + 0.5),
+					math.floor(it.score + 0.5), math.floor(it.mate + 0.5), pct)
+			end
+			GameTooltip:AddLine(text, up and 0.4 or 1, up and 1 or 0.45, 0.4, true)
+		else
+			GameTooltip:AddLine(string.format(L.UP_TIP_GAIN, GainText(it), math.floor(it.score + 0.5), math.floor(it.base + 0.5)), 0.4, 1, 0.4, true)
+		end
 		GameTooltip:AddLine(string.format(L.UP_TIP_FROM, it.where), 1, 0.82, 0.4, true)
 		if it.buy then
 			local money = it.price and NS.Leilao and NS.Leilao.Money and NS.Leilao.Money(it.price)
@@ -2326,6 +2745,7 @@ local function HideItemParts(r)
 	r:SetAlpha(1)
 	r.iconBox:Hide()
 	r.pin:Hide()
+	r.whereBtn:Hide()
 	r.gain:SetText("")
 	r.where:SetText("")
 	for _, t in ipairs(r.tags) do t:Hide() end
@@ -2383,13 +2803,20 @@ local function PaintItem(r, it, level)
 	local qr, qg, qb = QualityColor(it.info.quality)
 	r.iconBox.edge:SetColorTexture(qr, qg, qb, 0.9)
 	local nav = HasQuestie()
-	local right = nav and -24 or -6
-	r.pin:SetShown(nav)
+	local right = -24
+	r.pin:Show()
+	r.pin:Paint()
 	-- direita: a melhora em cima; embaixo o preço do leilão
 	r.gain:ClearAllPoints()
 	r.gain:SetPoint("TOPRIGHT", right, -3)
-	r.gain:SetText(GainText(it))
-	if it.score <= it.base then r.gain:SetTextColor(0.85, 0.45, 0.4) else r.gain:SetTextColor(0.35, 0.95, 0.35) end
+	if it.pair then
+		-- (sai a sua arma de duas mãos: vale a troca inteira, com a melhor da outra mão)
+		r.gain:SetText(GainText({ gain = it.pair }))
+		if it.pair <= 0 then r.gain:SetTextColor(0.85, 0.45, 0.4) else r.gain:SetTextColor(0.35, 0.95, 0.35) end
+	else
+		r.gain:SetText(GainText(it))
+		if it.score <= it.base then r.gain:SetTextColor(0.85, 0.45, 0.4) else r.gain:SetTextColor(0.35, 0.95, 0.35) end
+	end
 	r.extra:ClearAllPoints()
 	r.extra:SetPoint("BOTTOMRIGHT", right, 5)
 	r.extra:SetWordWrap(false)
@@ -2409,7 +2836,11 @@ local function PaintItem(r, it, level)
 	if dim == nil then dim = it.dim end
 	-- a que está na conta fica sempre com a faixa verde; a etiqueta diz por quê:
 	-- ESCOLHIDA (você trocou / "Gastar até") ou MELHOR (a recomendada)
-	if sel and (it.fit or it.mine) then
+	if it.locked then
+		-- fixada: entra na conta (se você trocou no quadro ao lado, a outra fica verde)
+		tags[#tags + 1] = { "lock", L.UP_TAG_LOCK }
+		if not M.pick[it.slot] then sel, dim = true, false end
+	elseif sel and (it.fit or it.mine) then
 		tags[#tags + 1] = { "buy", L.UP_TAG_BUY }
 	elseif (it.best or sel) and not dim then
 		tags[#tags + 1] = { "best", L.UP_TAG_BEST }
@@ -2417,7 +2848,11 @@ local function PaintItem(r, it, level)
 	r.pickBg:SetShown(sel == true)
 	r.pickBar:SetShown(sel == true)
 	r:SetAlpha(dim and 0.5 or 1)
-	if it.src ~= "ah" then tags[#tags + 1] = it.src == "quest" and { "quest", L.UP_TAG_QUEST } or { "boss", L.UP_TAG_BOSS } end
+	local srcTag
+	if it.src ~= "ah" then
+		tags[#tags + 1] = it.src == "quest" and { "quest", L.UP_TAG_QUEST } or { "boss", L.UP_TAG_BOSS }
+		srcTag = #tags
+	end
 	if it.buy then tags[#tags + 1] = { "ah", L.UP_TAG_AH } end
 	if it.info.minLv > level then tags[#tags + 1] = { "lv", string.format(L.UP_TAG_LV, it.info.minLv) } end
 	if M.InHunt(it.info.id) then tags[#tags + 1] = { "hunt", L.UP_TAG_HUNT } end
@@ -2437,6 +2872,20 @@ local function PaintItem(r, it, level)
 	r.where:SetPoint("LEFT", prev, "RIGHT", 5, 0)
 	r.where:SetPoint("RIGHT", r.extra, "LEFT", -6, 0)
 	r.where:SetText(it.short or it.where)
+	r.where:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+	-- CHEFE / MISSÃO e o nome do lugar: clique marca o caminho na seta
+	r.whereBtn:ClearAllPoints()
+	if nav and srcTag and r.tags[srcTag] then
+		local tg = r.tags[srcTag]
+		r.whereBtn:SetPoint("TOPLEFT", tg, "TOPLEFT", -2, 2)
+		r.whereBtn:SetPoint("BOTTOMLEFT", tg, "BOTTOMLEFT", -2, -2)
+		local w = r.where:GetStringWidth() or 0
+		local box = r.where:GetWidth() or 0
+		r.whereBtn:SetPoint("RIGHT", r.where, "LEFT", (box > 0 and math.min(w, box) or w) + 2, 0)
+		r.whereBtn:Show()
+	else
+		r.whereBtn:Hide()
+	end
 	r:Show()
 end
 
@@ -3085,7 +3534,101 @@ local function Current()
 	end
 	Try("HEAL", function() return GetSpellBonusHealing() end)
 	Try("ARMOR", function() return select(2, UnitArmor("player")) end)
+	-- DPS da arma principal (o que a dica dela diz)
+	Try("DPS", function()
+		local fn = (C_Item and C_Item.GetItemStats) or rawget(_G, "GetItemStats")
+		local link = EquippedLink(16)
+		local st = fn and link and fn(link)
+		if type(st) ~= "table" then return 0 end
+		for k, v in pairs(st) do
+			if type(k) == "string" and StatCode(k) == "DPS" then return Plain(v, "number") end
+		end
+		return 0
+	end)
+	-- DPS dos golpes brancos que o jogo mostra na ficha (média do dano ÷ velocidade)
+	Try("MELEE", function()
+		local lo, hi = UnitDamage("player")
+		local spd = UnitAttackSpeed("player")
+		lo, hi, spd = Plain(lo, "number"), Plain(hi, "number"), Plain(spd, "number")
+		if lo and hi and spd and spd > 0 then return (lo + hi) / 2 / spd end
+	end)
+	-- o que o jogo não informa direto (índices, Defesa, mana a cada 5 s...): a soma das peças vestidas
+	local GEAR = { CRIT = 1, HIT = 1, HASTE = 1, MASTERY = 1, VERS = 1, MP5 = 1, DEF = 1, DODGE = 1, PARRY = 1, BLOCK = 1, BLOCKV = 1 }
+	local fn = (C_Item and C_Item.GetItemStats) or rawget(_G, "GetItemStats")
+	local gear = {}
+	for _, slot in ipairs(EQ_SLOTS) do
+		local link = fn and EquippedLink(slot)
+		local ok, st = false, nil
+		if link then ok, st = pcall(fn, link) end
+		if ok and type(st) == "table" then
+			for k, v in pairs(st) do
+				local code = type(k) == "string" and StatCode(k)
+				local n = Plain(v, "number")
+				if code and n and GEAR[code] then gear[code] = (gear[code] or 0) + n end
+			end
+		end
+	end
+	for code in pairs(GEAR) do
+		if cur[code] == nil then cur[code] = gear[code] or 0 end
+	end
 	return cur
+end
+
+-- (as contas das linhas do quadro numa tabela só: o arquivo já está no limite de locais)
+local SK = {}
+-- DPS corpo a corpo = (DPS da arma + poder de ataque ÷ 14) × o bônus de dano do personagem.
+-- 14 é a regra do Forever (código da ficha do jogo); o bônus (talentos, encantamento da arma...)
+-- sai da comparação com o dano que o jogo mostra na ficha. Sem esse número: sem bônus.
+function SK.Mult(cur)
+	local base = (cur.DPS or 0) + (cur.AP or 0) / 14
+	if cur.MELEE and not cur.meleeEst and base > 0 then
+		local m = cur.MELEE / base
+		if m >= 0.5 and m <= 3 then return m, true end
+	end
+	return 1, false
+end
+-- a linha "DPS corpo a corpo": só para quem bate com a arma
+function SK.MeleeRole()
+	local _, class = UnitClass("player")
+	local role = M.Role and M.Role() or "str"
+	return class ~= "HUNTER" and role ~= "caster" and role ~= "healer"
+end
+function SK.AddMelee(d, cur)
+	-- o jogo não disse o dano: estima pela regra clássica
+	if not cur.MELEE and cur.DPS and cur.DPS > 0 and cur.AP then
+		cur.MELEE, cur.meleeEst = cur.DPS + cur.AP / 14, true
+	end
+	if cur.MELEE and SK.MeleeRole() then
+		d.MELEE = SK.Mult(cur) * ((d.DPS or 0) + (d.AP or 0) / 14)
+	else
+		cur.MELEE = nil
+	end
+end
+-- as linhas de cada seção (Ataque: + "DPS corpo a corpo" logo depois do DPS da arma)
+function SK.SecKeys(sec)
+	if sec[2][1] ~= "AP" then return sec[2] end
+	if not sec.plus then
+		sec.plus = {}
+		for _, k in ipairs(sec[2]) do sec.plus[#sec.plus + 1] = k end
+		sec.plus[#sec.plus + 1] = "MELEE"
+	end
+	return sec.plus
+end
+-- quanto precisa mudar para pintar de verde/vermelho (DPS: décimos contam)
+function SK.Eps(key) return (key == "DPS" or key == "MELEE") and 0.05 or 0.5 end
+
+-- o número da linha (DPS com uma casa: "43,9")
+function SK.NumK(key, v)
+	if key ~= "DPS" and key ~= "MELEE" then return Num(v) end
+	local s = string.format("%.1f", math.floor(math.abs(v) * 10 + 0.5) / 10)
+	if L.DECIMAL == "," then s = s:gsub("%.", ",") end
+	return (v < 0 and "-" or "") .. s
+end
+
+-- a diferença entre parênteses ("(+12)"; DPS corpo a corpo em %: "(+4,9%)")
+function SK.DiffText(key, c, dv)
+	if key == "MELEE" and c and c > 0 then return "(" .. GainText({ gain = dv / c * 100 }) .. ")" end
+	return "(" .. (dv > 0 and "+" or "") .. SK.NumK(key, dv) .. ")"
 end
 
 -- o que vem por consequência (aproximado: regras clássicas)
@@ -3109,34 +3652,50 @@ function M.Project(res)
 	local _, class = UnitClass("player")
 	local d, used = {}, {}
 	local fn = (C_Item and C_Item.GetItemStats) or rawget(_G, "GetItemStats")
-	local function Add(link, sign)
+	local function Add(link, sign, slot)
 		if not (link and fn) then return end
 		local ok, st = pcall(fn, link)
 		if not ok or type(st) ~= "table" then return end
+		st = M.FixStats(st)
 		for k, v in pairs(st) do
 			local n = Plain(v, "number")
 			local code = type(k) == "string" and StatCode(k)
+			if code == "DPS" and slot ~= 16 then code = nil end -- (DPS: só o da arma principal)
 			if n and code then d[code] = (d[code] or 0) + sign * n end
 		end
 	end
-	local gain = 0
+	local gain, on16, on17, two16 = 0, false, false, false
 	for _, slot in ipairs(SLOT_ORDER) do
 		local s = res.bySlot[slot]
 		if s and s.list[1] then
 			local n = #s.list
 			local def = s.off and 0 or math.min(s.def or 1, n)
-			local k = pick[slot] or def
-			if k > n then k, pick[slot] = def, nil end
+			local k = (not res.noPick and pick[slot]) or def
+			if k > n then
+				k = def
+				if not res.noPick then pick[slot] = nil end
+			end
 			local it = k > 0 and s.list[k] or nil
+			if slot == 17 and two16 then it = nil end -- (arma de duas mãos na conta: a outra mão fica vazia)
 			used[#used + 1] = { slot = slot, k = k, n = n, it = it or s.list[1], on = it ~= nil }
 			if it then
 				gain = gain + (it.gain or 0)
-				Add(it.info.link, 1)
-				Add(EquippedLink(it.vs), -1)
+				Add(it.info.link, 1, slot)
+				Add(EquippedLink(it.vs), -1, it.vs)
 				-- arma de duas mãos: sai também o que está na outra mão
-				if it.info.loc == "INVTYPE_2HWEAPON" then Add(EquippedLink(17), -1) end
+				if it.info.loc == "INVTYPE_2HWEAPON" then Add(EquippedLink(17), -1, 17) end
+				if slot == 16 then on16, two16 = true, it.info.loc == "INVTYPE_2HWEAPON" elseif slot == 17 then on17 = true end
 			end
 		end
+	end
+	-- modos de uma mão: sai a sua arma de duas mãos (uma vez) e a peça de outro tipo da mão secundária
+	local wx, total = res.wx, res.charScore or 0
+	if wx and total > 0 then
+		if wx.split and (on16 or on17) and not two16 then
+			gain = gain - (res.eq16 or 0) / total * 100
+			if not on16 then Add(EquippedLink(16), -1, 16) end
+		end
+		if wx.ohLost and on17 then gain = gain - (res.eq17 or 0) / total * 100 end
 	end
 	Derive(d)
 	return d, used, gain
@@ -3149,10 +3708,11 @@ function M.StatTipFull(raw)
 	for k, v in pairs(raw or {}) do d[k] = v end
 	Derive(d)
 	local cur = Current()
+	SK.AddMelee(d, cur)
 	GameTooltip:AddDoubleLine(" ", L.UP_ST_NOW .. "  ›  " .. L.UP_ST_WITH, 1, 1, 1, 0.6, 0.6, 0.6)
 	for _, sec in ipairs(STAT_SECTIONS) do
 		local shown = {}
-		for _, key in ipairs(sec[2]) do
+		for _, key in ipairs(SK.SecKeys(sec)) do
 			local dv = d[key] or 0
 			if (ALWAYS[key] and cur[key]) or cur[key] and dv ~= 0 or math.abs(dv) >= 0.5 then
 				if not (key == "MANA" and not cur.MANA) then shown[#shown + 1] = key end
@@ -3163,11 +3723,11 @@ function M.StatTipFull(raw)
 			for _, key in ipairs(shown) do
 				local dv = d[key] or 0
 				local c = cur[key]
-				local up, down = dv >= 0.5, dv <= -0.5
+				local up, down = dv >= SK.Eps(key), dv <= -SK.Eps(key)
 				local col = up and "|cff59f259" or down and "|cffff6060" or "|cffd8d0c0"
-				local delta = (up or down) and ("  " .. col .. "(" .. (up and "+" or "") .. Num(dv) .. ")|r") or ""
-				local right = c and ("|cff9a8f7a" .. Num(c) .. "  ›|r  " .. col .. Num(c + dv) .. "|r" .. delta)
-					or (col .. (up and "+" or "") .. Num(dv) .. "|r")
+				local delta = (up or down) and ("  " .. col .. SK.DiffText(key, c, dv) .. "|r") or ""
+				local right = c and ("|cff9a8f7a" .. SK.NumK(key, c) .. "  ›|r  " .. col .. SK.NumK(key, c + dv) .. "|r" .. delta)
+					or (col .. (up and "+" or "") .. SK.NumK(key, dv) .. "|r")
 				GameTooltip:AddDoubleLine("   " .. L["UP_ST_" .. key], right, 0.85, 0.85, 0.85, 1, 1, 1)
 			end
 		end
@@ -3179,6 +3739,8 @@ local function StatRow(parent)
 	r:SetHeight(18)
 	r.name = UI.Label(r, "", "GameFontNormalSmall", C.gold)
 	r.name:SetPoint("LEFT", 8, 0)
+	r.name:SetJustifyH("LEFT")
+	r.name:SetWordWrap(false)
 	-- colunas de largura fixa: agora | › | com os itens | (diferença)
 	r.diff = UI.Label(r, "", "GameFontNormalSmall")
 	r.diff:SetPoint("RIGHT", -4, 0)
@@ -3186,14 +3748,25 @@ local function StatRow(parent)
 	r.diff:SetJustifyH("RIGHT")
 	r.new = UI.Label(r, "", "GameFontHighlight")
 	r.new:SetPoint("RIGHT", -66, 0)
-	r.new:SetWidth(80)
+	r.new:SetWidth(60)
 	r.new:SetJustifyH("RIGHT")
 	r.arrow = UI.Label(r, "›", "GameFontDisableSmall", C.muted)
-	r.arrow:SetPoint("RIGHT", -152, 0)
+	r.arrow:SetPoint("RIGHT", -132, 0)
 	r.cur = UI.Label(r, "", "GameFontHighlightSmall", C.muted)
-	r.cur:SetPoint("RIGHT", -166, 0)
-	r.cur:SetWidth(70)
+	r.cur:SetPoint("RIGHT", -146, 0)
+	r.cur:SetWidth(46)
 	r.cur:SetJustifyH("RIGHT")
+	-- (o nome acaba antes da coluna "agora": nome comprido corta em vez de ficar por cima)
+	r.name:SetPoint("RIGHT", r.cur, "LEFT", -4, 0)
+	r:SetScript("OnEnter", function(self)
+		if not self.tip then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(self.name:GetText() or "", 1, 0.82, 0.2)
+		GameTooltip:AddLine(self.tip, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	r:EnableMouse(false)
 	return r
 end
 
@@ -3221,10 +3794,13 @@ local function PaintStats(res, side)
 	v:Show()
 	local d, used, gain = M.Project(res)
 	local cur = Current()
+	SK.AddMelee(d, cur)
 	local y = 0
 	-- o resumo de cima passa a ser o das peças escolhidas
 	if not side then
-		panel.sum:SetText(gain > 0 and string.format(L.UP_SUM_PICK, "|cff59f259" .. GainText({ gain = gain }) .. "|r") or "")
+		-- (pode ficar negativo: trocar a duas mãos por uma mão + escudo às vezes piora)
+		panel.sum:SetText(math.abs(gain) >= 0.05 and string.format(L.UP_SUM_PICK, (gain > 0 and "|cff59f259" or "|cffff6060")
+			.. GainText({ gain = gain }) .. "|r") or "")
 	end
 	-- os itens da conta: clique troca pela próxima opção, botão direito tira/põe
 	v.icons = v.icons or {}
@@ -3248,10 +3824,15 @@ local function PaintStats(res, side)
 			end)
 			b.num:SetPoint("BOTTOMRIGHT", 1, -1)
 			b.num:SetTextColor(1, 1, 1)
+			b.lock = b:CreateTexture(nil, "OVERLAY", nil, 2)
+			b.lock:SetSize(11, 11)
+			b.lock:SetPoint("TOPLEFT", -2, 2)
+			M.LockTexture(b.lock)
+			b.lock:SetVertexColor(1, 0.82, 0.3)
 			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			b:SetScript("OnClick", function(self, button)
 				local u2 = self.u
-				if not u2 then return end
+				if not u2 or self.hunt then return end
 				-- ciclo 1 › 2 › ... › n › fora da conta (0) › 1; esquerdo avança, direito volta
 				local nxt
 				if button == "RightButton" then
@@ -3271,8 +3852,13 @@ local function PaintStats(res, side)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				pcall(GameTooltip.SetHyperlink, GameTooltip, u2.it.info.link)
 				GameTooltip:AddLine(" ")
+				if self.hunt then
+					if u2.it.where then GameTooltip:AddLine(u2.it.where, 1, 0.82, 0.4, true) end
+					GameTooltip:Show()
+					return
+				end
 				if u2.on then
-					GameTooltip:AddLine(string.format(L.UP_ST_OPT, u2.k, u2.n, SlotName(u2.slot), GainText(u2.it)), 0.4, 1, 0.4, true)
+					GameTooltip:AddLine(string.format(L.UP_ST_OPT, u2.k, u2.n, SlotName(u2.slot), GainText(u2.it.pair and { gain = u2.it.pair } or u2.it)), 0.4, 1, 0.4, true)
 					GameTooltip:AddLine(u2.it.where, 1, 0.82, 0.4, true)
 				else
 					GameTooltip:AddLine(string.format(L.UP_ST_NONE, SlotName(u2.slot)), 1, 0.5, 0.4, true)
@@ -3284,10 +3870,12 @@ local function PaintStats(res, side)
 			v.icons[i] = b
 		end
 		b.u = u
+		b.hunt = res.noPick
 		b.icon:SetTexture(it.info.icon or 134400)
 		pcall(b.icon.SetDesaturated, b.icon, not u.on)
 		b.off:SetShown(not u.on)
 		b.num:SetText((u.on and u.n > 1) and (u.k .. "/" .. u.n) or "")
+		b.lock:SetShown(u.on and it.locked == true)
 		local perRow = math.max(1, math.floor((v:GetWidth() or 400) / 29))
 		local col, row = (i - 1) % perRow, math.floor((i - 1) / perRow)
 		b:ClearAllPoints()
@@ -3300,12 +3888,57 @@ local function PaintStats(res, side)
 	v.hint = v.hint or UI.Label(v, L.UP_ST_HINT, "GameFontDisableSmall", C.muted)
 	v.hint:ClearAllPoints()
 	v.hint:SetPoint("TOPLEFT", v, "TOPLEFT", 2, -y)
-	v.hint:SetShown(#used > 0)
-	if #used > 0 then y = y + 16 end
+	-- (na Lista os ícones são só para consulta: sem dica de clique nem cadeados)
+	v.hint:SetShown(#used > 0 and not res.noPick)
+	local nLock = res.noPick and 0 or M.LockCount()
+	if not v.unlock then
+		v.unlock = CreateFrame("Button", nil, v)
+		v.unlock:SetHeight(14)
+		v.unlock.text = UI.Label(v.unlock, "", "GameFontNormalSmall", C.gold)
+		v.unlock.text:SetPoint("RIGHT")
+		v.unlock.tex = v.unlock:CreateTexture(nil, "ARTWORK")
+		v.unlock.tex:SetSize(11, 11)
+		v.unlock.tex:SetPoint("RIGHT", v.unlock.text, "LEFT", -3, 0)
+		M.LockTexture(v.unlock.tex)
+		v.unlock.tex:SetVertexColor(1, 0.82, 0.3)
+		v.unlock:SetScript("OnClick", function()
+			M.UnlockAll()
+			M.Dirty()
+			M.Paint()
+		end)
+		v.unlock:SetScript("OnEnter", function(self)
+			self.text:SetTextColor(1, 1, 1)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.UP_LOCK_ALL_T, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.UP_LOCK_ALL_TT, 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		v.unlock:SetScript("OnLeave", function(self)
+			self.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+			GameTooltip:Hide()
+		end)
+	end
+	v.unlock.text:SetText(string.format(L.UP_LOCK_ALL, nLock))
+	v.unlock:SetWidth((v.unlock.text:GetStringWidth() or 80) + 16)
+	v.unlock:SetShown(nLock > 0)
+	-- a dica usa a largura toda e quebra em 2 linhas em vez de cortar
+	local vw = v:GetWidth() or 300
+	v.hint:SetWidth(math.max(80, vw - 4))
+	v.hint:SetJustifyH("LEFT")
+	v.hint:SetWordWrap(true)
+	if #used > 0 and not res.noPick then y = y + math.max(16, math.ceil(v.hint:GetStringHeight() or 12) + 4) end
+	-- "Soltar fixadas" vai à esquerda da linha "agora › com os itens";
+	-- se não couber (texto longo, painel estreito), ganha uma linha só dele
+	if nLock > 0 then
+		v.unlock:ClearAllPoints()
+		v.unlock:SetPoint("TOPLEFT", v, "TOPLEFT", -2, -y)
+		local free = vw - 146 - (v.colNow and v.colNow:GetStringWidth() or 40) - 10
+		if (v.unlock:GetWidth() or 0) > free then y = y + 16 end
+	end
 	-- colunas: Agora › Com os itens  (diferença)
 	v.colNow = v.colNow or UI.Label(v, L.UP_ST_NOW, "GameFontDisableSmall", C.muted)
 	v.colNow:ClearAllPoints()
-	v.colNow:SetPoint("TOPRIGHT", v, "TOPRIGHT", -166, -y)
+	v.colNow:SetPoint("TOPRIGHT", v, "TOPRIGHT", -146, -y)
 	v.colNew = v.colNew or UI.Label(v, L.UP_ST_WITH, "GameFontDisableSmall", C.muted)
 	v.colNew:ClearAllPoints()
 	v.colNew:SetPoint("TOPRIGHT", v, "TOPRIGHT", -66, -y)
@@ -3314,7 +3947,7 @@ local function PaintStats(res, side)
 	local nh, nr = 0, 0
 	for _, sec in ipairs(STAT_SECTIONS) do
 		local shown = {}
-		for _, key in ipairs(sec[2]) do
+		for _, key in ipairs(SK.SecKeys(sec)) do
 			local dv = d[key] or 0
 			if (ALWAYS[key] and cur[key]) or cur[key] and dv ~= 0 or math.abs(dv) >= 0.5 then
 				if not (key == "MANA" and not cur.MANA) then shown[#shown + 1] = key end
@@ -3340,12 +3973,22 @@ local function PaintStats(res, side)
 				r.name:SetText(L["UP_ST_" .. key])
 				local dv = d[key] or 0
 				local c = cur[key]
-				r.cur:SetText(c and Num(c) or "—")
-				local up = dv >= 0.5
-				local down = dv <= -0.5
+				r.cur:SetText(c and SK.NumK(key, c) or "—")
+				local up = dv >= SK.Eps(key)
+				local down = dv <= -SK.Eps(key)
 				local col = up and "|cff59f259" or down and "|cffff6060" or "|cffd8d0c0"
-				r.new:SetText(c and (col .. Num(c + dv) .. "|r") or (col .. (up and "+" or "") .. Num(dv) .. "|r"))
-				r.diff:SetText((up or down) and (col .. "(" .. (up and "+" or "") .. Num(dv) .. ")|r") or "")
+				r.new:SetText(c and (col .. SK.NumK(key, c + dv) .. "|r") or (col .. (up and "+" or "") .. SK.NumK(key, dv) .. "|r"))
+				r.diff:SetText((up or down) and (col .. SK.DiffText(key, c, dv) .. "|r") or "")
+				-- (DPS corpo a corpo: a dica explica a conta)
+				if key == "MELEE" then
+					local m, measured = SK.Mult(cur)
+					local ms = string.format("%.2f", m)
+					if L.DECIMAL == "," then ms = ms:gsub("%.", ",") end
+					r.tip = string.format(L.UP_ST_MELEE_TT, measured and string.format(L.UP_ST_MELEE_GAME, ms) or L.UP_ST_MELEE_RULE)
+				else
+					r.tip = nil
+				end
+				r:EnableMouse(r.tip ~= nil)
 				r:Show()
 				y = y + 18
 			end
@@ -3364,53 +4007,12 @@ end
 
 -- layoutOnly: só redesenha (rolar, esticar) com a conta que já tem
 -- o "atributos ›" do resumo: list = { { nome, valor }, ... } (nil = some)
-function M.SumMore(list)
-	local more, box = panel and panel.sumMore, panel and panel.sumBox
-	if not more then return end
-	local has = type(list) == "table" and #list > 0
-	more:SetShown(has)
-	if not has then
-		box:Hide()
-		more.text:SetText(L.UP_SUM_MORE)
-		return
-	end
-	panel.sum:SetPoint("RIGHT", more, "LEFT", -8, 0)
-	for i, e in ipairs(list) do
-		local r = box.rows[i]
-		if not r then
-			r = {}
-			r.name = UI.Label(box, "", "GameFontHighlightSmall", C.text)
-			r.val = UI.Label(box, "", "GameFontHighlightSmall", { 0.35, 0.95, 0.35 })
-			r.val:SetJustifyH("RIGHT")
-			r.line = box:CreateTexture(nil, "BORDER")
-			r.line:SetHeight(1)
-			r.line:SetColorTexture(1, 1, 1, 0.05)
-			box.rows[i] = r
-		end
-		local y = -26 - (i - 1) * 18
-		r.name:ClearAllPoints(); r.name:SetPoint("TOPLEFT", box, "TOPLEFT", 12, y)
-		r.val:ClearAllPoints(); r.val:SetPoint("TOPRIGHT", box, "TOPRIGHT", -12, y)
-		r.line:ClearAllPoints()
-		r.line:SetPoint("TOPLEFT", box, "TOPLEFT", 10, y - 14)
-		r.line:SetPoint("TOPRIGHT", box, "TOPRIGHT", -10, y - 14)
-		local v = tonumber(e[2]) or 0
-		r.name:SetText(e[1])
-		r.val:SetText(v < 0 and ("|cffff6060" .. tostring(v) .. "|r") or ("+" .. tostring(v)))
-		r.name:Show(); r.val:Show(); r.line:Show()
-	end
-	for i = #list + 1, #box.rows do
-		local r = box.rows[i]
-		r.name:Hide(); r.val:Hide(); r.line:Hide()
-	end
-	box:SetHeight(26 + #list * 18 + 6)
-end
-
 -- o que muda a conta (sem nada disso mudar e sem evento novo, a última conta vale)
 local function ComputeKey()
 	local d = D()
 	return table.concat({ panel.embedded and "ah" or "-", tostring(d.filter), tostring(d.role), tostring(d.armorMode), tostring(d.weapons), tostring(d.ahead),
 		tostring(d.perSlot), tostring(d.minTotal), tostring(d.rich), tostring(d.budget), tostring(d.spend), tostring(d.quests),
-		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or ""), tostring(select(2, MainTree())), AF.AdvKey() }, "|")
+		tostring(UnitLevel and UnitLevel("player")), tostring(d.budget and GetMoney and GetMoney() or ""), tostring((select(2, MainTree()))), AF.AdvKey() }, "|")
 end
 function M.Paint(layoutOnly)
 	if not (panel and panel:IsShown()) then return end
@@ -3442,7 +4044,7 @@ function M.Paint(layoutOnly)
 	end
 	local _, class = UnitClass("player")
 	local cname = (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class]) or class or "?"
-	panel.sub:SetText(string.format(L.UP_SUB, cname, res.level))
+	panel.sub:SetText(string.format(res.withAH and L.UP_SUB_AH or L.UP_SUB, cname, res.level))
 	panel.role.text:SetText(RoleLabel(res))
 	panel.role:SetWidth(math.max(60, (panel.role.text:GetStringWidth() or 60) + 16))
 	-- na aba do leilão o X do painel fica escondido: a fileira de cima encosta na mesma margem de Itens / Lista
@@ -3502,24 +4104,29 @@ function M.Paint(layoutOnly)
 	else
 		panel.sum:SetText("")
 	end
-	M.SumMore(res.sumGain and res.sumList or nil)
 	local view = D().view or "list"
 	-- na aba do leilão (larga) a lista e os atributos ficam lado a lado
 	local emb = panel.embedded
-	if emb and view == "stats" then view = "list" end
-	local split = emb and view == "list" and not res.noFDJ
-	panel.splitOn = split
-	for _, b in ipairs(panel.views or {}) do b.Update() end
-	if emb then
-		-- só "Itens" (com os atributos ao lado) e "Lista"
-		panel.views[2]:Hide()
-		panel.views[1]:ClearAllPoints()
-		panel.views[1]:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 76, -50)
-	else
-		panel.views[2]:Show()
-		panel.views[1]:ClearAllPoints()
-		panel.views[1]:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 152, -50)
+	-- a antiga aba Atributos virou a gaveta ao lado da janela ("atributos ›")
+	if view == "stats" then
+		view = "list"
+		D().view = "list"
+		if not emb then D().side = true end
 	end
+	-- gaveta: os atributos numa caixa colada à direita da janela (fora do leilão)
+	local listy = view == "list" or view == "hunt"
+	local side = not emb and D().side == true and listy and not res.noFDJ
+	-- aba do leilão: em Itens os atributos ficam sempre ao lado; na Lista só
+	-- quando você abre ("atributos ›"), e aí a lista encolhe para a esquerda
+	local ahSide = emb and view == "hunt" and D().ahSide == true
+	local split = (emb and (view == "list" or ahSide) and not res.noFDJ) or side
+	panel.splitOn = split
+	M.splitOn = split
+	for _, b in ipairs(panel.views or {}) do b.Update() end
+	-- só "Itens" e "Lista" (os atributos ficam ao lado)
+	panel.views[2]:Hide()
+	panel.views[1]:ClearAllPoints()
+	panel.views[1]:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 76, -50)
 	local hunt = view == "hunt"
 	-- Filtro avançado: na linha do resumo, antes do texto (não vale para a Lista)
 	if panel.advBtn then
@@ -3547,12 +4154,31 @@ function M.Paint(layoutOnly)
 	-- os filtros não valem para a Lista (ela é o que você escolheu) nem na
 	-- aba do leilão (lá é sempre o que está à venda)
 	for _, b in ipairs(panel.chips or {}) do b:SetShown(not hunt and not emb) end
-	panel.build:SetShown((view == "stats" or split) and not res.noFDJ)
+	panel.build:SetShown((view == "stats" or split) and not hunt and not res.noFDJ)
 	-- áreas
 	local la, sa = panel.listArea, panel.statsArea
 	la:ClearAllPoints()
 	sa:ClearAllPoints()
-	if split then
+	local dr = panel.drawer
+	sa:SetParent(side and dr or panel.body)
+	dr:SetShown(side)
+	if side then
+		-- à direita da janela; se passar da tela (janela já larga ou encostada
+		-- no leilão), abre à esquerda
+		dr:ClearAllPoints()
+		local pr, sr = panel:GetRight(), UIParent and UIParent:GetRight()
+		if pr and sr and pr + 304 > sr then
+			dr:SetPoint("TOPRIGHT", panel, "TOPLEFT", -4, 0)
+			dr:SetPoint("BOTTOMRIGHT", panel, "BOTTOMLEFT", -4, 0)
+		else
+			dr:SetPoint("TOPLEFT", panel, "TOPRIGHT", 4, 0)
+			dr:SetPoint("BOTTOMLEFT", panel, "BOTTOMRIGHT", 4, 0)
+		end
+		la:SetAllPoints(panel.body)
+		sa:SetPoint("TOPLEFT", dr, "TOPLEFT", 10, -30)
+		sa:SetPoint("BOTTOMRIGHT", dr, "BOTTOMRIGHT", -8, 10)
+		panel.split:Hide()
+	elseif split then
 		local w = panel.body:GetWidth() or 700
 		if type(w) ~= "number" or w < 300 then w = 700 end
 		la:SetPoint("TOPLEFT", panel.body, "TOPLEFT")
@@ -3577,11 +4203,13 @@ function M.Paint(layoutOnly)
 	panel.spend:SetShown(ahCtl and res.budget ~= nil)
 	panel.richBtn:SetShown(ahCtl)
 	panel.sum:SetPoint("RIGHT", panel, "RIGHT", ahCtl and (-PAD - 196) or -PAD, 0)
-	if ahCtl or view ~= "list" then
-		M.SumMore(nil)
-	elseif panel.sumMore:IsShown() then
-		panel.sum:SetPoint("RIGHT", panel.sumMore, "LEFT", -8, 0)
-	end
+	local more = panel.sumMore
+	more:SetShown((emb and view == "hunt" or not emb and listy) and not res.noFDJ)
+	more.text:SetText((side or ahSide) and L.UP_SUM_LESS or L.UP_SUM_MORE)
+	more:SetWidth(math.max(60, (more.text:GetStringWidth() or 60) + 6))
+	more:ClearAllPoints()
+	more:SetPoint("TOPRIGHT", panel, "TOPRIGHT", ahCtl and (-PAD - 196) or (-PAD - 2), -80)
+	if more:IsShown() then panel.sum:SetPoint("RIGHT", more, "LEFT", -8, 0) end
 	if ahCtl then
 		local eb = panel.spend.edit
 		if not eb:HasFocus() then
@@ -3616,7 +4244,8 @@ function M.Paint(layoutOnly)
 	end
 	-- lado a lado: os atributos (com rolagem própria) à direita da lista
 	if split then
-		local h = PaintStats(res, true)
+		-- na Lista: as peças que faltam pegar
+		local h = PaintStats(hunt and M.HuntRes() or res, true)
 		local sh = sa:GetHeight() or 300
 		if type(sh) ~= "number" or sh <= 0 then sh = 300 end
 		local smax = math.max(0, math.floor(h - sh + 0.5))
@@ -3690,6 +4319,14 @@ function M.Paint(layoutOnly)
 			end
 			panel.sum:SetText(string.format(roles and L.UP_H_SUM_SHORT or L.UP_H_SUM, hdone, htotal))
 			panel.bar:SetShown(true)
+			panel.bar:ClearAllPoints()
+			if more:IsShown() then
+				panel.bar:SetWidth(60)
+				panel.bar:SetPoint("RIGHT", more, "LEFT", -10, 0)
+			else
+				panel.bar:SetWidth(120)
+				panel.bar:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 2, -85)
+			end
 			local w = panel.bar:GetWidth() or 120
 			panel.bar.fill:SetWidth(math.max(1, w * hdone / htotal))
 		else
@@ -4009,11 +4646,22 @@ do
 		local a = AF.Adv()
 		local pw = panel:GetWidth() or 500
 		if type(pw) ~= "number" or pw <= 0 then pw = 500 end
-		local W = math.floor(math.min(640, math.max(300, pw - 2 * PAD)))
+		-- a largura da janela (no mínimo 560: duas colunas folgadas)
+		local W = math.floor(math.min(640, math.max(560, pw - 2 * PAD)))
 		f:SetWidth(W)
 		local cw = W - 14
 		local c = f.c
 		c:SetWidth(cw)
+		-- quantas peças batem (e quantas melhoram), ao vivo
+		local res = M.last
+		if AF.AdvOn(a) and res and res.adv then
+			f.count:SetText(string.format(L.UP_ADV_COUNT, res.advHits or 0, res.advUps or 0))
+			f.count:Show()
+			f.sub:Hide()
+		else
+			f.count:Hide()
+			f.sub:Show()
+		end
 		local two = cw >= 470
 		local X1 = 12
 		local LW = two and math.floor((cw - 24 - 22) * 0.56) or (cw - 24)
@@ -4036,28 +4684,73 @@ do
 			b.Update()
 		end
 		y = y - math.ceil(#f.chips / per) * (CH + CG) - 4
+		-- totais (somam o que vale o mesmo para a sua classe)
+		f.hTot:SetShown(#f.tchips > 0)
+		if #f.tchips > 0 then
+			y = Head(f.hTot, X1, y - 2)
+			-- nomes mais longos ("Dano mág. total"): menos por linha para não cortar
+			local need = 0
+			for _, b in ipairs(f.tchips) do need = math.max(need, (b.text:GetStringWidth() or 60) + 14) end
+			local perT = math.max(1, math.min(per, math.floor((LW + CG) / (need + CG))))
+			local TW = math.floor((LW - (perT - 1) * CG) / perT)
+			for i, b in ipairs(f.tchips) do
+				local col, row = (i - 1) % perT, math.floor((i - 1) / perT)
+				b:SetWidth(TW)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + col * (TW + CG), y - row * (CH + CG))
+				b.Update()
+			end
+			y = y - math.ceil(#f.tchips / perT) * (CH + CG) - 4
+		end
 		local sel = {}
-		for _, code in ipairs(AF.ADV_STATS) do
+		for _, code in ipairs(AF.AllCodes()) do
 			if a.stats[code] then sel[#sel + 1] = code end
 		end
 		local both = #sel >= 2
 		f.needL:SetShown(both)
 		f.needAll:SetShown(both)
 		f.needAny:SetShown(both)
+		f.needSum:SetShown(both)
+		f.sumL:SetShown(both and a.sumOn == true)
+		f.sumBox:SetShown(both and a.sumOn == true)
 		if both then
 			f.needL:ClearAllPoints()
 			f.needL:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + 2, y - 4)
 			local lw = f.needL:GetStringWidth() or 70
-			local bw = math.max(60, math.min(96, math.floor((LW - lw - 10 - CG) / 2)))
+			-- largura do maior texto ("Qualquer um"); se os 3 não cabem ao lado
+			-- de "Precisa ter:", descem para a linha de baixo
+			local need = 0
+			for _, b in ipairs({ f.needAll, f.needAny, f.needSum }) do
+				need = math.max(need, (b.text:GetStringWidth() or 60) + 14)
+			end
+			local x0 = lw + 10
+			if 3 * need + 2 * CG > LW - x0 then
+				x0 = 0
+				y = y - 18
+			end
+			local bw = math.max(math.floor(need), math.min(96, math.floor((LW - x0 - 2 * CG) / 3)))
 			f.needAll:SetWidth(bw)
 			f.needAny:SetWidth(bw)
+			f.needSum:SetWidth(bw)
 			f.needAll:ClearAllPoints()
-			f.needAll:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + lw + 10, y)
+			f.needAll:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + x0, y)
 			f.needAny:ClearAllPoints()
 			f.needAny:SetPoint("LEFT", f.needAll, "RIGHT", CG, 0)
+			f.needSum:ClearAllPoints()
+			f.needSum:SetPoint("LEFT", f.needAny, "RIGHT", CG, 0)
 			f.needAll.Update()
 			f.needAny.Update()
+			f.needSum.Update()
 			y = y - (CH + 6)
+			if a.sumOn then
+				-- Soma: o mínimo da soma (Vigor + Intelecto ≥ 20)
+				f.sumL:ClearAllPoints()
+				f.sumL:SetPoint("TOPLEFT", c, "TOPLEFT", X1 + x0 + 2, y - 3)
+				f.sumBox:ClearAllPoints()
+				f.sumBox:SetPoint("LEFT", f.sumL, "RIGHT", 6, 0)
+				f.sumBox.Update()
+				y = y - 22
+			end
 		end
 		for i, code in ipairs(sel) do
 			local r = Row(i)
@@ -4107,7 +4800,7 @@ do
 		y2 = y2 - 28
 		-- outros
 		y2 = Head(f.hOther, X2, y2)
-		for _, ck in ipairs({ f.set, f.notUp, f.allLv }) do
+		for _, ck in ipairs({ f.set, f.notUp, f.allLv, f.noRaid }) do
 			ck:ClearAllPoints()
 			ck:SetPoint("TOPLEFT", c, "TOPLEFT", X2 + 2, y2)
 			ck:SetWidth(RW - 2)
@@ -4143,10 +4836,11 @@ do
 		if type(nh) ~= "number" or nh < 10 then nh = 24 end
 		local contentH = -(yb - nh - 8)
 		c:SetHeight(contentH)
-		-- até o fundo da janela (no painel do personagem e na aba do leilão)
+		-- até o fundo da tela (não da janela: com a janela baixa o cartão ficava
+		-- espremido e cortava no meio das fileiras)
 		local top = f.anchor and f.anchor:GetBottom()
-		local bottom = panel:GetBottom()
-		local avail = (top and bottom) and (top - 4 - bottom - 8) or 520
+		local bottom = UIParent and UIParent:GetBottom() or 0
+		local avail = top and (top - 4 - bottom - 12) or 520
 		local h = math.floor(math.max(160, math.min(HEAD + contentH + 4, avail)))
 		f:SetHeight(h)
 		f.viewH = h - HEAD - 4
@@ -4179,6 +4873,10 @@ do
 		end)
 		local sub = UI.Label(f, L.UP_ADV_SUB, "GameFontDisableSmall", C.muted)
 		sub:SetPoint("TOPLEFT", 12, -29)
+		f.sub = sub
+		-- com o filtro ligado, a contagem toma o lugar desta linha
+		f.count = UI.Label(f, "", "GameFontNormalSmall", C.gold)
+		f.count:SetPoint("TOPLEFT", 12, -29)
 		local line = f:CreateTexture(nil, "ARTWORK")
 		line:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.25)
 		line:SetHeight(1)
@@ -4254,9 +4952,44 @@ do
 				b:HookScript("OnLeave", function() GameTooltip:Hide() end)
 			end
 		end
+		f.hTot = Head(L.UP_ADV_TOTALS)
+		f.tchips = {}
+		for _, code in ipairs(AF.ADV_TOTALS) do
+			local b = Chip(c, 72, AF.AdvLabel(code),
+				function() return AF.Adv().stats[code] ~= nil end,
+				function()
+					local a = AF.Adv()
+					if a.stats[code] then a.stats[code] = nil else a.stats[code] = {} end
+					if next(a.stats) == nil and a.sort == "stat" then a.sort = "gain" end
+				end)
+			b:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(AF.AdvLabel(code), 1, 0.82, 0.2)
+				GameTooltip:AddLine(L["UP_AFT_" .. code], 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+			f.tchips[#f.tchips + 1] = b
+		end
 		f.needL = UI.Label(c, L.UP_ADV_NEED, "GameFontHighlightSmall", C.text)
-		f.needAll = Chip(c, 92, L.UP_ADV_ALL, function() return not AF.Adv().any end, function() AF.Adv().any = false end)
-		f.needAny = Chip(c, 92, L.UP_ADV_ANY, function() return AF.Adv().any == true end, function() AF.Adv().any = true end)
+		f.needAll = Chip(c, 92, L.UP_ADV_ALL, function() local a = AF.Adv() return not a.any and not a.sumOn end,
+			function() local a = AF.Adv() a.any, a.sumOn = false, false end)
+		f.needAny = Chip(c, 92, L.UP_ADV_ANY, function() local a = AF.Adv() return a.any == true and not a.sumOn end,
+			function() local a = AF.Adv() a.any, a.sumOn = true, false end)
+		f.needSum = Chip(c, 92, L.UP_ADV_SUM, function() return AF.Adv().sumOn == true end,
+			function() local a = AF.Adv() a.any, a.sumOn = false, true end)
+		for _, b in ipairs({ f.needAll, f.needAny, f.needSum }) do
+			local tip = b == f.needAll and L.UP_ADV_ALL_TT or (b == f.needAny and L.UP_ADV_ANY_TT or L.UP_ADV_SUM_TT)
+			b:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(self.text:GetText() or "", 1, 0.82, 0.2)
+				GameTooltip:AddLine(tip, 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		end
+		f.sumL = UI.Label(c, L.UP_ADV_SUM_MIN, "GameFontHighlightSmall", C.text)
+		f.sumBox = NumBox(c, 52, function() return AF.Adv().sumMin end, function(n) AF.Adv().sumMin = n end, true)
 		f.hWpn = Head(L.UP_ADV_WEAPON)
 		f.dpsL = UI.Label(c, L.UP_ADV_DPS, "GameFontHighlightSmall", C.text)
 		f.dps = NumBox(c, 52, function() return AF.Adv().dps end, function(n) AF.Adv().dps = n end, true)
@@ -4293,8 +5026,19 @@ do
 			GameTooltip:Show()
 		end)
 		f.allLv:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		f.noRaid = UI.Check(c, L.UP_ADV_NORAID, function() return AF.Adv().noRaid end, function(v)
+			AF.Adv().noRaid = v and true or false
+			Refresh()
+		end)
+		f.noRaid:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(L.UP_ADV_NORAID, 1, 0.82, 0.2)
+			GameTooltip:AddLine(L.UP_ADV_NORAID_TT, 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		f.noRaid:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		-- texto menor, quebra a linha dentro da coluna
-		for _, ck in ipairs({ f.set, f.notUp, f.allLv }) do
+		for _, ck in ipairs({ f.set, f.notUp, f.allLv, f.noRaid }) do
 			ck.label:SetFontObject("GameFontHighlightSmall")
 			ck.label:SetJustifyH("LEFT")
 		end
@@ -4478,31 +5222,32 @@ local function CreatePanel()
 	end)
 	advBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	panel.advBtn = advBtn
-	-- "atributos ›": abre, embaixo do resumo, o ganho de cada atributo um por linha
+	-- "atributos ›": abre/fecha a gaveta com os atributos ao lado da janela (a mesma
+	-- conta do painel do leilão; a caixinha antiga somava cru e dava outros números)
 	local more = CreateFrame("Button", nil, panel)
 	more:SetHeight(16)
 	more.text = UI.Label(more, L.UP_SUM_MORE, "GameFontHighlightSmall", C.gold)
 	more.text:SetPoint("RIGHT", 0, 0)
 	more:SetWidth(math.max(60, (more.text:GetStringWidth() or 60) + 4))
 	more:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -PAD - 2, -80)
-	more:SetScript("OnEnter", function(self) self.text:SetTextColor(1, 1, 1) end)
-	more:SetScript("OnLeave", function(self) self.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3]) end)
+	more:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(1, 1, 1)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L.UP_SUM_BOX, 1, 0.82, 0.2)
+		GameTooltip:AddLine(L.UP_SUM_MORE_TT, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	more:SetScript("OnLeave", function(self)
+		self.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+		GameTooltip:Hide()
+	end)
 	more:Hide()
 	panel.sumMore = more
-	local box = CreateFrame("Frame", nil, panel)
-	box:SetFrameLevel(panel:GetFrameLevel() + 30)
-	box:SetWidth(230)
-	box:SetPoint("TOPRIGHT", more, "BOTTOMRIGHT", 2, -4)
-	UI.Box(box, C.gold, { 0.06, 0.05, 0.04, 0.98 })
-	box:EnableMouse(true)
-	box.title = UI.Label(box, L.UP_SUM_BOX, "GameFontNormalSmall", C.gold)
-	box.title:SetPoint("TOPLEFT", 10, -8)
-	box.rows = {}
-	box:Hide()
-	panel.sumBox = box
 	more:SetScript("OnClick", function()
-		box:SetShown(not box:IsShown())
-		more.text:SetText(box:IsShown() and L.UP_SUM_LESS or L.UP_SUM_MORE)
+		GameTooltip:Hide()
+		-- (na aba do leilão abre dentro da janela; no personagem, a gaveta ao lado)
+		if panel.embedded then D().ahSide = not D().ahSide else D().side = not D().side end
+		M.Paint(true)
 	end)
 	-- filtro Leilão: "Gastar até" (só nesse modo) e ordem
 	-- [ 10     (moeda) ]  em branco: todo o seu ouro
@@ -4666,6 +5411,23 @@ local function CreatePanel()
 	panel.statsArea = CreateFrame("Frame", nil, panel.body)
 	panel.statsArea:SetAllPoints()
 	if panel.statsArea.SetClipsChildren then panel.statsArea:SetClipsChildren(true) end
+	-- gaveta dos atributos: colada à direita da janela, mesma altura
+	local dr = CreateFrame("Frame", nil, panel)
+	dr:SetPoint("TOPLEFT", panel, "TOPRIGHT", 4, 0)
+	dr:SetPoint("BOTTOMLEFT", panel, "BOTTOMRIGHT", 4, 0)
+	dr:SetWidth(300)
+	UI.Box(dr, C.line, { 0.05, 0.045, 0.04, 0.97 })
+	dr:EnableMouse(true)
+	dr.title = UI.Label(dr, L.UP_H_ALL, "GameFontNormal", C.gold)
+	dr.title:SetPoint("TOPLEFT", 12, -9)
+	dr.close = UI.CloseButton(dr, 18)
+	dr.close:SetPoint("TOPRIGHT", -5, -5)
+	dr.close:SetScript("OnClick", function()
+		D().side = false
+		M.Paint(true)
+	end)
+	dr:Hide()
+	panel.drawer = dr
 	-- separador entre os dois lados
 	panel.split = panel.body:CreateTexture(nil, "ARTWORK")
 	panel.split:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.25)

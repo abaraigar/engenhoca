@@ -1681,11 +1681,51 @@ local COMBAT_BUFF_IDS = {
 	20925, 20216, 31842, 31884, 18288, 6229,
 	3045, 19574, 19263, 5171, 5277, 13750, 13877, 2983, 14177, 31224, 14185, 36554,
 }
+-- raciais que põem buff em você (Fúria Sangrenta, Berserk, Forma de Pedra, Percepção,
+-- Fusão Sombria, Vontade dos Renegados, Dádiva dos Naaru, Encontrar Tesouro): ficam sempre no fim da fileira
+CD.RACIALS = { 20572, 33697, 33702, 20554, 26296, 26297, 20594, 20600, 20580, 58984, 7744, 28880, 2481 }
+-- rastreamento do minimapa (Encontrar Tesouro, Achar Ervas...): true/false ligado; nil = não é rastreamento
+function CD.TrackingOn(id)
+	local n = SpellName(id)
+	if not n then return nil end
+	local M = C_Minimap
+	if M and M.GetNumTrackingTypes and M.GetTrackingInfo then
+		local ok, num = pcall(M.GetNumTrackingTypes)
+		if not ok or IsSecret(num) or type(num) ~= "number" then return nil end
+		for i = 1, num do
+			local ok2, a, _, c, _, _, f = pcall(M.GetTrackingInfo, i)
+			if ok2 then
+				local name, active, sid = a, c, f
+				if type(a) == "table" then name, active, sid = a.name, a.active, a.spellID end
+				if not (IsSecret(name) or IsSecret(sid) or IsSecret(active)) and (sid == id or name == n) then
+					return active == true
+				end
+			end
+		end
+		return nil
+	end
+	-- cliente antigo: um rastreamento só, conferido pelo ícone
+	local tex = rawget(_G, "GetTrackingTexture")
+	if tex and id == 2481 then
+		local ok, t = pcall(tex)
+		return ok and t ~= nil and not IsSecret(t) and t == SpellIcon(id)
+	end
+	return nil
+end
+function CD.IsRacial(id)
+	local n = SpellName(id)
+	if not n then return false end
+	for _, sid in ipairs(CD.RACIALS) do
+		if SpellName(sid) == n then return true end
+	end
+	return false
+end
 function CD.RemindGroupOf(id)
 	local n = SpellName(id)
 	if not n then return "buff" end
 	local totemBy = TotemNames()
 	if totemBy and totemBy[n] then return "totem" end
+	if CD.IsRacial(id) then return "racial" end
 	local low = n:lower()
 	if low == "golpes imprudentes" or low == "reckless swings" or low == "reckless strikes"
 		or low:find("bulwark", 1, true) or low:find("baluarte", 1, true) then
@@ -1712,7 +1752,7 @@ function CD.RemindCandidates()
 		local low = n and n:lower()
 		local byName = low and knownNames and knownNames[low] or false
 		local isTotem = totemBy and n and totemBy[n] ~= nil
-		if n and (seenBy[n] or knownBy[n] or byName or isTotem or IsImbue(id) or rem[id]) then
+		if n and (seenBy[n] or knownBy[n] or byName or isTotem or IsImbue(id) or rem[id] or CD.IsRacial(id)) then
 			out[#out + 1] = {
 				id = id,
 				aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (byName and id) or nil,
@@ -1720,7 +1760,52 @@ function CD.RemindCandidates()
 			}
 		end
 	end
+	-- buffs da classe que você conhece, mesmo fora das barras (ex.: Escudo de
+	-- Raios/Água do xamã): é justamente o que se esquece de renovar. Os de luta
+	-- (Fúria do Xamã, Heroísmo...) só aparecem se estiverem na barra.
+	local have = {}
+	for _, o in ipairs(out) do
+		local n = SpellName(o.id)
+		if n then have[n] = true end
+	end
+	-- e a sua racial (se põe buff), mesmo fora das barras
+	local extra = {}
+	for _, sid in ipairs(KNOWN_BUFFS[class or ""] or {}) do extra[#extra + 1] = sid end
+	for _, sid in ipairs(CD.RACIALS) do extra[#extra + 1] = sid end
+	for _, sid in ipairs(extra) do
+		local n = SpellName(sid)
+		local g = n and not have[n] and CD.RemindGroupOf(sid)
+		if g == "buff" or g == "racial" then
+			local id = CD.BestRank(n, sid)
+			if id then
+				have[n] = true
+				-- subiu de patente: a marca guardada na patente antiga passa para a nova
+				if not rem[id] then
+					for k, v in pairs(rem) do
+						if k ~= id and SpellName(k) == n then rem[id] = v; rem[k] = nil break end
+					end
+				end
+				out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (g == "racial" and sid) or nil, group = g }
+			end
+		end
+	end
 	return out
+end
+-- a patente mais alta que você conhece (o botão lança pelo número: o número
+-- base seria a patente 1); nil = não conhece
+function CD.BestRank(name, base)
+	local get = C_Spell and C_Spell.GetSpellInfo
+	if get and name then
+		local ok, info = pcall(get, name)
+		local id = ok and type(info) == "table" and info.spellID
+		if type(id) == "number" and not IsSecret(id) and KnowsSpell(id) then return id end
+	end
+	local old = rawget(_G, "GetSpellInfo")
+	if old and name then
+		local ok, _, _, _, _, _, _, id = pcall(old, name)
+		if ok and type(id) == "number" and not IsSecret(id) and KnowsSpell(id) then return id end
+	end
+	if KnowsSpell(base) and (IsPlayerSpell or IsSpellKnown or (C_SpellBook and C_SpellBook.IsSpellKnown)) then return base end
 end
 
 local function SecretAura(aura)
@@ -1785,6 +1870,8 @@ function CD.HasBuff(id)
 	if IsTotemSpell(id) then
 		return HasTotem(id), "player"
 	end
+	local tr = CD.TrackingOn(id)
+	if tr ~= nil then return tr, "player" end
 	local aura, imbue = RemindInfo(id)
 	if imbue then
 		local e = Enchants()
@@ -3089,6 +3176,7 @@ function CD.BarList()
 	-- buffs para lembrar: limite próprio (até REM_MAX), sem disputar espaço com a fileira principal
 	local rem = Reminders()
 	local remList = {}
+	-- primeiro na ordem das suas barras; os marcados que não estão na barra vão para a direita
 	for _, id in ipairs(CD.BarSpells()) do
 		if #remList >= REM_MAX then break end
 		if rem[id] and not have[id] then
@@ -3096,16 +3184,25 @@ function CD.BarList()
 			remList[#remList + 1] = id
 		end
 	end
+	if next(rem) then
+		for _, e in ipairs(CD.RemindCandidates()) do
+			if #remList >= REM_MAX then break end
+			if rem[e.id] and not have[e.id] then
+				have[e.id] = true
+				remList[#remList + 1] = e.id
+			end
+		end
+	end
 	local remRows = {}
 	if #remList > 0 then
 		if B().remindSplit then
-			local buckets = { buff = {}, combat = {}, totem = {} }
+			local buckets = { buff = {}, combat = {}, totem = {}, racial = {} }
 			for _, id in ipairs(remList) do
 				local g = CD.RemindGroupOf(id)
 				local bk = buckets[g] or buckets.buff
 				bk[#bk + 1] = id
 			end
-			for _, gk in ipairs({ "buff", "combat", "totem" }) do
+			for _, gk in ipairs({ "buff", "combat", "totem", "racial" }) do
 				local bk = buckets[gk]
 				if #bk > 0 then
 					SortByCustom(bk, ord)
@@ -3115,6 +3212,12 @@ function CD.BarList()
 			end
 		else
 			SortByCustom(remList, ord)
+			-- a racial fica sempre no fim
+			local rac = {}
+			for i = #remList, 1, -1 do
+				if CD.IsRacial(remList[i]) then table.insert(rac, 1, table.remove(remList, i)) end
+			end
+			for _, id in ipairs(rac) do remList[#remList + 1] = id end
 			remRows[1] = #remList
 			for _, id in ipairs(remList) do out[#out + 1] = id end
 		end
@@ -3807,6 +3910,7 @@ NS.AddPage({
 			{ key = "buff", label = L.HB_REM_BUFFS },
 			{ key = "combat", label = L.HB_REM_COMBAT },
 			{ key = "totem", label = L.HB_REM_TOTEMS },
+			{ key = "racial", label = L.HB_REM_RACIAL },
 		}
 		local note = UI.Label(what, L.HB_COMBAT_NOTE, "GameFontHighlightSmall", C.muted)
 		note:SetPoint("BOTTOMLEFT", 14, 12)
@@ -3940,7 +4044,7 @@ NS.AddPage({
 				local cands = CD.RemindCandidates()
 				local rem = Reminders()
 				local cols = 16
-				local buckets = { buff = {}, combat = {}, totem = {} }
+				local buckets = { buff = {}, combat = {}, totem = {}, racial = {} }
 				for _, e in ipairs(cands) do
 					local b = buckets[e.group or "buff"] or buckets.buff
 					b[#b + 1] = e
