@@ -12,6 +12,7 @@
 - Split orb layout: new "Layout" option. Panel beside (as before); Panel below (buttons on both sides of the orb: 1-12 on the left and bar 2 on the right, info panel at the bottom); or More buttons (no panel: 1-6 on the left and 7-= on the right with the F-key bar right above). In both new layouts bar 3 goes to the left end and bar 4 to the right end, and the trays line up with the buttons.
 - Your frames: new "Aura size" option (80% to 150%) for the buff and debuff icons on your, target and focus frames.
 - New /eng assist: checks whether the game's own rotation assistant (single button) works for your class and, if it does, puts it on your cursor to drop on a bar.
+- Your frames: new "Above you" and "Above target" options: choose whether buffs or debuffs sit above each orb; the other goes to the outer side (left for you, right for the target and focus).
 
 ## 1.0.24
 

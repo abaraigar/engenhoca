@@ -37,6 +37,8 @@ NS.DEFAULTS.uf = {
 	lowAt = 0.35,    -- "Pouca vida": abaixo de quanto da sua vida a sua peça pulsa (0.20 | 0.35 | 0.50; "alert" = false: não avisa)
 	buffMax = 12,    -- quantos buffs aparecem no quadro (os seus e os do alvo): 8 | 12 | 20 | 40 (todos)
 	auraSize = 100,  -- tamanho dos buffs/debuffs nos quadros (%): 80 | 100 | 125 | 150
+	auraTopMe = "buff", -- o que fica em cima da sua esfera ("buff" | "debuff"); o outro vai para a esquerda
+	auraTopTg = "buff", -- idem no alvo (e no foco); o outro vai para a direita
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -1014,10 +1016,15 @@ do
 		local f = buff and buff.flow
 		row.on = (on and f) and true or false
 		if not row.on then row:Hide() return end
-		local pt = f[1]:gsub("LEFT", "RIGHT")
 		row:SetScale(f[8])
 		row:ClearAllPoints()
-		row:SetPoint(pt, f[2], f[3], f[4] - 4, f[5])
+		if f[1] == "TOPRIGHT" then
+			-- buffs ao lado (à esquerda da esfera): a arma fica logo acima da coluna deles
+			row:SetPoint("BOTTOMRIGHT", f[2], f[3], f[4], f[5] + 4)
+		else
+			local pt = f[1]:gsub("LEFT", "RIGHT")
+			row:SetPoint(pt, f[2], f[3], f[4] - 4, f[5])
+		end
 		row:Show()
 		ENCH.Paint(row)
 	end
@@ -1079,19 +1086,29 @@ local function AuraLayout(S)
 		else
 			local p = spec.piece
 			local ak = AuraScale()
+			local by = spec.by
 			if isMe then
 				-- (ladino / druida: as bolinhas de combo passam um pouco do topo da esfera;
-				-- os buffs sobem para não ficar em cima delas)
-				local by = spec.by
+				-- o que fica em cima sobe para não ficar em cima delas)
 				if spec.comboLift then
 					local okC, _, cls = pcall(UnitClass, "player")
 					if okC and (cls == "ROGUE" or cls == "DRUID") then by = by + spec.comboLift end
 				end
-				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", AU.buff.line, ak)
-				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line, ak)
+			end
+			-- o que fica em cima (o outro vai para o lado de fora: você = esquerda; alvo / foco = direita)
+			local topKind = (isMe and D().auraTopMe or D().auraTopTg) == "debuff" and "debuff" or "buff"
+			local sideKind = topKind == "buff" and "debuff" or "buff"
+			local ln = spec.line
+			-- quantos por fileira: em cima cabe a largura da esfera; do lado, poucos
+			local topLine = (ln and ln.buff or AU.buff.line) * (topKind == "buff" and 1 or AU.buff.px / AU.debuff.px)
+			local sideLine = (ln and ln.debuff or AU.debuff.line) * (sideKind == "debuff" and 1 or AU.debuff.px / AU.buff.px)
+			topLine, sideLine = math.max(1, math.floor(topLine)), math.max(1, math.floor(sideLine))
+			if isMe then
+				Flow(box[topKind], "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", topLine, ak)
+				Flow(box[sideKind], "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", sideLine, ak)
 			else
-				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", spec.line and spec.line.buff or AU.buff.line, ak)
-				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", spec.line and spec.line.debuff or AU.debuff.line, ak)
+				Flow(box[topKind], "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, by, "Left", "Up", topLine, ak)
+				Flow(box[sideKind], "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", sideLine, ak)
 			end
 		end
 		AuraOn(box.buff, on)
@@ -2867,6 +2884,8 @@ function UF.BuildCard(body)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
 	local rASz = ChipRow(L.UF_AUSIZE, "auraSize", { { 80, "80%" }, { 100, "100%" }, { 125, "125%" }, { 150, "150%" } }, L.UF_AUSIZE_TT)
+	local rTopMe = ChipRow(L.UF_TOPME, "auraTopMe", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPME_TT)
+	local rTopTg = ChipRow(L.UF_TOPTG, "auraTopTg", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPTG_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
@@ -2954,6 +2973,18 @@ function UF.BuildCard(body)
 			rASz:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rASz.Paint(tonumber(D().auraSize) or 100)
 			if bufOn then y = y - 28 end
+			-- o que fica em cima de cada esfera (você só com os seus efeitos no quadro)
+			local meOn = (not game) and MyAuras()
+			rTopMe:SetShown(meOn)
+			rTopMe:ClearAllPoints()
+			rTopMe:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rTopMe.Paint(D().auraTopMe == "debuff" and "debuff" or "buff")
+			if meOn then y = y - 28 end
+			rTopTg:SetShown(not game)
+			rTopTg:ClearAllPoints()
+			rTopTg:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rTopTg.Paint(D().auraTopTg == "debuff" and "debuff" or "buff")
+			if not game then y = y - 28 end
 			rHole:SetShown(hud)
 			rHole:ClearAllPoints()
 			rHole:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
