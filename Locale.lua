@@ -670,7 +670,7 @@ local ptBR = {
 
 	FRAMES_TAB = "Quadros",
 	FRAMES_SUB = "Estilo, cor da classe e topo",
-	FRAMES_DESC = "Estilo dos seus quadros e do alvo (esferas, pulso), cor da classe e o quadro do topo da tela (placar de PvP e objetivos).",
+	FRAMES_DESC = "Estilo dos seus quadros e do alvo (esferas, gibi), cor da classe e o quadro do topo da tela (placar de PvP e objetivos).",
 	SEC_CLASSCOLOR = "Cor da classe",
 	UF_SEC = "Estilo dos quadros (você e o alvo)",
 	UF_ST_GAME = "Do jogo", UF_ST_ORBS = "Esferas", UF_ST_SPLIT = "Esfera dividida", UF_ST_PULSE = "Gibi",
@@ -2169,7 +2169,7 @@ local enUS = {
 
 	FRAMES_TAB = "Frames",
 	FRAMES_SUB = "Style, class color and top",
-	FRAMES_DESC = "Style of your and your target's frames (orbs, pulse), class color and the top-of-screen frame (PvP score and objectives).",
+	FRAMES_DESC = "Style of your and your target's frames (orbs, comic), class color and the top-of-screen frame (PvP score and objectives).",
 	SEC_CLASSCOLOR = "Class color",
 	UF_SEC = "Frame style (you and your target)",
 	UF_ST_GAME = "Game", UF_ST_ORBS = "Orbs", UF_ST_SPLIT = "Split orb", UF_ST_PULSE = "Comic",
@@ -4011,7 +4011,7 @@ local esES = {
 	MSG_JUNK = "basura vendida: %d |4objeto:objetos; por %s.",
 	FRAMES_TAB = "Marcos",
 	FRAMES_SUB = "Estilo, color de clase y superior",
-	FRAMES_DESC = "Estilo de tus marcos y del objetivo (esferas, pulso), color de clase y el marco superior de la pantalla (marcador JcJ y objetivos).",
+	FRAMES_DESC = "Estilo de tus marcos y del objetivo (esferas, cómic), color de clase y el marco superior de la pantalla (marcador JcJ y objetivos).",
 	SEC_CLASSCOLOR = "Color de clase",
 	UF_SEC = "Estilo de los marcos (tú y el objetivo)",
 	UF_ST_GAME = "Del juego", UF_ST_ORBS = "Esferas", UF_ST_SPLIT = "Esfera dividida", UF_ST_PULSE = "Cómic",
