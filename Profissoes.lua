@@ -3209,6 +3209,16 @@ do
 				or (route.win and route.win:IsShown()) then Soon(true) end
 			return
 		end
+		-- subiu perícia (arma, defesa: toda hora em combate) ou mudou a lista: só refaz o
+		-- plano se o nível de alguma profissão mudou mesmo
+		if event == "CHAT_MSG_SKILL" or event == "SKILL_LINES_CHANGED" then
+			local sig = {}
+			for line, m in pairs(PR.Mine()) do sig[#sig + 1] = line .. "=" .. m.rank .. "/" .. m.max end
+			table.sort(sig)
+			sig = table.concat(sig, ",")
+			if sig == PR.rankSig then return end
+			PR.rankSig = sig
+		end
 		Soon(true)
 	end)
 end

@@ -225,7 +225,8 @@ end
 
 -- estoque: cada placa fica com os seus para sempre; cresce mantendo sobra
 function P.FillPool()
-	if Locked() or not HasContainers() then return end
+	-- (placas da Engenhoca desligadas: não monta nada; ligar chama de novo)
+	if Locked() or not HasContainers() or not On() then return end
 	for kind, list in pairs(pool) do
 		local want = math.max(POOL_SIZE, poolNext[kind] - 1 + POOL_RESERVE)
 		while #list < want do

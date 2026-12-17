@@ -932,6 +932,32 @@ do
 		return c
 	end
 	-- acende / apaga e o tempo (fora de combate também arruma: só os que existem, colados)
+	-- Tirar com o botão direito: o jeito pronto do jogo ("cancelaura" com o lugar da arma)
+	-- não funciona no Forever (falta uma lista no código dele). O quadro de buffs do
+	-- próprio jogo (canto de cima) tira certo: o nosso botão "aperta" o botão dele deste
+	-- encantamento (recurso seguro do jogo). Arrumado fora de combate.
+	function ENCH.Proxy(slot)
+		local bf = rawget(_G, "BuffFrame")
+		local list = bf and bf.auraFrames
+		if type(list) ~= "table" then return nil end
+		for _, f in ipairs(list) do
+			local info = f.buttonInfo
+			if type(info) == "table" and info.auraType == "TempEnchant" and info.ID == slot then return f end
+		end
+		return nil
+	end
+	function ENCH.SetCancel(b, slot)
+		local f = ENCH.Proxy(slot)
+		if f == b.proxy then return end
+		b.proxy = f
+		if f then
+			b:SetAttribute("type2", "click")
+			b:SetAttribute("clickbutton2", f)
+		else
+			b:SetAttribute("type2", "cancelaura")
+			b:SetAttribute("clickbutton2", nil)
+		end
+	end
 	function ENCH.Paint(row)
 		if not row.on then return end
 		local inf = Info() or {}
@@ -955,6 +981,7 @@ do
 			if free then
 				b:SetShown(exp ~= nil)
 				if exp then
+					pcall(ENCH.SetCancel, b, slot)
 					b:ClearAllPoints()
 					if row.fromLeft then b:SetPoint("LEFT", row, "LEFT", x, 0) else b:SetPoint("RIGHT", row, "RIGHT", -x, 0) end
 					x = x + row.px + 3

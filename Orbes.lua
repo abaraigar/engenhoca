@@ -395,13 +395,29 @@ end
 local function PlaceAtUI(f, point, relPoint, x, y, sc)
 	if not f then return end
 	SaveOrig(f)
-	if sc and f.SetScale then pcall(f.SetScale, f, sc) end
+	-- (já está assim: não mexe. Mexer de novo faz o jogo refazer o lugar dele e avisar,
+	-- o que chama este arranjo outra vez)
+	if sc and f.SetScale then
+		local okS, cur = pcall(f.GetScale, f)
+		if not (okS and type(cur) == "number" and not IsSecret(cur) and math.abs(cur - sc) < 0.001) then
+			pcall(f.SetScale, f, sc)
+		end
+	end
 	local uiS = (UIParent and UIParent:GetEffectiveScale()) or 1
 	local fS = (f.GetEffectiveScale and f:GetEffectiveScale()) or uiS
 	if fS <= 0 then fS = 1 end
 	local r = uiS / fS
+	local tx, ty = x * r, y * r
+	local okN, np = pcall(f.GetNumPoints, f)
+	if okN and np == 1 then
+		local okP, p1, rel, rp, ox, oy = pcall(f.GetPoint, f, 1)
+		if okP and p1 == point and rel == UIParent and rp == relPoint and type(ox) == "number" and type(oy) == "number"
+			and not IsSecret(ox) and not IsSecret(oy) and math.abs(ox - tx) < 0.5 and math.abs(oy - ty) < 0.5 then
+			return
+		end
+	end
 	pcall(f.ClearAllPoints, f)
-	pcall(f.SetPoint, f, point, UIParent, relPoint, x * r, y * r)
+	pcall(f.SetPoint, f, point, UIParent, relPoint, tx, ty)
 end
 
 local function HookUtilHover(f)
@@ -616,11 +632,15 @@ local function FindDJTracker()
 	end
 	if djScanned then return nil end
 	djScanned = true
+	-- (só procura com o diário de masmorras instalado; e sem criar uma cópia em minúsculas
+	-- de cada nome do jogo: eram dezenas de milhares de textos de uma vez ao entrar)
+	if rawget(_G, "ForeverDungeonJournal_NS") == nil then return nil end
 	for k, v in pairs(_G) do
-		if type(k) == "string" and type(v) == "table" then
-			local low = k:lower()
-			if (low:find("dungeon") or low:find("journal")) and low:find("track") and v.SetPoint and v.GetObjectType then
-				local ok, ot = pcall(v.GetObjectType, v)
+		if type(k) == "string" and type(v) == "table" and k:find("[Tt][Rr][Aa][Cc][Kk]")
+			and (k:find("[Dd][Uu][Nn][Gg][Ee][Oo][Nn]") or k:find("[Jj][Oo][Uu][Rr][Nn][Aa][Ll]")) then
+			local okF, sp, got = pcall(function() return v.SetPoint, v.GetObjectType end)
+			if okF and sp and got then
+				local ok, ot = pcall(got, v)
 				if ok and ot == "Frame" then djFrame = v; return v end
 			end
 		end
@@ -1283,7 +1303,7 @@ local COMBO_ANGLES = { 138, 114, 90, 66, 42 }
 -- animação do jogo, a do alvo parecia girar mais rápido que a sua (ela dá um
 -- "pulinho" a cada troca de alvo, e o giro dela ficava diferente).
 local spinners, spinF = {}, nil
-local SPIN_STEP = 1 / 40
+local SPIN_STEP = 1 / 30
 local function SpinTick(self, e)
 	self.acc = (self.acc or 0) + e
 	if self.acc < SPIN_STEP then return end
@@ -4363,7 +4383,12 @@ do
 		if barBusy or inLayout or layoutQueued or Locked() or not ReplaceOn() then return end
 		if C_Timer and C_Timer.After then
 			layoutQueued = true
-			C_Timer.After(0, function()
+			-- trava de tempestade: se o jogo e a Engenhoca ficarem se corrigindo (mais de 8
+			-- arranjos em 2 s), espera 1 s antes do próximo
+			local now = GetTime()
+			if now - (OB._stormT or 0) > 2 then OB._stormT, OB._stormN = now, 0 end
+			OB._stormN = (OB._stormN or 0) + 1
+			C_Timer.After(OB._stormN > 8 and 1 or 0, function()
 				layoutQueued = false
 				if not barBusy and not inLayout and not Locked() and ReplaceOn() then OB.Layout() end
 			end)

@@ -2062,6 +2062,10 @@ M.HistKey = HistKey
 local watch = { sig = nil, set = {} }
 function M.HuntWatch()
 	if not NS.db then return {} end
+	-- (no mesmo quadro a resposta é a mesma: a varredura do leilão pergunta milhares de vezes)
+	local now = GetTime()
+	if watch.set and watch.at == now then return watch.set end
+	watch.at = now
 	local h = HuntStore()
 	local lists = h.lists or { h.items }
 	local sig = { tostring(h.items) }

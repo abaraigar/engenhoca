@@ -70,12 +70,14 @@ local function RebuildQuestLog()
 	if not (QL and QL.GetNumQuestLogEntries and QL.GetInfo and QL.GetQuestObjectives) then return end
 	local ok, n = pcall(QL.GetNumQuestLogEntries)
 	if not ok or type(n) ~= "number" or IsSecret(n) then return end
+	local sig = {}
 	for i = 1, n do
 		local okI, info = pcall(QL.GetInfo, i)
 		if okI and type(info) == "table" and Plain(info.questID) and Plain(info.isHeader) and not info.isHeader then
 			local okO, objs = pcall(QL.GetQuestObjectives, info.questID)
 			if okO and type(objs) == "table" then
 				for _, o in ipairs(objs) do
+					if type(o.text) == "string" and not IsSecret(o.text) then sig[#sig + 1] = o.text end
 					local name = ParseObjective(o.text)
 					if name and type(o.type) == "string" and not IsSecret(o.type) then
 						objectiveTypes[name] = o.type
@@ -84,6 +86,10 @@ local function RebuildQuestLog()
 			end
 		end
 	end
+	-- o que está escrito nos objetivos: se não mudou, as placas não precisam ser relidas
+	sig = table.concat(sig, "|")
+	Q.logChanged = sig ~= Q.logSig
+	Q.logSig = sig
 end
 Q.RebuildQuestLog = RebuildQuestLog
 
@@ -350,13 +356,17 @@ end
 
 -- o diário muda muito de uma vez: espera meio segundo e refaz tudo
 local questPending = false
-local function RequestAll()
+local function RequestAll(force)
+	if force then Q.forceRefresh = true end
 	if questPending then return end
 	questPending = true
 	local function Run()
 		questPending = false
+		Q.logChanged = true
 		pcall(RebuildQuestLog)
-		Q.RefreshAll()
+		-- (o diário avisa muitas vezes sem mudar nada: relê as placas só se os objetivos mudaram)
+		if Q.logChanged or Q.forceRefresh then Q.RefreshAll() end
+		Q.forceRefresh = nil
 	end
 	if C_Timer and C_Timer.After then C_Timer.After(0.5, Run) else Run() end
 end
@@ -1433,7 +1443,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	elseif event == "UNIT_QUEST_LOG_CHANGED" then
 		if unit == "player" then RequestAll() end
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		RequestAll()
+		RequestAll(true)
 		Q.ApplyArrow("log")
 	else
 		-- QUEST_LOG_UPDATE / ACCEPTED / REMOVED / TURNED_IN
@@ -1460,7 +1470,7 @@ NS.OnLogin = function()
 	if NS.Frames and NS.Frames.ApplyPlates then
 		hooksecurefunc(NS.Frames, "ApplyPlates", function() Q.RefreshAll() end)
 	end
-	RequestAll()
+	RequestAll(true)
 	-- o Questie termina de carregar depois: tenta algumas vezes
 	local tries = 0
 	local function Try()

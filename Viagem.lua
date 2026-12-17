@@ -1403,7 +1403,10 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 	local ROAD_WALL = 1.5
 	local REACH_MAX = 6000 -- mais longe que isso a pé não compete: nem confere
 	local projCache, reachCache, cacheN = {}, {}, 0
-	function T._ResetWalls() projCache, reachCache, cacheN = {}, {}, 0 end
+	-- (o seu ponto de partida muda a cada replanejamento: guardar um por um enchia a
+	-- memória sem parar com a seta de missão ligada; dele fica só o último)
+	local startK, startP, startR
+	function T._ResetWalls() projCache, reachCache, cacheN = {}, {}, 0; startK, startP, startR = nil, nil, nil end
 	local function NodeKey(n)
 		if n._layer == nil then
 			local hint = (n.kind == "start" and PlayerHint(n.c, n.x, n.y)) or (n.kind == "dest" and DestHint(n.c, n.x, n.y)) or nil
@@ -1414,6 +1417,11 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 	-- o trecho de estrada mais perto em cada pedaço de estrada
 	local function Proj(g, n)
 		local k = NodeKey(n)
+		if n.kind == "start" then
+			if startK ~= k then startK, startP, startR = k, nil, nil end
+			if startP == nil then startP = ProjectAll(g, n.x, n.y, ROAD_REACH, n._layer) end
+			return startP
+		end
 		local p = projCache[k]
 		if p == nil then
 			p = ProjectAll(g, n.x, n.y, ROAD_REACH, n._layer)
@@ -1424,7 +1432,12 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 	-- distâncias pela estrada a partir do ponto (uma busca por pedaço)
 	local function Reach(g, n)
 		local k = NodeKey(n)
-		local r = reachCache[k]
+		local isStart = n.kind == "start"
+		if isStart then
+			if startK ~= k then startK, startP, startR = k, nil, nil end
+			if startR then return startR end
+		end
+		local r = not isStart and reachCache[k] or nil
 		if r == nil then
 			r = {}
 			for comp, pa in pairs(Proj(g, n)) do
@@ -1432,7 +1445,7 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 					{ pa.b, Dist(pa.qx, pa.qy, g.x[pa.b], g.y[pa.b]) } })
 				r[comp] = { pa = pa, dist = dist }
 			end
-			reachCache[k], cacheN = r, cacheN + 1
+			if isStart then startR = r else reachCache[k], cacheN = r, cacheN + 1 end
 		end
 		return r
 	end
@@ -1444,7 +1457,7 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 		if straight < ROAD_MIN or straight > REACH_MAX then return nil end
 		local g = RoadGraph(a.c)
 		if not g then return nil end
-		if cacheN > 3000 then T._ResetWalls() end
+		if cacheN > 120 then T._ResetWalls() end
 		local ra = Reach(g, a)
 		if next(ra) == nil then return nil end
 		local best

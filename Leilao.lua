@@ -78,6 +78,49 @@ end
 function AH.Hist(key) return key and HistStore()[key] or nil end
 function AH.HistClear(key) if key then HistStore()[key] = nil end end
 
+-- limpeza ao entrar (uma vez): preços não vistos há 90 dias e históricos de itens sem
+-- preço nos últimos 30 dias saem (antes só cresciam; o arquivo salvo é lido inteiro
+-- ao entrar e gravado inteiro ao sair)
+function AH.Prune()
+	local d = D()
+	local now, today = Now(), Day()
+	local nP, nH = 0, 0
+	for _, store in pairs(type(d.prices) == "table" and d.prices or {}) do
+		if type(store) == "table" then
+			for id, e in pairs(store) do
+				if type(e) ~= "table" or type(e.t) ~= "number" or now - e.t > 90 * 86400 then
+					store[id] = nil
+					nP = nP + 1
+				end
+			end
+		end
+	end
+	for _, store in pairs(type(d.hist) == "table" and d.hist or {}) do
+		if type(store) == "table" then
+			for key, e in pairs(store) do
+				local keep = false
+				if type(e) == "table" then
+					for dd in pairs(e) do
+						if type(dd) == "number" and dd >= today - HIST_DAYS then keep = true else e[dd] = nil end
+					end
+				end
+				if not keep then
+					store[key] = nil
+					nH = nH + 1
+				end
+			end
+		end
+	end
+	return nP, nH
+end
+do
+	local pf = CreateFrame("Frame")
+	pf:RegisterEvent("PLAYER_LOGIN")
+	pf:SetScript("OnEvent", function()
+		if C_Timer and C_Timer.After then C_Timer.After(20, function() pcall(AH.Prune) end) end
+	end)
+end
+
 -- Subiu ou desceu: o último dia com preço contra o dia com preço antes dele.
 -- Devolve %, agora, antes, dia de agora, dia de antes (nada se mudou < 1%)
 function AH.Trend(key)
@@ -345,6 +388,7 @@ function AH.ReadReplicate(perFrame, source)
 	if AH.Tick then AH.Tick() end
 	scan.lastN, scan.readAt = n, GetTime and GetTime() or 0
 	local i, mins, gear, retry, lots = 0, {}, {}, {}, {}
+	local fin, fi, finP, got = nil, 1, nil, 0 -- (o fim: os preços, aos pedaços)
 	local function Gear(idx, itemID, unit, level, quality)
 		local okL, link = pcall(C_AuctionHouse.GetReplicateItemLink, idx)
 		local key = okL and GearKey(link)
@@ -410,6 +454,7 @@ function AH.ReadReplicate(perFrame, source)
 		end
 		retry = {}
 	end
+	local asked = {} -- (cada item é pedido ao jogo uma vez só nesta varredura)
 	local function Retry()
 		if #retry == 0 then SaveGear() return end
 		tries = tries + 1
@@ -421,11 +466,13 @@ function AH.ReadReplicate(perFrame, source)
 		if #retry == 0 then SaveGear() return end
 		if #retry < lastLeft then stuck = 0 else stuck = stuck + 1 end
 		lastLeft = #retry
-		if tries >= 20 or stuck >= 3 then Leftovers() SaveGear() return end
-		local asked = {}
+		if tries >= 8 or stuck >= 2 then Leftovers() SaveGear() return end
+		local nAsk = 0
 		for _, r in ipairs(retry) do
+			if nAsk >= 200 then break end
 			if not asked[r[2]] and C_Item and C_Item.RequestLoadItemDataByID then
 				asked[r[2]] = true
+				nAsk = nAsk + 1
 				pcall(C_Item.RequestLoadItemDataByID, r[2])
 			end
 		end
@@ -453,13 +500,25 @@ function AH.ReadReplicate(perFrame, source)
 		end
 		scan.read = i
 		if i >= n then
-			self:SetScript("OnUpdate", nil)
-			self:Hide()
-			local p, got = Prices(), 0
-			for id, unit in pairs(mins) do
-				SeePrice(id, unit, p, MarketOf(lots[id]))
+			-- o fim: guarda os preços 500 itens por quadro (antes eram 10-20 mil de uma
+			-- vez, num quadro só: o jogo congelava um tempo em PC mais fraco)
+			if not fin then
+				fin, fi, finP = {}, 1, Prices()
+				for id in pairs(mins) do fin[#fin + 1] = id end
+				return
+			end
+			local last = math.min(#fin, fi + 499)
+			for k = fi, last do
+				local id = fin[k]
+				SeePrice(id, mins[id], finP, MarketOf(lots[id]))
+				lots[id] = nil
 				got = got + 1
 			end
+			fi = last + 1
+			if fi <= #fin then return end
+			fin, finP = nil, nil
+			self:SetScript("OnUpdate", nil)
+			self:Hide()
 			lots = nil
 			scan.busy = false
 			NS.Print(string.format(source == "other" and L.AH_SCAN_OTHER or L.AH_SCAN_DONE, got))
@@ -632,7 +691,11 @@ end
 local function KeysOf(items, want)
 	local out = {}
 	for k in pairs(items) do
-		local id, suf = KeyParts(k)
+		-- (o número do item vem logo depois de "item:": confere antes de desmontar a chave
+		-- inteira; são milhares de chaves a cada página do leilão)
+		local pre = tonumber(tostring(k):match("^[^:]*:(%d+)"))
+		local id, suf
+		if pre and want[pre] then id, suf = KeyParts(k) end
 		if id and want[id] then
 			out[id] = out[id] or {}
 			table.insert(out[id], { k = k, suf = suf })

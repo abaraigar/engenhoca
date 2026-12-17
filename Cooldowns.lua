@@ -727,9 +727,17 @@ local function UsablePaint(o)
 	ApplyBoolAlpha(o.usable, u)
 	ApplyBoolAlpha(o.auraUse, testing and true or u)
 	ApplyBoolAlpha(o.remUse, testing and true or u)
+	ApplyBoolAlpha(o.remInUse, testing and true or u)
 	if o.bar and o.btn and o.btn.artUse then
 		if o.onlyLit and not o.native then
 			ApplyBoolAlpha(o.btn.artUse, testing and true or u)
+		elseif o.remMode and not testing then
+			-- lembrete na luta (buff que o jogo esconde): sem recurso, o ícone fica apagado
+			local a = o.btn.artUse
+			if u == nil then a:SetAlpha(1)
+			elseif IsSecret(u) then
+				if not pcall(a.SetAlphaFromBoolean, a, u, 1, 0.35) then a:SetAlpha(1) end
+			else a:SetAlpha(u and 1 or 0.35) end
 		else
 			o.btn.artUse:SetAlpha(1)
 		end
@@ -812,6 +820,7 @@ local function Paint(o)
 	local okZ, zero = pcall(dur.IsZero, dur)
 	if okZ then
 		pcall(o.ready.SetAlphaFromBoolean, o.ready, zero, 1, 0)
+		if o.remInCd then pcall(o.remInCd.SetAlphaFromBoolean, o.remInCd, zero, 1, 0) end
 		if o.auraGate then
 			if GetTime() < auraTestUntil then
 				o.auraGate:SetAlpha(1)
@@ -830,6 +839,8 @@ local function Paint(o)
 			if o.cdWrap then o.cdWrap:SetAlpha(0) end
 		elseif not (o.native and o.onlyLit) then
 			local low = look == "hide" and 0 or look == "dim" and 0.3 or 1
+			-- (lembrete na luta, buff que o jogo esconde: em recarga fica apagado)
+			if o.remMode and low > 0.35 then low = 0.35 end
 			pcall(o.btn.art.SetAlphaFromBoolean, o.btn.art, zero, 1, low)
 			pcall(o.cdWrap.SetAlphaFromBoolean, o.cdWrap, zero, 1, low)
 		end
@@ -1635,11 +1646,15 @@ local function TotemNames()
 	local _, class = UnitClass("player")
 	if class ~= "SHAMAN" then return nil end
 	if CD._totemNames then return CD._totemNames end
+	if CD._totemPart and GetTime() < (CD._totemTry or 0) then return CD._totemPart end
 	local by, nCount = {}, 0
 	for _, sid in ipairs(SHAMAN_TOTEMS) do
 		local n = SpellName(sid)
 		if n then by[n] = sid; nCount = nCount + 1 end
 	end
+	-- (guarda mesmo se algum totem não existir neste jogo; antes refazia a cada pergunta.
+	-- Faltando nomes, tenta de novo depois de 30 s)
+	CD._totemPart, CD._totemTry = by, GetTime() + 30
 	if nCount == #SHAMAN_TOTEMS then CD._totemNames = by end
 	return by
 end
@@ -1689,6 +1704,11 @@ CD.RACIALS = { 20572, 33697, 33702, 20554, 26296, 26297, 20594, 20600, 20580, 58
 function CD.TrackingOn(id)
 	local n = SpellName(id)
 	if not n then return nil end
+	-- (lembra por 30 s que uma magia NÃO é rastreamento: os lembretes perguntam isto a
+	-- cada 0,25 s em combate)
+	CD._notTrack = CD._notTrack or {}
+	local nt = CD._notTrack[id]
+	if nt and GetTime() < nt then return nil end
 	local M = C_Minimap
 	if M and M.GetNumTrackingTypes and M.GetTrackingInfo then
 		local ok, num = pcall(M.GetNumTrackingTypes)
@@ -1703,6 +1723,7 @@ function CD.TrackingOn(id)
 				end
 			end
 		end
+		CD._notTrack[id] = GetTime() + 30
 		return nil
 	end
 	-- cliente antigo: um rastreamento só, conferido pelo ícone
@@ -1984,7 +2005,12 @@ end
 -- fica embaixo da cobertura do jogo (some quando você tem o buff, aparece quando falta)
 function CD.InnerEdge(o)
 	if o.remIn then return o.remIn end
-	local f = CreateFrame("Frame", nil, o)
+	-- (sem recurso ou em recarga, o brilho some: dois "portões" que o jogo abre e fecha)
+	o.remInUse = CreateFrame("Frame", nil, o)
+	o.remInUse:SetAllPoints()
+	o.remInCd = CreateFrame("Frame", nil, o.remInUse)
+	o.remInCd:SetAllPoints()
+	local f = CreateFrame("Frame", nil, o.remInCd)
 	f:SetAllPoints()
 	f:SetFrameLevel(o:GetFrameLevel() + 5)
 	pcall(f.SetClipsChildren, f, true)
@@ -2023,7 +2049,13 @@ local function RemindPaint(o)
 	-- nada ao addon): o botão fica na tela e o jogo desenha por cima: apagado com o buff,
 	-- aceso com a borda laranja sem ele. Sem o quadro do jogo: aparece, sem brilho
 	local byGame = not sure and Native.Locked()
+	local was = o.remMode
 	o.remMode = byGame and (o.remNat and o.remHold and o.remHold:IsShown() and "game" or "unknown") or nil
+	-- (entrou/saiu desse modo: o apagado por recurso e recarga muda junto)
+	if (was == nil) ~= (o.remMode == nil) then
+		UsablePaint(o)
+		pcall(Paint, o)
+	end
 	local inner = CD.InnerEdge(o)
 	if byGame then
 		o.rem:Hide()
@@ -2034,13 +2066,13 @@ local function RemindPaint(o)
 		o.rem:SetShown(has == false)
 		if only then o.btn:SetAlpha(has == true and 0 or 1) end
 	end
-	-- clicável: botão escondido não pode ficar clicável (lançaria sem querer
-	-- ao clicar no chão ali). Só fora de combate (regra do jogo).
+	-- clicável: o lembrete fica sempre clicável, mesmo escondido. Qualquer buff pode
+	-- acabar no meio da luta (o da arma, o escudo...) e aí o botão aparece; o jogo não
+	-- deixa ligar o clique durante a luta, então ele já precisa estar ligado antes.
+	-- (Clicar no espaço dele com o buff ativo só lança de novo.) Só fora de combate.
 	local d = BarCfg()
 	if (d.click == true or d.click == "buffs") and not (InCombatLockdown and InCombatLockdown()) then
-		-- (buff que o jogo esconde em combate: o botão aparece na luta e precisa poder
-		-- ser clicado; a regra do jogo não deixa ligar o clique durante a luta)
-		local want = not (only and has == true) or (native ~= nil and SecretAura(native))
+		local want = true
 		if o.btn.tioMouse ~= want then
 			o.btn.tioMouse = want
 			pcall(o.btn.EnableMouse, o.btn, want)
@@ -2234,6 +2266,31 @@ pcall(ev.RegisterEvent, ev, "PLAYER_TOTEM_UPDATE")
 pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
 pcall(ev.RegisterEvent, ev, "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
 pcall(ev.RegisterEvent, ev, "ADDON_RESTRICTION_STATE_CHANGED")
+-- junta rajadas de avisos do jogo numa vez só: as barras disparam um aviso por espaço
+-- (dezenas seguidas ao entrar, trocar de página ou de forma) e as recargas vários por
+-- recarga global. "paint" = no próximo quadro; "map"/"refresh" = 0,1 s depois
+CD._later = {}
+function CD.Later(kind)
+	local L = CD._later
+	if L[kind] then return end
+	L[kind] = true
+	local function Run()
+		if not L[kind] then return end
+		L[kind] = nil
+		if kind == "refresh" then
+			L.map = nil
+			CD.Refresh()
+		elseif kind == "map" then
+			if not L.refresh then Map() end
+		elseif kind == "paint" then
+			for _, o in pairs(overlays) do
+				if o:IsShown() then Paint(o) end
+			end
+		end
+	end
+	if C_Timer and C_Timer.After then C_Timer.After(kind == "paint" and 0 or 0.1, Run) else Run() end
+end
+
 ev:SetScript("OnEvent", function(_, event, unit)
 	if not NS.db then return end
 	-- o jogo voltou a deixar mexer no quadro dele: aplica o que ficou para depois
@@ -2285,12 +2342,12 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "UPDATE_SHAPESHIFT_FORM" then
-		Map()
+		CD.Later("map")
 		return
 	end
 	if event == "ACTIONBAR_SLOT_CHANGED" or event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED" then
 		inCombat = InCombatLockdown and InCombatLockdown() or false
-		CD.Refresh()
+		CD.Later("refresh")
 		return
 	end
 	local combatFlip = false
@@ -2300,10 +2357,14 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		inCombat, combatFlip = false, true
 		if CD.RecordSeen() and CD.pageShown and CD.pageShown() then NS.Refresh() end
 	end
-	for _, o in pairs(overlays) do
-		if o:IsShown() then Paint(o) end
+	if combatFlip then
+		for _, o in pairs(overlays) do
+			if o:IsShown() then Paint(o) end
+		end
+		Map()
+	else
+		CD.Later("paint")
 	end
-	if combatFlip then Map() end
 end)
 
 -- botão de teste: 5 s de recarga de mentira e o brilho aceso nos escolhidos
@@ -2813,8 +2874,9 @@ do
 	end
 	function CD.CurrentSpec()
 		local g = ActiveGroup()
-		if CD._specCache and CD._specCache[4] == g then
-			return CD._specCache[1], CD._specCache[2], CD._specCache[3]
+		local c = CD._specCache
+		if c and c[4] == g and (not c.miss or GetTime() < c.t) then
+			return c[1], c[2], c[3]
 		end
 		if GetSpecialization and GetSpecializationInfo then
 			local ok, idx = pcall(GetSpecialization)
@@ -2839,10 +2901,11 @@ do
 			CD._specCache = { id, tname, pkey, g }
 			return id, tname, pkey
 		end
-		if ready and (g > 1 or NumGroups() > 1) then
-			return nil, nil, "g" .. g
-		end
-		return nil
+		-- sem especialização (nenhum ponto de talento): guarda a resposta por 2 s (antes
+		-- relia a árvore de talentos inteira a cada chamada, dezenas de vezes por segundo)
+		local key = (ready and (g > 1 or NumGroups() > 1)) and ("g" .. g) or nil
+		CD._specCache = { nil, nil, key, g, miss = true, t = GetTime() + 2 }
+		return nil, nil, key
 	end
 end
 local function CurrentSpec() return CD.CurrentSpec() end

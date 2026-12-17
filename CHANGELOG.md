@@ -1,5 +1,21 @@
 # Engenhoca
 
+## 1.0.33
+
+- Performance and stability pass (no feature changes):
+  - Travel/quest arrow: fixed a memory leak. Each replan kept a big road-distance table for your current position, adding about 12-30 MB per hour with the quest arrow on.
+  - Chat translation: the big dictionary is now built a little per frame instead of 77k words at once on the first chat line.
+  - Characters without talent points: the spec lookup no longer rescans the whole talent tree dozens of times per second.
+  - Action bar and cooldown events are merged into one update instead of one per event (dozens in a row when entering the world or changing forms).
+  - Auction house: the end of a full scan is processed in chunks instead of one long frame; item data requests are capped; each browse page no longer parses every saved gear key.
+  - HUD: repositioning skips frames already in place, and a guard stops the HUD and the game from fighting over positions.
+  - Party frames: threat updates are merged and each event redraws only what changed. Quest icons on nameplates are rechecked only when quest objectives change. Profession plans are rebuilt only when a profession rank changes (not on every weapon skill-up).
+  - Combat numbers listen to every unit only when needed; the damage meter reuses its rows (it leaked frames when moving its sliders); custom nameplates are not built while turned off; bag window refreshes less often on cooldown and item-data bursts.
+  - Saved data: auction prices not seen in 90 days and price history older than 30 days are pruned; fight history keeps the last 40 dungeons.
+- Highlight bar: buff reminders are now always clickable (with click on buffs enabled). Before, a reminder hidden because you had the buff had its click turned off, so if the buff ran out mid-fight (like a shaman weapon imbue) the button showed up but could not be clicked until the fight ended.
+- Your frames: right-clicking the weapon enchant icon (shaman imbues, poisons, oils) now removes it. The game's ready-made way to cancel a weapon enchant is broken in WoW Forever, so the icon now presses the game's own buff-frame button for that enchant.
+- Highlight bar: in combat, reminders of buffs the game hides (like Lightning Shield) now also show dimmed and without the glow when you lack the resource to cast them or they are on cooldown. Out of combat they keep following your settings.
+
 ## 1.0.32
 
 - Highlight bar: buff reminders in combat. WoW Forever hides buffs like Lightning Shield from addons during a fight, does not say when they leave and does not even let addons ask its own buff frame. So in combat the game itself now draws the state over the reminder: dimmed gray while you have the buff, bright with the usual orange glow (a bit smaller, inside the button) when it is gone. Out of combat nothing changes (the reminder only shows when the buff is missing). New `/engenhoca lembretes` shows how each reminder is being shown.

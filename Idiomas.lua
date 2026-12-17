@@ -156,21 +156,42 @@ local function First(g) return (g:match("^([^/]+)") or g) end
 -- primeira vez que a tradução precisa dele; o feito à mão vem sempre antes.
 -- Direções: pt_en, pt_es (o que você escreve), en_pt, es_pt (o que chega).
 local BIG = {}
-local function ParseBig(s)
-	local t = {}
-	for k, v in s:gmatch("([^;=\n]+)=([^;\n]+)") do
+-- Montado aos pedaços (2.000 palavras por quadro, alguns segundos ao todo): antes eram
+-- 77 mil de uma vez, na primeira mensagem do chat, e o jogo travava um instante.
+-- Enquanto não fica pronto, vale só o dicionário feito à mão.
+local bigJob = {}
+local bigDriver = CreateFrame("Frame")
+bigDriver:Hide()
+bigDriver:SetScript("OnUpdate", function(self)
+	local dir, job = next(bigJob)
+	if not dir then self:Hide() return end
+	local s, pos, t = job.s, job.pos, job.t
+	for _ = 1, 2000 do
+		local a, b, k, v = s:find("([^;=\n]+)=([^;\n]+)", pos)
+		if not a then
+			BIG[dir] = t
+			bigJob[dir] = nil
+			return
+		end
 		t[k] = v
+		pos = b + 1
 	end
-	return t
+	job.pos = pos
+end)
+function LG.PrepBig(dir)
+	if BIG[dir] or bigJob[dir] then return end
+	local src = NS.LangBig and NS.LangBig[dir]
+	if NS.LangBig then NS.LangBig[dir] = nil end -- (o texto vira tabela)
+	if type(src) ~= "string" then BIG[dir] = {} return end
+	bigJob[dir] = { s = src, pos = 1, t = {} }
+	bigDriver:Show()
 end
 local function Big(dir, key)
 	if not key or key == "" then return nil end
 	local t = BIG[dir]
 	if not t then
-		local src = NS.LangBig and NS.LangBig[dir]
-		t = type(src) == "string" and ParseBig(src) or {}
-		BIG[dir] = t
-		if NS.LangBig then NS.LangBig[dir] = nil end -- (o texto já virou tabela)
+		LG.PrepBig(dir)
+		return nil
 	end
 	return t[key]
 end

@@ -1475,14 +1475,14 @@ do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	local soon = false
-	local function Soon()
+	local function Soon(slow)
 		if soon then return end
 		soon = true
 		local function Go()
 			soon = false
 			for _, p in ipairs(panes) do pcall(Layout, p) end
 		end
-		if C_Timer and C_Timer.After then C_Timer.After(0.05, Go) else Go() end
+		if C_Timer and C_Timer.After then C_Timer.After(slow and 0.3 or 0.05, Go) else Go() end
 	end
 	ev:SetScript("OnEvent", function(_, event, unit)
 		if not NS.db then return end
@@ -1522,7 +1522,9 @@ do
 			return
 		end
 		HookGameBags() -- (o jogo cria quadros de bolsa sob demanda)
-		if (PB.win and PB.win:IsShown()) or (PK.win and PK.win:IsShown()) then Soon() end
+		-- (recargas e dados de item chegam aos montes: refaz a janela no máximo ~3 vezes por segundo)
+		local slow = event == "BAG_UPDATE_COOLDOWN" or event == "GET_ITEM_INFO_RECEIVED"
+		if (PB.win and PB.win:IsShown()) or (PK.win and PK.win:IsShown()) then Soon(slow) end
 	end)
 end
 

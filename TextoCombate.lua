@@ -193,6 +193,7 @@ end
 function CT.SetShows(k, v)
 	if type(D().show) ~= "table" then D().show = {} end
 	D().show[k] = v and true or false
+	if CT.SyncEvents then CT.SyncEvents() end
 end
 function CT.SetAnim(on)
 	on = on and true or false
@@ -213,6 +214,7 @@ function CT.SetAnim(on)
 		D().animSaved = nil
 		D().anim = false
 	end
+	if CT.SyncEvents then CT.SyncEvents() end
 end
 
 -- texto sobre você: Animado desliga o do jogo (guarda como estava e devolve)
@@ -235,6 +237,7 @@ function CT.SetSelfAnim(on)
 		D().selfAnim = false
 	end
 	SelfTextChanged()
+	if CT.SyncEvents then CT.SyncEvents() end
 end
 
 -- cor por escola de magia (física branca, sagrado amarelo, fogo laranja...)
@@ -299,6 +302,7 @@ local function Origin()
 		end
 		return u
 	end
+	CT.PARTY_FRAMES = { "EngenhocaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }
 	local function OriginFor(unit)
 		local NP = C_NamePlate
 		if NP and NP.GetNamePlateForUnit then
@@ -307,7 +311,7 @@ local function Origin()
 			if x then return x, y + 20 end
 		end
 		for i = 1, 40 do
-			for _, name in ipairs({ "EngenhocaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }) do
+			for _, name in ipairs(CT.PARTY_FRAMES) do
 				local fr = rawget(_G, name .. i)
 				if fr and UnitOf(fr) == unit then
 					local x, y = CenterOf(fr)
@@ -811,8 +815,32 @@ do
 	local function DispatchLog() CT.OnLog(CombatLogGetCurrentEventInfo()) end
 	local ev = CreateFrame("Frame")
 	A.logOk = CombatLogGetCurrentEventInfo ~= nil and (pcall(ev.RegisterEvent, ev, "COMBAT_LOG_EVENT_UNFILTERED"))
-	A.ucOk = (pcall(ev.RegisterEvent, ev, "UNIT_COMBAT"))
+	-- UNIT_COMBAT dispara para TODA unidade (cada membro do grupo, cada placa): só escuta
+	-- todas quando precisa (números animados com cura, em grupo); senão só você e o alvo;
+	-- com os dois estilos "do jogo", nenhuma
+	CT.ev = ev
+	function CT.SyncEvents()
+		local anim, selfA = CT.Anim(), CT.SelfAnim()
+		local want = "unit"
+		if NS.db then
+			if not (anim or selfA) then want = "off"
+			elseif anim and CT.Shows("heal") and InGroup() then want = "all" end
+		end
+		if want == CT.ucMode then return end
+		CT.ucMode = want
+		pcall(ev.UnregisterEvent, ev, "UNIT_COMBAT")
+		if want == "all" then
+			pcall(ev.RegisterEvent, ev, "UNIT_COMBAT")
+		elseif want == "unit" then
+			if not (ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, "UNIT_COMBAT", "target", "player")) then
+				pcall(ev.RegisterEvent, ev, "UNIT_COMBAT")
+			end
+		end
+		A.ucOk = want ~= "off"
+	end
+	CT.SyncEvents()
 	pcall(ev.RegisterEvent, ev, "PLAYER_ENTERING_WORLD")
+	pcall(ev.RegisterEvent, ev, "GROUP_ROSTER_UPDATE")
 	-- seus golpes e habilidades (para separar os seus números dos do grupo)
 	pcall(ev.RegisterEvent, ev, "PLAYER_SWING")
 	pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_DISABLED")
@@ -853,9 +881,11 @@ do
 			local u = (...)
 			if not IsSecret(u) and u == "player" then petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil end
 		else
+			-- (entrou no mundo / o grupo mudou)
 			playerGUID = UnitGUID and Plain(UnitGUID("player")) or nil
 			petGUID = UnitGUID and Plain(UnitGUID("pet")) or nil
 			A.src, A.lastLog = nil, nil
+			CT.SyncEvents()
 		end
 	end)
 end

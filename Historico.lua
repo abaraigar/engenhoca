@@ -13,7 +13,7 @@ local HI = {}
 NS.Historico = HI
 NS.DEFAULTS.hist = { on = true, inspect = true, runs = {}, records = {} }
 
-local MAX_RUNS = 100
+local MAX_RUNS = 40 -- (cada masmorra ~70 KB no arquivo salvo, lido inteiro ao entrar)
 local SAME_RUN = 30 * 60 -- voltou à mesma masmorra em até 30 min: é a mesma corrida
 local function D() return NS.db.hist end
 local function Secret(v) return issecretvalue and issecretvalue(v) end
@@ -567,8 +567,8 @@ local function Keep()
 	local runs = D().runs
 	table.insert(runs, 1, run)
 	for i = #runs, MAX_RUNS + 1, -1 do runs[i] = nil end
-	-- habilidades de cada luta: só nas 20 masmorras mais novas (o arquivo não incha)
-	for i = 21, #runs do
+	-- habilidades de cada luta: só nas 10 masmorras mais novas (o arquivo não incha)
+	for i = 11, #runs do
 		for _, f in ipairs(runs[i].fights or {}) do
 			for _, p in pairs(f.players or {}) do p.sp = nil end
 		end

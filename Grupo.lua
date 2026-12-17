@@ -1193,7 +1193,7 @@ G.IsPending = function() return pending end
 ------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
-	"UNIT_NAME_UPDATE", "UNIT_CONNECTION", "UNIT_FLAGS", "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE",
+	"UNIT_NAME_UPDATE", "UNIT_CONNECTION", "UNIT_FLAGS", "UNIT_LEVEL", "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE",
 	"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_SPECIALIZATION_CHANGED", "UNIT_IN_RANGE_UPDATE",
 	"UNIT_HEAL_PREDICTION", "PLAYER_ROLES_ASSIGNED", "ROLE_CHANGED_INFORM",
 	"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "PLAYER_REGEN_DISABLED",
@@ -1231,13 +1231,31 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	-- ameaça mudou (o aviso pode vir do monstro, não da pessoa): confere todos
+	-- (vem de cada monstro, centenas por segundo num grupo grande: junta numa vez a cada 0,1 s)
 	if event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" or event == "PLAYER_REGEN_DISABLED" then
-		for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
+		if G.threatQ then return end
+		G.threatQ = true
+		local function Run()
+			G.threatQ = nil
+			for _, b in ipairs(buttons) do pcall(UpdateThreat, b) end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(0.1, Run) else Run() end
 		return
 	end
 	local b = (type(unit) == "string" and not (issecretvalue and issecretvalue(unit))) and byUnit[unit] or nil
 	if not b then return end
-	if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b) else UpdateButton(b) end
+	-- só a parte que mudou (antes redesenhava o quadro inteiro a cada aviso)
+	if event == "UNIT_HEAL_PREDICTION" then pcall(UpdateHeal, b)
+	elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+		pcall(UpdateHealth, b)
+		pcall(UpdateHeal, b)
+	elseif event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER" or event == "UNIT_DISPLAYPOWER" then
+		pcall(UpdatePower, b)
+	elseif event == "UNIT_IN_RANGE_UPDATE" then
+		pcall(UpdateRange, b)
+	else
+		UpdateButton(b)
+	end
 end)
 
 -- alcance: o jogo não avisa sempre; confere duas vezes por segundo

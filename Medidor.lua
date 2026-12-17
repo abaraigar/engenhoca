@@ -1061,8 +1061,15 @@ function MT.Apply()
 	if win then
 		MT.Skin()
 		Place()
-		for _, r in ipairs(rows) do r:Hide() end
-		rows = {}
+		-- reaproveita as linhas (antes jogava fora e criava de novo: a cada passo de um
+		-- controle deslizante, quadros novos que o jogo nunca apaga)
+		local h = D().barH
+		for _, r in ipairs(rows) do
+			r:Hide()
+			r:SetHeight(h)
+			r.icon:SetSize(h, h)
+			r.bar:SetStatusBarTexture(BAR_TEX[D().look] or BAR_TEX.tio)
+		end
 		MT.Paint()
 	end
 end
