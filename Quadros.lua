@@ -967,6 +967,60 @@ do
 	-- os buffs dos totens (Força da Terra, Fonte de Mana...) saem da fileira de buffs: o
 	-- totem já aparece ao lado, com o tempo. São os buffs já vistos cujo nome está no nome
 	-- de um totem seu ("Força da Terra" em "Totem de Força da Terra"). Só fora de combate
+	-- aprende, fora de combate, qual buff vem de qual totem (o buff cujo nome está no nome
+	-- do totem que está no chão: "Força da Terra" em "Totem de Força da Terra")
+	function ENCH.LearnTotemBuffs()
+		if Locked() or not NS.db or not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return end
+		-- (a cada 5 s basta: o que se aprende não muda)
+		local now = GetTime()
+		if ENCH.learnAt and now < ENCH.learnAt then return end
+		ENCH.learnAt = now + 5
+		NS.db.totemBuffs = type(NS.db.totemBuffs) == "table" and NS.db.totemBuffs or {}
+		local tb = NS.db.totemBuffs
+		for slot = 2, 4 do
+			local ok, have, tn, _, dur = pcall(GetTotemInfo, slot)
+			if ok and have and type(tn) == "string" and not IsSecret(tn) and type(dur) == "number"
+				and not IsSecret(dur) and dur > 0 then
+				for i = 1, 40 do
+					local okA, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+					if not okA or type(a) ~= "table" then break end
+					local nm, sid = a.name, a.spellId
+					if type(nm) == "string" and not IsSecret(nm) and #nm >= 5 and type(sid) == "number"
+						and not IsSecret(sid) and tn:find(nm, 1, true) then
+						tb[sid] = slot
+					end
+				end
+			end
+		end
+	end
+	-- no alcance do totem? O quadro de buffs do próprio jogo mostra, por cima do ícone apagado,
+	-- o ícone aceso só enquanto você tem o buff dele (em combate o addon não pode saber).
+	-- Fogo não põe buff em você: fica sempre aceso. Montado fora de combate
+	function ENCH.TotemRange(b, slot)
+		local N = NS.Cooldowns and NS.Cooldowns.Native
+		if slot == 1 or not (N and N.NewSafe) or Locked() then return end
+		local set, ids = {}, {}
+		for sid, sl in pairs(NS.db and NS.db.totemBuffs or {}) do
+			if sl == slot then set[sid] = true; ids[#ids + 1] = sid end
+		end
+		if #ids == 0 then b.rangeOn = false return end
+		table.sort(ids)
+		local key = table.concat(ids, ",")
+		if not b.rng then
+			local h = CreateFrame("Frame", nil, b)
+			h:SetAllPoints()
+			h:SetFrameLevel(b:GetFrameLevel() + 1)
+			local ns = N.NewSafe(h, "totem:" .. slot, 1, "player", nil, { includeSpellIDs = set })
+			if not ns then b.rangeOn = false return end
+			local t = ns.bar:CreateTexture(nil, "ARTWORK")
+			t:SetAllPoints(ns.bar)
+			t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			b.rng = { s = ns, tex = t, key = key }
+		elseif b.rng.key ~= key then
+			if N.SetCand(b.rng.s, { includeSpellIDs = set }) then b.rng.key = key end
+		end
+		b.rangeOn = true
+	end
 	function ENCH.ExcludeTotemBuffs(row)
 		local box = row.buffBox
 		local CDm = NS.Cooldowns
@@ -984,6 +1038,9 @@ do
 				end
 			end
 		end
+		for sid in pairs(NS.db and NS.db.totemBuffs or {}) do
+			if not set[sid] then set[sid] = true; sig[#sig + 1] = sid end
+		end
 		table.sort(sig)
 		sig = table.concat(sig, ",")
 		if sig == row.exclSig then return end
@@ -995,7 +1052,10 @@ do
 		local inf = Info() or {}
 		local free = not Locked()
 		local x = 0
-		if free and row.tot then pcall(ENCH.ExcludeTotemBuffs, row) end
+		if free and row.tot then
+			pcall(ENCH.LearnTotemBuffs)
+			pcall(ENCH.ExcludeTotemBuffs, row)
+		end
 		for i, slot in ipairs(SLOTS) do
 			local b = row.btns[i]
 			local exp = inf[slot]
@@ -1048,12 +1108,35 @@ do
 			local ok, have, _, _, dur, icon = pcall(GetTotemInfo, slot)
 			if ok and type(dur) == "number" and not IsSecret(dur) and not IsSecret(have) then
 				b:SetAlpha((have and dur > 0) and 1 or 0)
-			elseif ok and IsSecret(have) then
-				if not pcall(b.SetAlphaFromBoolean, b, have, 1, 0) then b:SetAlpha(1) end
 			else
-				b:SetAlpha((ok and have) and 1 or 0)
+				-- (em combate o jogo esconde a duração, e o "tem" vem sim até para espaço
+				-- vazio: pergunta se a duração do totem é zero, e o jogo decide sozinho)
+				local okD, d = pcall(GetTotemDuration, slot)
+				local okZ, zero = false, nil
+				if okD and d then okZ, zero = pcall(d.IsZero, d) end
+				if okD and d == nil then
+					-- (sem totem o jogo não devolve duração nenhuma: espaço vazio)
+					b:SetAlpha(0)
+				elseif okZ and zero ~= nil then
+					if IsSecret(zero) then
+						if not pcall(b.SetAlphaFromBoolean, b, zero, 0, 1) then b:SetAlpha(1) end
+					else
+						b:SetAlpha(zero and 0 or 1)
+					end
+				elseif ok and IsSecret(have) then
+					if not pcall(b.SetAlphaFromBoolean, b, have, 1, 0) then b:SetAlpha(1) end
+				else
+					b:SetAlpha((ok and have) and 1 or 0)
+				end
 			end
 			if ok and icon ~= nil then pcall(b.icon.SetTexture, b.icon, icon) end
+			if free then
+				pcall(ENCH.TotemRange, b, slot)
+				-- (a cópia acesa, mostrada pelo jogo no alcance: o ícone do totem de agora)
+				if b.rng and ok and icon ~= nil then pcall(b.rng.tex.SetTexture, b.rng.tex, icon) end
+			end
+			-- fora do alcance = apagado (o aceso vem por cima, pelo quadro do jogo)
+			b.icon:SetAlpha(b.rangeOn and 0.35 or 1)
 			local okT, tl = pcall(GetTotemTimeLeft, slot)
 			if okT and type(tl) == "number" and not IsSecret(tl) then
 				b.time:SetText(Left(tl * 1000))
@@ -1130,10 +1213,21 @@ do
 				b.cd:SetAllPoints()
 				pcall(b.cd.SetDrawSwipe, b.cd, false)
 				pcall(b.cd.SetDrawEdge, b.cd, false)
+				-- (o relógio do jogo, usado quando o tempo vem escondido: no tamanho dos buffs)
+				local fsz = math.max(8, math.floor(px * 0.42))
+				local fname = "EngenhocaTotemFont" .. fsz
+				local fo = rawget(_G, fname)
+				if not fo then
+					fo = CreateFont(fname)
+					fo:SetFont(FONT, fsz, "OUTLINE")
+				end
+				pcall(b.cd.SetCountdownFont, b.cd, fname)
 				b.cd:Hide()
 				local over = CreateFrame("Frame", nil, b)
 				over:SetAllPoints()
-				over:SetFrameLevel(b:GetFrameLevel() + 3)
+				-- (acima do ícone aceso que o jogo põe por cima quando você está no alcance)
+				over:SetFrameLevel(b:GetFrameLevel() + 12)
+				b.cd:SetFrameLevel(b:GetFrameLevel() + 11)
 				b.time = over:CreateFontString(nil, "OVERLAY")
 				b.time:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
 				b.time:SetPoint("CENTER", 0, 0)
@@ -1195,6 +1289,24 @@ do
 	ev:SetScript("OnEvent", function()
 		for row in pairs(ENCH.rows) do ENCH.Paint(row) end
 	end)
+end
+
+-- /engenhoca totens: o que o jogo responde de cada espaço de totem (para achar erros)
+NS.Slash = NS.Slash or {}
+NS.Slash.totens = function()
+	NS.Print("totens (em combate: " .. tostring(Locked()) .. "):")
+	local function V(v) return IsSecret(v) and "secreto" or tostring(v) end
+	for slot = 1, 4 do
+		local ok, have, name, _, dur = pcall(GetTotemInfo, slot)
+		local okD, d = pcall(GetTotemDuration, slot)
+		local z = "?"
+		if okD and d then
+			local okZ, zero = pcall(d.IsZero, d)
+			z = okZ and V(zero) or "erro"
+		elseif okD then z = "sem duração" else z = "erro" end
+		print(string.format("   %d: tem=%s nome=%s duração=%s | zerada=%s", slot,
+			ok and V(have) or "erro", ok and V(name) or "-", ok and V(dur) or "-", z))
+	end
 end
 
 local function BuildAuras(S)

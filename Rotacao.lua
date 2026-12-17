@@ -286,48 +286,48 @@ R.BelowMin = BelowMin
 
 -- recarga escondida (combate) e o nosso relógio não sabe: o próprio jogo apaga o
 -- ícone enquanto ela estiver em recarga (a recarga global de 1,5 s não conta)
-function R.CdGate(s, e, top)
-	top = top or 1
-	-- apaga o botão inteiro (fundo preto junto); se o recurso mínimo já usa o botão
-	-- inteiro, apaga as partes de dentro
-	local inner = { s.icon, s.res, s.cd, s.key, s.edgeTex }
-	local whole = not (e and e.gate)
-	local function Reset() for _, p in ipairs(inner) do if p then pcall(p.SetAlpha, p, 1) end end end
+-- recarga escondida (combate) e o nosso relógio não sabe: o próprio jogo apaga o
+-- quadrado enquanto falta mais que a recarga global. Pergunta "quanto falta" por uma
+-- curva (até 1,6 s = visível; mais = escondido): o jogo calcula mesmo com o tempo
+-- secreto. Apaga a camada de dentro (ícone, fundo, recarga e tecla juntos); a de fora
+-- fica para o mínimo de recurso. (Antes "congelava" o último estado na recarga global e,
+-- lançando sem parar, um quadrado podia ficar invisível com a habilidade pronta)
+function R.CdCurve()
+	if R.cdCurve ~= nil then return R.cdCurve or nil end
+	R.cdCurve = false
+	if C_CurveUtil and C_CurveUtil.CreateCurve then
+		local ok, c = pcall(function()
+			local k = C_CurveUtil.CreateCurve()
+			k:AddPoint(0, 1)
+			k:AddPoint(1.6, 1)
+			k:AddPoint(1.65, 0)
+			k:AddPoint(36000, 0)
+			return k
+		end)
+		if ok and c then R.cdCurve = c end
+	end
+	return R.cdCurve or nil
+end
+function R.CdGate(s, e)
+	local body = s.body or s
+	s.cdAlpha = nil
 	if not (e and e.cdGate and e.id and C_Spell and C_Spell.GetSpellCooldownDuration) then
-		s.cdZero = nil
-		Reset()
+		body:SetAlpha(1)
 		return nil
 	end
-	-- recarga global: o jogo diz; se ele esconder, a nossa conta (1,6 s depois de você lançar algo)
-	local okC, info = pcall(C_Spell.GetSpellCooldown, e.id)
-	local g = okC and type(info) == "table" and info.isOnGCD or nil
-	if g == nil or IsSecret(g) then g = GetTime() < (R.gcdUntil or 0) end
-	if g then
-		-- só a recarga global: fica como estava (trocou de habilidade: aparece)
-		if s.cdGateId ~= e.id then s.cdZero = nil; Reset() end
-		s.cdGateId = e.id
-		if whole and s.cdZero ~= nil and not pcall(s.SetAlphaFromBoolean, s, s.cdZero, top, 0) then s:SetAlpha(top) end
-		return nil
-	end
-	s.cdGateId = e.id
+	local a
 	local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, e.id)
-	local okZ, zero = false, nil
-	if okD and dur then okZ, zero = pcall(dur.IsZero, dur) end
-	if not okZ then
-		s.cdZero = nil
-		Reset()
+	local curve = R.CdCurve()
+	if okD and dur and curve and dur.EvaluateRemainingDuration then
+		local okE, v = pcall(dur.EvaluateRemainingDuration, dur, curve)
+		if okE and v ~= nil then a = v end
+	end
+	if a == nil or not pcall(body.SetAlpha, body, a) then
+		body:SetAlpha(1)
 		return nil
 	end
-	s.cdZero = zero
-	if whole then
-		Reset()
-		if not pcall(s.SetAlphaFromBoolean, s, zero, top, 0) then s:SetAlpha(top) end
-	else
-		for _, p in ipairs(inner) do
-			if p and not pcall(p.SetAlphaFromBoolean, p, zero, 1, 0) then pcall(p.SetAlpha, p, 1) end
-		end
-	end
-	return zero
+	s.cdAlpha = a
+	return a
 end
 
 -- quando o jogo esconde o recurso (combate), o addon não lê o número, mas o
@@ -745,24 +745,29 @@ do
 		local f = CreateFrame("Frame", nil, parent)
 		f:SetSize(40, 40)
 		f:EnableMouse(false)
-		local edge = f:CreateTexture(nil, "BACKGROUND")
+		-- duas camadas: a de fora (f) some pelo mínimo de recurso; a de dentro (body), pela
+		-- recarga. Cada uma inteira: nunca sobra o fundo preto sem o ícone
+		local body = CreateFrame("Frame", nil, f)
+		body:SetAllPoints()
+		f.body = body
+		local edge = body:CreateTexture(nil, "BACKGROUND")
 		edge:SetAllPoints()
 		edge:SetColorTexture(0, 0, 0, 1)
 		f.edgeTex = edge
-		f.icon = f:CreateTexture(nil, "ARTWORK")
+		f.icon = body:CreateTexture(nil, "ARTWORK")
 		f.icon:SetPoint("TOPLEFT", 1, -1)
 		f.icon:SetPoint("BOTTOMRIGHT", -1, 1)
 		f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		-- sem recurso: véu azul (como o botão do jogo sem mana)
-		f.res = f:CreateTexture(nil, "OVERLAY")
+		f.res = body:CreateTexture(nil, "OVERLAY")
 		f.res:SetAllPoints(f.icon)
 		f.res:SetColorTexture(0.10, 0.22, 0.85, 0.50)
 		f.res:Hide()
-		f.cd = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")
+		f.cd = CreateFrame("Cooldown", nil, body, "CooldownFrameTemplate")
 		f.cd:SetAllPoints(f.icon)
 		pcall(f.cd.SetDrawEdge, f.cd, false)
 		pcall(f.cd.SetHideCountdownNumbers, f.cd, true)
-		local top = CreateFrame("Frame", nil, f)
+		local top = CreateFrame("Frame", nil, body)
 		top:SetAllPoints()
 		top:SetFrameLevel(f.cd:GetFrameLevel() + 2)
 		f.key = top:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
@@ -946,7 +951,7 @@ do
 					local a = R.GateAlpha(e.gate, faint and 0.45 or 1)
 					if a ~= nil then pcall(s.SetAlpha, s, a) end
 				end
-				R.CdGate(s, e, (e.wait and 0.6 or 1) * (faint and 0.45 or 1))
+				R.CdGate(s, e)
 				s:Show()
 			else
 				s:Hide()
@@ -959,8 +964,8 @@ do
 		if not (ga ~= nil and ga ~= false and pcall(o.glow.SetAlpha, o.glow, ga)) then
 			-- a da vez com a recarga escondida: o brilho some junto com o ícone
 			-- (na recarga global fica como estava)
-			local zero = list[1] and list[1].cdGate and o.slots[1].cdZero
-			if zero == nil or not pcall(o.glow.SetAlphaFromBoolean, o.glow, zero, 1, 0) then o.glow:SetAlpha(1) end
+			local ca = list[1] and list[1].cdGate and o.slots[1].cdAlpha
+			if ca == nil or not pcall(o.glow.SetAlpha, o.glow, ca) then o.glow:SetAlpha(1) end
 		end
 	end
 
@@ -1134,7 +1139,6 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		return
 	end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
-		if a1 == "player" then R.gcdUntil = GetTime() + 1.6 end
 		if a1 == "player" and D().enabled then OnCast(a3) end
 		-- usou o Subjugar: a janela da esquiva acabou
 		if a1 == "player" and not IsSecret(a3) and R.IsOverpower(SpellName(a3)) then R.dodgeUntil = 0 end

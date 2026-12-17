@@ -1,5 +1,12 @@
 # Engenhoca
 
+## 1.0.36
+
+- Rotation: fixed squares that sometimes turned invisible or black. In combat, an ability whose cooldown the game hides is now shown or hidden by asking the game how much cooldown is left (more than the global cooldown = hidden), instead of freezing the last state during the global cooldown, which could keep a ready ability invisible while you kept casting. Each square now hides as a whole layer, so the black background never stays without the icon.
+- Highlight bar: rule buttons (like Earth Shock lit by Stormstrike) now light up on the bar also when it is set to show only in combat. The game frame that lights them could only be built while the bar was visible, so it was never built. New `/engenhoca totens` shows what the game reports for each totem slot.
+- Quest icons on nameplates: a monster whose quest objectives are all done (like 12/12) no longer shows the quest icon. Questie still lists it, so the Engenhoca now checks that every objective is complete.
+- Totems (shaman): a totem you are out of range of now shows dimmed, and lit while you are in range (the game's own buff frame shows it, so it works in combat). Fire totems give no buff and always show lit. The Engenhoca learns which buff comes from which totem out of combat, while you stand near them. Totem timers in combat now use the same small font as the buffs. Empty totem slots no longer show as a green box in combat.
+
 ## 1.0.35
 
 - Highlight bar: in combat, reminders of buffs the game hides (like Lightning Shield) no longer stay dimmed after the global cooldown; they recheck resource and cooldown every 0.25 s. Active totems now come first in the totem row, with empty slots at the end.

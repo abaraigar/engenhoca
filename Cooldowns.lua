@@ -1380,6 +1380,20 @@ function Native.Retarget()
 end
 
 -- troca o buff, as cargas e/ou quem olha (só fora de combate)
+-- como Native.New, mas se o jogo recusar o filtro não desliga o quadro dos outros recursos
+function Native.NewSafe(...)
+	local st0, why0 = nativeState, nativeWhy
+	local s = Native.New(...)
+	if not s and nativeState == false and st0 ~= false then nativeState, nativeWhy = st0, why0 end
+	return s
+end
+-- troca o filtro do quadro (ex.: a lista de buffs de um totem); só fora de combate
+function Native.SetCand(s, cand)
+	if not s or Native.Locked() then return false end
+	if not pcall(s.c.SetAuraSlotCandidateFilters, s.c, SLOT, cand) then return false end
+	pcall(s.c.UpdateAllAuras, s.c)
+	return true
+end
 function Native.Set(s, aura, need, unit)
 	if Native.Locked() then return false end
 	unit = unit or "player"
@@ -2214,7 +2228,10 @@ local function MapOne(b, d, chosen, now)
 		local id = b.tioBar and b.tioSpell or (not b.tioBar and SpellOfSlot(ButtonSlot(b))) or nil
 		local picked = d.enabled and id and IsChosen(chosen, id) or false
 		local rule = d.buffGlow and id and RuleFor(id) or nil
-		local want = (picked or rule or (b.tioBar and id)) and b:IsVisible()
+		-- (botão da Barra: vale mesmo com ela escondida, como em "Só em combate". O quadro
+		-- do jogo que acende a regra só pode ser montado fora de combate; com a Barra
+		-- escondida fora da luta ele nunca era montado e a regra não acendia nela)
+		local want = (picked or rule or (b.tioBar and id)) and (b.tioBar and b:IsShown() or b:IsVisible())
 		local o = overlays[b]
 		if want then
 			o = o or Overlay(b)
@@ -2271,7 +2288,8 @@ driver:SetScript("OnUpdate", function(_, e)
 	if pacc >= 0.033 then
 		pacc = 0
 		for _, o in pairs(overlays) do
-			if o:IsShown() then
+			-- (só o que aparece na tela: a Barra escondida também tem os seus quadros)
+			if o:IsVisible() then
 				if o.glow:IsShown() then CD.PulseGlow(o.g, t) end
 				if o.aura:IsShown() and not o.native then CD.PulseGlow(o.ag, t) end
 				if o.rg and o.rem and o.rem:IsShown() then CD.PulseGlow(o.rg, t) end

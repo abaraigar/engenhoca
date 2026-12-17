@@ -136,6 +136,7 @@ local function QuestieUnit(unit)
 	end)
 	if not (ok and type(lines) == "table") then return nil end
 	local any, prog, titles = false, nil, {}
+	local open, done = 0, 0
 	for _, v in pairs(lines) do
 		if type(v) == "string" then
 			any = true
@@ -143,11 +144,16 @@ local function QuestieUnit(unit)
 			local plain = v:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
 			local cur, goal = plain:match("(%d+)/(%d+)")
 			cur, goal = tonumber(cur), tonumber(goal)
+			if cur and goal then
+				if cur < goal then open = open + 1 else done = done + 1 end
+			end
 			if cur and goal and cur < goal and not prog then prog = cur .. "/" .. goal end
 			local title = plain:match("^%s*%[[^%]]*%]%s*(.-)%s*$")
 			if title and title ~= "" then titles[#titles + 1] = title end
 		end
 	end
+	-- (todos os objetivos deste monstro já completos, como "12/12": não é mais de missão)
+	if done > 0 and open == 0 then any = false end
 	if any then
 		c.q, c.prog = "kill", prog
 		-- a missão tem item para usar (botão do item na lista do Questie)? "use"
