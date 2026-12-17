@@ -1050,7 +1050,7 @@ local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
 		local gridH = 2 * h + gap
 		local wingH = math.floor(gridH + padY * 2 + 0.5)
 		-- embaixo: o painel (Painel embaixo) ou nada
-		local panelH = wmode == "below" and math.max(84 * sc, wingH) or 0
+		local panelH = wmode == "below" and math.floor(84 * sc + 0.5) or 0
 		local baseY = 8 + oy
 		local hubY = (wmode == "below") and (baseY + panelH + 10) or (14 + oy)
 		local gridBot = hubY + math.floor((orbSz - gridH) / 2)
@@ -3789,7 +3789,8 @@ local function RunLayout()
 			if splitInfo.mode == "below" then
 				-- Painel embaixo: o mesmo painel de informações, no lugar da barra de baixo
 				m.rightW:Show()
-				SplitPanel(m, sc, math.max(256, math.floor(splitInfo.wingW / sc + 0.5)), math.floor(splitInfo.panelH / sc + 0.5))
+				-- (o tamanho do painel ao lado, não o da asa: a asa aqui tem dois blocos)
+				SplitPanel(m, sc, 256, 84)
 				m.rightW:SetPoint("BOTTOM", UIParent, "BOTTOM", ox / sc, splitInfo.panelY / sc)
 			else
 				m.rightW:Hide()
