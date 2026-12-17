@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.32
+
+- Highlight bar: buff reminders in combat. WoW Forever hides buffs like Lightning Shield from addons during a fight, does not say when they leave and does not even let addons ask its own buff frame. So in combat the game itself now draws the state over the reminder: dimmed gray while you have the buff, bright with the usual orange glow (a bit smaller, inside the button) when it is gone. Out of combat nothing changes (the reminder only shows when the buff is missing). New `/engenhoca lembretes` shows how each reminder is being shown.
+
 ## 1.0.31
 
 - Highlight bar: a buff reminder now lights up again as soon as the buff leaves in combat, even when the game hides it (for example Lightning Shield running out of charges). Before, it waited for the time the buff would last.

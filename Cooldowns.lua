@@ -1588,13 +1588,14 @@ end
 -- ou um buff com o mesmo nome que você já teve)
 local function RemindInfo(id)
 	local v = Reminders()[id]
-	local aura = type(v) == "number" and v or nil
-	if not aura then
-		local n = SpellName(id)
-		for _, s in ipairs(Seen()) do
-			if n and s.name == n then aura = s.id break end
-		end
+	-- 1º o buff com o mesmo nome que você já teve (o número da patente que você usa
+	-- de verdade); senão o guardado ao escolher (pode ser o da patente 1)
+	local aura
+	local n = SpellName(id)
+	for _, s in ipairs(Seen()) do
+		if n and s.name == n then aura = s.id break end
 	end
+	if not aura and type(v) == "number" then aura = v end
 	return aura, (aura == nil and IsImbue(id))
 end
 
@@ -1848,12 +1849,6 @@ local function RecordRemindAura(name, a)
 	if okE and type(dur) == "number" and not IsSecret(dur) and dur > 0 then
 		CD._remDur[name] = dur
 	end
-	-- o número deste buff (para saber quando ele sai, mesmo escondido em combate)
-	local okI, inst = pcall(function() return a.auraInstanceID end)
-	if okI and type(inst) == "number" and not IsSecret(inst) then
-		CD._remInst = CD._remInst or {}
-		CD._remInst[name] = inst
-	end
 end
 
 do
@@ -1866,58 +1861,39 @@ do
 		CD._remExp = CD._remExp or {}
 		local dur = (CD._remDur and CD._remDur[name]) or 300
 		CD._remExp[name] = GetTime() + dur
-		-- o buff que entrar logo em seguida é este (para saber quando ele sai); só dos lembretes
-		for rid in pairs(Reminders()) do
-			if SpellName(rid) == name then CD._remPend = { name = name, t = GetTime() } break end
-		end
 		if CD.RepaintReminders then CD.RepaintReminders() end
 	end)
-	-- buff escondido em combate (Escudo de Raios, de Água...): o jogo não diz se você
-	-- ainda tem, mas avisa quando um buff sai (pelo número dele). Saiu (acabaram as
-	-- cargas, alguém tirou): o lembrete acende, sem esperar o tempo que ele duraria
-	local raura = CreateFrame("Frame")
-	if not pcall(raura.RegisterUnitEvent, raura, "UNIT_AURA", "player") then pcall(raura.RegisterEvent, raura, "UNIT_AURA") end
-	raura:SetScript("OnEvent", function(_, _, unit, info)
-		if IsSecret(unit) or unit ~= "player" or not NS.db or type(info) ~= "table" then return end
-		CD._remInst = CD._remInst or {}
-		local pend = CD._remPend
-		if type(info.addedAuras) == "table" and pend and GetTime() - pend.t < 1 then
-			for _, a in ipairs(info.addedAuras) do
-				local okA, inst, nm = pcall(function() return a.auraInstanceID, a.name end)
-				if okA and type(inst) == "number" and not IsSecret(inst)
-					and (IsSecret(nm) or nm == nil or nm == pend.name) then
-					CD._remInst[pend.name] = inst
-					CD._remPend = nil
-					break
-				end
-			end
-		end
-		local gone = false
-		if type(info.removedAuraInstanceIDs) == "table" then
-			for _, rid in ipairs(info.removedAuraInstanceIDs) do
-				if type(rid) == "number" and not IsSecret(rid) then
-					for name, inst in pairs(CD._remInst) do
-						if inst == rid then
-							CD._remInst[name] = nil
-							if CD._remExp then CD._remExp[name] = nil end
-							gone = true
-						end
-					end
-				end
-			end
-		end
-		if gone and CD.RepaintReminders then CD.RepaintReminders() end
+	-- em combate o WoW Forever esconde buffs como o Escudo de Raios e não avisa quando
+	-- eles saem (as cargas acabam). Quem sabe é o quadro de buffs do próprio jogo (ver
+	-- RemindPaint); a Engenhoca pergunta a ele de novo a cada 0,25 s durante a luta
+	local rtick = CreateFrame("Frame")
+	rtick:Hide()
+	local racc = 0
+	rtick:SetScript("OnUpdate", function(_, e)
+		racc = racc + (e or 0)
+		if racc < 0.25 then return end
+		racc = 0
+		if CD.RepaintReminders then pcall(CD.RepaintReminders) end
+	end)
+	local rcomb = CreateFrame("Frame")
+	rcomb:RegisterEvent("PLAYER_REGEN_DISABLED")
+	rcomb:RegisterEvent("PLAYER_REGEN_ENABLED")
+	rcomb:SetScript("OnEvent", function(_, event)
+		rtick:SetShown(event == "PLAYER_REGEN_DISABLED")
+		if event == "PLAYER_REGEN_ENABLED" and CD.RepaintReminders then pcall(CD.RepaintReminders) end
 	end)
 end
 
 -- você (ou o alvo amigo) está com o buff desta habilidade?
 -- true / false / nil (o jogo escondeu). Também devolve de quem olhou.
+-- 3º valor: true = certeza (totem, rastreamento, encantamento de arma ou o buff à vista);
+-- sem ele, é palpite (o jogo escondeu o buff e a Engenhoca estimou)
 function CD.HasBuff(id)
 	if IsTotemSpell(id) then
-		return HasTotem(id), "player"
+		return HasTotem(id), "player", true
 	end
 	local tr = CD.TrackingOn(id)
-	if tr ~= nil then return tr, "player" end
+	if tr ~= nil then return tr, "player", true end
 	local aura, imbue = RemindInfo(id)
 	if imbue then
 		local e = Enchants()
@@ -1926,9 +1902,9 @@ function CD.HasBuff(id)
 		-- lugar do Vento também lembra); senão, qualquer um na arma principal
 		local want = Learned()[id]
 		if type(want) == "number" then
-			return (e.mhOn and e.mh == want) or (e.ohOn and e.oh == want) or false
+			return (e.mhOn and e.mh == want) or (e.ohOn and e.oh == want) or false, "player", true
 		end
-		return e.mhOn
+		return e.mhOn, "player", true
 	end
 	local unit = CD.RemindUnit(id)
 	local name = SpellName(id)
@@ -1936,7 +1912,7 @@ function CD.HasBuff(id)
 		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, "HELPFUL")
 		if ok and a ~= nil then
 			if unit == "player" then RecordRemindAura(name, a) end
-			return true, unit
+			return true, unit, true
 		end
 		if not ok then
 			if unit == "player" and CD._remExp and CD._remExp[name] and CD._remExp[name] > GetTime() then
@@ -1960,6 +1936,12 @@ end
 
 -- quando o jogo esconde o buff (combate), o quadro dele escurece o botão
 -- enquanto você tem o buff (montado fora de combate, como os outros)
+-- dark = escurece o botão enquanto você tem o buff (botão fixo); sem dark, o quadro do
+-- jogo fica invisível e só serve para a Engenhoca saber se você tem (botão "só lembrete")
+-- O quadro de buffs do próprio jogo, em cima do botão: o jogo mostra uma cobertura
+-- (o ícone apagado, em cinza) só enquanto você tem o buff. Em combate o WoW Forever
+-- esconde o buff do addon e trata esse quadro como "proibido" (nem perguntar se ele
+-- aparece pode): então quem mostra é o jogo, e a Engenhoca não mexe nele na luta.
 local function RemindNative(o, aura)
 	if not aura or nativeState == false then
 		if o.remHold then o.remHold:Hide() end
@@ -1979,15 +1961,37 @@ local function RemindNative(o, aura)
 	if not o.remNat then
 		o.remNat = Native.New(o.remHold, aura, 1)
 		if o.remNat then
-			local cover = o.remNat.bar:CreateTexture(nil, "OVERLAY")
-			cover:SetAllPoints(o.remNat.bar)
-			cover:SetColorTexture(0, 0, 0, 0.7)
+			o.remCover = o.remNat.bar:CreateTexture(nil, "OVERLAY")
+			o.remCover:SetAllPoints(o.remNat.bar)
 		end
 	elseif not ok and not Native.Set(o.remNat, aura, 1) then
 		o.remHold:Hide()
 		return
 	end
+	-- (fora de combate: arruma a cobertura com o ícone desta habilidade)
+	local c = o.remCover
+	if c and c.tioSpell ~= o.spell then
+		c.tioSpell = o.spell
+		pcall(c.SetTexture, c, SpellIcon(o.spell) or 134400)
+		pcall(c.SetTexCoord, c, 0.08, 0.92, 0.08, 0.92)
+		pcall(c.SetDesaturated, c, true)
+		pcall(c.SetVertexColor, c, 0.38, 0.38, 0.38)
+	end
 	o.remHold:SetShown(o.remNat ~= nil)
+end
+
+-- o mesmo brilho laranja dos lembretes, só que um pouco menor, por dentro do botão:
+-- fica embaixo da cobertura do jogo (some quando você tem o buff, aparece quando falta)
+function CD.InnerEdge(o)
+	if o.remIn then return o.remIn end
+	local f = CreateFrame("Frame", nil, o)
+	f:SetAllPoints()
+	f:SetFrameLevel(o:GetFrameLevel() + 5)
+	pcall(f.SetClipsChildren, f, true)
+	o.rg2 = CD.MakeGlow(f, ORANGE)
+	f:Hide()
+	o.remIn = f
+	return f
 end
 
 local function RemindPaint(o)
@@ -1997,8 +2001,8 @@ local function RemindPaint(o)
 		return
 	end
 	local aura = RemindInfo(o.spell)
-	local has, unit
-	if GetTime() < auraTestUntil then has, unit = false, "player" else has, unit = CD.HasBuff(o.spell) end
+	local has, unit, sure
+	if GetTime() < auraTestUntil then has, unit, sure = false, "player", true else has, unit, sure = CD.HasBuff(o.spell) end
 	if not o.rem then
 		o.remUse = CreateFrame("Frame", nil, o)
 		o.remUse:SetAllPoints()
@@ -2008,23 +2012,40 @@ local function RemindPaint(o)
 		UsablePaint(o)
 	end
 	CD.SizeGlow(o.rg, o.btn:GetWidth() or 36)
-	o.rem:SetShown(has == false)
+	CD.InnerEdge(o)
+	CD.SizeGlow(o.rg2, (o.btn:GetWidth() or 36) * 0.8)
 	-- só lembrete (não escolhida nem de regra): some quando você tem o buff
 	local only = not o.picked and not o.rule
-	if only then o.btn:SetAlpha(has == true and 0 or 1) end
+	-- o quadro de buffs do próprio jogo acompanha este buff (montado fora de combate)
+	local native = (unit == "player" and not IsTotemSpell(o.spell) and CD.TrackingOn(o.spell) == nil) and aura or nil
+	RemindNative(o, native)
+	-- em combate, buff escondido (o Escudo de Raios perde as cargas e o jogo não conta
+	-- nada ao addon): o botão fica na tela e o jogo desenha por cima: apagado com o buff,
+	-- aceso com a borda laranja sem ele. Sem o quadro do jogo: aparece, sem brilho
+	local byGame = not sure and Native.Locked()
+	o.remMode = byGame and (o.remNat and o.remHold and o.remHold:IsShown() and "game" or "unknown") or nil
+	local inner = CD.InnerEdge(o)
+	if byGame then
+		o.rem:Hide()
+		inner:SetShown(o.remMode == "game")
+		o.btn:SetAlpha(1)
+	else
+		inner:Hide()
+		o.rem:SetShown(has == false)
+		if only then o.btn:SetAlpha(has == true and 0 or 1) end
+	end
 	-- clicável: botão escondido não pode ficar clicável (lançaria sem querer
 	-- ao clicar no chão ali). Só fora de combate (regra do jogo).
 	local d = BarCfg()
 	if (d.click == true or d.click == "buffs") and not (InCombatLockdown and InCombatLockdown()) then
-		local want = not (only and has == true)
+		-- (buff que o jogo esconde em combate: o botão aparece na luta e precisa poder
+		-- ser clicado; a regra do jogo não deixa ligar o clique durante a luta)
+		local want = not (only and has == true) or (native ~= nil and SecretAura(native))
 		if o.btn.tioMouse ~= want then
 			o.btn.tioMouse = want
 			pcall(o.btn.EnableMouse, o.btn, want)
 		end
 	end
-	-- o quadro do jogo só escurece botões fixos (recarga/proc); botão "só lembrete"
-	-- já some inteiro quando o buff está ativo (não fica um quadrado escuro na tela)
-	RemindNative(o, (not only and unit == "player" and not IsTotemSpell(o.spell)) and aura or nil)
 	o.remHas, o.remUnit = has, unit
 end
 
@@ -2165,6 +2186,7 @@ driver:SetScript("OnUpdate", function(_, e)
 				if o.glow:IsShown() then CD.PulseGlow(o.g, t) end
 				if o.aura:IsShown() and not o.native then CD.PulseGlow(o.ag, t) end
 				if o.rg and o.rem and o.rem:IsShown() then CD.PulseGlow(o.rg, t) end
+				if o.rg2 and o.remIn and o.remIn:IsShown() then CD.PulseGlow(o.rg2, t) end
 			end
 		end
 	end
@@ -3945,6 +3967,7 @@ NS.AddPage({
 					GameTooltip:AddLine(SpellName(self.id) or "?")
 				end
 				GameTooltip:AddLine(L.HB_REMIND_TIP, 1, 0.6, 0.2, true)
+				GameTooltip:AddLine(L.HB_REMIND_COMBAT, 0.7, 0.7, 0.7, true)
 				GameTooltip:Show()
 			end)
 			c:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -4166,6 +4189,29 @@ local function Report()
 end
 
 -- /engenhoca buffs: como a Engenhoca está lendo cada regra agora
+-- /engenhoca lembretes: o que a Engenhoca e o jogo dizem de cada lembrete de buff
+function CD.ReminderReport()
+	for id in pairs(Reminders()) do
+		local has = CD.HasBuff(id)
+		local n = SpellName(id)
+		local exp = n and CD._remExp and CD._remExp[n]
+		print(("   lembrete %s: %s | estimativa: %s"):format(tostring(n or id),
+			has == nil and "o jogo escondeu" or (has and "você tem" or "FALTA"),
+			exp and (exp == math.huge and "sem fim" or string.format("acaba em %ds", math.floor(exp - GetTime()))) or "não sei"))
+		-- como o lembrete está sendo mostrado agora
+		for _, o in pairs(overlays) do
+			if o.spell == id and o.btn and o.btn.tioRemind then
+				local how = o.remMode == "game" and "pelo jogo (apagado = você tem, aceso com o brilho laranja = falta)"
+					or o.remMode == "unknown" and "sem o quadro do jogo (aparece sem brilho; dê /reload fora de combate)"
+					or "pela Engenhoca"
+				print(("      mostrado: %s | quadro do jogo: %s (buff %s)"):format(how,
+					o.remNat and "montado" or "não montado", tostring(o.remNat and o.remNat.aura or RemindInfo(id) or "nenhum")))
+				break
+			end
+		end
+	end
+end
+
 local function BuffReport()
 	NS.Print(L.DIAG_BG)
 	local rules = Rules()
@@ -4212,11 +4258,7 @@ local function BuffReport()
 	local st, why = Native.State()
 	print(("   quadro do jogo (AuraContainer): %s (%s)%s"):format(st == nil and "ainda não usado" or (st and "SIM" or "NÃO"),
 		tostring(why), nativePending and " | mudança esperando o combate acabar" or ""))
-	for id in pairs(Reminders()) do
-		local has = CD.HasBuff(id)
-		print(("   lembrete %s: %s"):format(tostring(SpellName(id) or id),
-			has == nil and "o jogo escondeu (escurece pelo quadro do jogo)" or (has and "você tem" or "FALTA")))
-	end
+	CD.ReminderReport()
 	if CD.ArtCount then
 		local art = CD.ArtCfg and CD.ArtCfg() or NS.db.cooldowns.art
 		print(("   desenhos na tela: %s | pedaços ligados ao jogo: %d"):format(art and art.enabled and "ligado" or "desligado",
@@ -4236,6 +4278,11 @@ NS.Slash = NS.Slash or {}
 NS.Slash.recargas = Report
 NS.Slash.cooldowns = Report
 NS.Slash.buffs = BuffReport
+NS.Slash.lembretes = function()
+	NS.Print("lembretes de buff (em combate: " .. tostring(InCombatLockdown and InCombatLockdown() or false)
+		.. ", buffs escondidos: " .. tostring(Native.Locked()) .. "):")
+	CD.ReminderReport()
+end
 
 -- /engenhoca alvo: os efeitos que a Engenhoca enxerga no seu alvo
 local function TargetReport()
