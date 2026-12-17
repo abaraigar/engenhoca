@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Rotation: abilities like Charge no longer show as "(not learned)" when you know them (the game's lookup by name found another spell with the same name; now your spellbook and your bars are checked too). "Out of range" now asks the bar button that holds the ability, the same check as the red keybind, so it also respects minimum ranges like Charge's.
+
 ## 1.0.26
 
 - Orbs: the swirl inside every orb (yours, target, focus and the HUD layouts) now turns by the clock instead of the game's animation, so all of them turn at the same speed and angle; the target's orb no longer looks like it spins faster than yours.

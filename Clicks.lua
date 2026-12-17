@@ -130,6 +130,8 @@ local function ForEachBookSpell(fn)
 	end
 end
 
+NS.ForEachBookSpell = ForEachBookSpell -- (a Rotação acha a sua patente pelo grimório)
+
 -- Curas de veneno/doença/maldição: o jogo as trata como "de ataque",
 -- mas são feitas para os amigos
 local CURES = { 526, 2870, 527, 528, 552, 2782, 8946, 2893, 1152, 4987, 475, 51886, 88423, 115450, 365585, 360823 }

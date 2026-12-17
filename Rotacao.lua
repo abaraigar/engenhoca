@@ -133,7 +133,48 @@ local function Knows(id)
 	return not tried
 end
 
--- a patente mais alta que você conhece (pelo nome); nil = não sabe
+-- o seu grimório por nome: [nome] = id (a última patente da lista = a mais alta)
+local book
+local function Book()
+	if book then return book end
+	book = {}
+	if NS.ForEachBookSpell then
+		pcall(NS.ForEachBookSpell, function(n, sid)
+			if type(n) == "string" and type(sid) == "number" and not IsSecret(sid) then book[n] = sid end
+		end)
+	end
+	return book
+end
+
+-- o botão das suas barras que tem a habilidade (o jogo diz o alcance dele, como no
+-- atalho vermelho); [nome] = espaço da barra ou false
+local slotOf = {}
+local function SlotFor(id, name)
+	if not name then return nil end
+	local c = slotOf[name]
+	if c ~= nil then return c or nil end
+	local found
+	if C_ActionBar and C_ActionBar.FindSpellActionButtons then
+		local ok, slots = pcall(C_ActionBar.FindSpellActionButtons, id)
+		if ok and type(slots) == "table" and type(slots[1]) == "number" then found = slots[1] end
+	end
+	if not found and GetActionInfo then
+		-- (outra patente na barra: procura pelo nome)
+		for slot = 1, 180 do
+			local ok, kind, sid = pcall(GetActionInfo, slot)
+			if ok and kind == "spell" and type(sid) == "number" and not IsSecret(sid) and SpellName(sid) == name then
+				found = slot
+				break
+			end
+		end
+	end
+	slotOf[name] = found or false
+	return found
+end
+
+-- a patente mais alta que você conhece (pelo nome); nil = não sabe.
+-- Ordem: o jogo pelo nome; o próprio id; o grimório; as suas barras. (A Investida
+-- tem outras magias com o mesmo nome: o "pelo nome" do jogo achava a errada.)
 local function Resolve(id)
 	local r = resolved[id]
 	if r ~= nil then return r or nil end
@@ -147,6 +188,14 @@ local function Resolve(id)
 		end
 	end
 	if not out and name and Knows(id) then out = id end
+	if not out and name then out = Book()[name] end
+	if not out and name then
+		local slot = SlotFor(id, name)
+		if slot then
+			local ok, kind, sid = pcall(GetActionInfo, slot)
+			if ok and kind == "spell" and type(sid) == "number" and not IsSecret(sid) then out = sid end
+		end
+	end
 	resolved[id] = out or false
 	return out
 end
@@ -237,9 +286,23 @@ R.BelowMin = BelowMin
 
 -- a habilidade alcança o alvo? true / false / nil (sem alvo, sem alcance ou o jogo escondeu)
 local function InRange(id)
-	if not (UnitExists and UnitExists("target")) or not (C_Spell and C_Spell.IsSpellInRange) then return nil end
+	if not (UnitExists and UnitExists("target")) then return nil end
+	-- 1º o botão da sua barra (o mesmo do atalho vermelho; conta a distância mínima,
+	-- como a da Investida); depois a magia
+	local slot = IsActionInRange and SlotFor(id, SpellName(id))
+	if slot then
+		local ok, v = pcall(IsActionInRange, slot)
+		if ok and Plain(v) then
+			if type(v) == "number" then return v == 1 end
+			return v and true or false
+		end
+	end
+	if not (C_Spell and C_Spell.IsSpellInRange) then return nil end
 	local ok, v = pcall(C_Spell.IsSpellInRange, id, "target")
-	if ok and Plain(v) then return v and true or false end
+	if ok and Plain(v) then
+		if type(v) == "number" then return v == 1 end
+		return v and true or false
+	end
 	return nil
 end
 R.InRange = InRange
@@ -808,7 +871,8 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-	"PLAYER_TARGET_CHANGED", "SPELLS_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+	"PLAYER_TARGET_CHANGED", "SPELLS_CHANGED", "PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
+	"ACTIONBAR_SLOT_CHANGED" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 if not pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player") then
@@ -820,6 +884,12 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		if a1 == "player" and D().enabled then OnCast(a3) end
 		return
 	end
+	if event == "ACTIONBAR_SLOT_CHANGED" then
+		-- (mudou algo nas barras: procura de novo onde está cada habilidade)
+		wipe(slotOf)
+		for k, v in pairs(resolved) do if v == false then resolved[k] = nil end end
+		return
+	end
 	if event == "PLAYER_REGEN_DISABLED" then
 		inCombat = true
 	elseif event == "PLAYER_REGEN_ENABLED" then
@@ -829,6 +899,8 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		wipe(dotUntil)
 	elseif event == "SPELLS_CHANGED" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
 		wipe(resolved)
+		wipe(slotOf)
+		book = nil
 		keyDirty = true
 		Rebuild()
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
