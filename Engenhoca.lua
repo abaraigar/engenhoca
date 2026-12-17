@@ -5958,3 +5958,204 @@ SlashCmdList["ENGENHOCA"] = function(msg)
 	end
 	NS.ToggleMenu()
 end
+
+------------------------------------------------------------------------
+-- Perfil: copiar as suas opções num texto (para outro computador, outra
+-- conta ou um amigo), colar um texto desses e voltar tudo ao padrão.
+-- Só as opções: o que a Engenhoca aprendeu (preços do leilão, histórico,
+-- caderno de palavras do chat, receitas vistas...) fica onde está.
+-- O texto: as opções diferentes do padrão -> CBOR -> Deflate -> Base64,
+-- tudo pelo próprio jogo (C_EncodingUtil).
+------------------------------------------------------------------------
+do
+local PF = {}
+NS.Profile = PF
+local PREFIX = "ENG1!"
+-- dados, não opções: ficam no "voltar ao padrão" e não vão no texto
+local KEEP = {
+	"lang", "guide", "outlineGame", "macros", "imbues",
+	"hist.runs", "hist.records", "chat.unknown", "chat.log",
+	"ah.prices", "ah.lastScan", "ah.gear", "ah.hist",
+	"prof.known", "prof.trainer", "cooldowns.seen",
+}
+local function Split(p)
+	local a, b = p:match("^([^.]+)%.(.+)$")
+	return a or p, b
+end
+local function IsKept(a, b)
+	for _, p in ipairs(KEEP) do
+		local x, y = Split(p)
+		if x == a and (y == nil or y == b) then return true end
+	end
+	return false
+end
+local function Grab(d)
+	local t = {}
+	for _, p in ipairs(KEEP) do
+		local a, b = Split(p)
+		local v = d[a]
+		if b then v = type(v) == "table" and v[b] or nil end
+		if v ~= nil then t[p] = v end
+	end
+	return t
+end
+local function Put(d, t)
+	for p, v in pairs(t) do
+		local a, b = Split(p)
+		if b then
+			if type(d[a]) ~= "table" then d[a] = {} end
+			d[a][b] = v
+		else
+			d[a] = v
+		end
+	end
+end
+-- só o que é diferente do padrão (o texto fica curto)
+local function Diff(v, def)
+	if type(v) == "table" then
+		local out = {}
+		for k, x in pairs(v) do
+			local y = Diff(x, type(def) == "table" and def[k] or nil)
+			if y ~= nil then out[k] = y end
+		end
+		return next(out) ~= nil and out or nil
+	end
+	if v ~= def then return v end
+	return nil
+end
+local function Enc() return rawget(_G, "C_EncodingUtil") end
+
+function PF.Export()
+	local d, E = NS.db, Enc()
+	if not (d and E and E.SerializeCBOR and E.CompressString and E.EncodeBase64) then return nil end
+	local out = {}
+	for k, def in pairs(NS.DEFAULTS) do
+		local v = d[k]
+		if v ~= nil and not IsKept(k) then
+			if type(v) == "table" then
+				local c = {}
+				for kk, x in pairs(v) do
+					if not IsKept(k, kk) then c[kk] = x end
+				end
+				v = c
+			end
+			local y = Diff(v, def)
+			if y ~= nil then out[k] = y end
+		end
+	end
+	local ok, s = pcall(function()
+		return E.EncodeBase64(E.CompressString(E.SerializeCBOR({ eng = 1, v = NS.VERSION, o = out })))
+	end)
+	if ok and type(s) == "string" and s ~= "" then return PREFIX .. s end
+	return nil
+end
+
+-- texto -> tabela (nil = não é um perfil da Engenhoca)
+function PF.Decode(text)
+	local E = Enc()
+	text = tostring(text or ""):gsub("%s", "")
+	if not E or text:sub(1, #PREFIX) ~= PREFIX then return nil end
+	local ok, t = pcall(function()
+		return E.DeserializeCBOR(E.DecompressString(E.DecodeBase64(text:sub(#PREFIX + 1))))
+	end)
+	if ok and type(t) == "table" and t.eng == 1 and type(t.o) == "table" then return t end
+	return nil
+end
+
+-- troca as opções (fill = as do texto; nil = padrão) e recarrega a interface
+local function Apply(fill)
+	local d = NS.db
+	if not d then return end
+	local keep = Grab(d)
+	for k in pairs(NS.DEFAULTS) do d[k] = nil end
+	if fill then
+		for k, v in pairs(fill) do
+			if NS.DEFAULTS[k] ~= nil and not IsKept(k) then d[k] = v end
+		end
+	end
+	Put(d, keep)
+	ReloadUI()
+end
+function PF.Import(t) if t and t.o then Apply(t.o) end end
+function PF.ResetAll() Apply(nil) end
+
+NS.AddGroup({ key = "profile", order = 90, title = L.GROUP_PROFILE, sub = L.GROUP_PROFILE_SUB, icon = "Interface\\Icons\\INV_Scroll_03" })
+NS.AddPage({
+	key = "profile", order = 90.1, title = L.PF_TAB, sub = L.PF_SUB, group = "profile", short = L.PF_SHORT,
+	icon = "Interface\\Icons\\INV_Scroll_03", desc = L.PF_DESC,
+	build = function(body)
+		local function Card(title, y, h)
+			local c = UI.Card(body, title)
+			c:SetPoint("TOPLEFT", 0, y)
+			c:SetPoint("RIGHT", body, "RIGHT", 0, 0)
+			c:SetHeight(h)
+			return c
+		end
+		-- copiar / colar
+		local io = Card(L.PF_SEC_IO, 0, 262)
+		local hint = UI.Label(io, L.PF_IO_HINT, "GameFontHighlightSmall", C.muted)
+		hint:SetPoint("TOPLEFT", 14, -34)
+		hint:SetPoint("RIGHT", io, "RIGHT", -14, 0)
+		hint:SetJustifyH("LEFT")
+		local sf = CreateFrame("ScrollFrame", nil, io, "UIPanelScrollFrameTemplate")
+		sf:SetPoint("TOPLEFT", 18, -74)
+		sf:SetPoint("BOTTOMRIGHT", io, "BOTTOMRIGHT", -36, 52)
+		local bg = CreateFrame("Frame", nil, io)
+		bg:SetPoint("TOPLEFT", sf, "TOPLEFT", -4, 4)
+		bg:SetPoint("BOTTOMRIGHT", sf, "BOTTOMRIGHT", 4, -4)
+		bg:SetFrameLevel(math.max(0, (sf:GetFrameLevel() or 1) - 1))
+		UI.Box(bg, C.line, C.inset)
+		local eb = CreateFrame("EditBox", nil, sf)
+		eb:SetMultiLine(true)
+		eb:SetAutoFocus(false)
+		eb:SetFontObject("ChatFontSmall")
+		eb:SetWidth(560)
+		eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+		sf:SetScrollChild(eb)
+		sf:SetScript("OnSizeChanged", function(self, w) if type(w) == "number" and w > 40 then eb:SetWidth(w) end end)
+		-- clicar em qualquer lugar da caixa já escreve nela
+		bg:EnableMouse(true)
+		bg:SetScript("OnMouseDown", function() eb:SetFocus() end)
+		local status = UI.Label(io, "", "GameFontHighlightSmall", C.muted)
+		local copy = UI.Button(io, 170, 24, L.PF_COPY, "primary")
+		copy:SetPoint("BOTTOMLEFT", 14, 14)
+		copy:SetScript("OnClick", function()
+			local s = PF.Export()
+			if not s then
+				status:SetText("|cffff7744" .. L.PF_NO_ENC .. "|r")
+				return
+			end
+			eb:SetText(s)
+			eb:SetFocus()
+			eb:HighlightText()
+			status:SetText(L.PF_COPY_OK)
+		end)
+		local paste = UI.Button(io, 190, 24, L.PF_IMPORT)
+		paste:SetPoint("LEFT", copy, "RIGHT", 10, 0)
+		paste:SetScript("OnClick", function()
+			local t = PF.Decode(eb:GetText())
+			if not t then
+				status:SetText("|cffff7744" .. L.PF_BAD .. "|r")
+				return
+			end
+			NS.Confirm(L.PF_IMPORT_Q:format(tostring(t.v or "?")), function() PF.Import(t) end)
+		end)
+		status:SetPoint("LEFT", paste, "RIGHT", 12, 0)
+		status:SetPoint("RIGHT", io, "RIGHT", -14, 0)
+		status:SetJustifyH("LEFT")
+
+		-- voltar tudo ao padrão
+		local rs = Card(L.PF_SEC_RESET, -272, 116)
+		local rh = UI.Label(rs, L.PF_RESET_HINT, "GameFontHighlightSmall", C.muted)
+		rh:SetPoint("TOPLEFT", 14, -34)
+		rh:SetPoint("RIGHT", rs, "RIGHT", -14, 0)
+		rh:SetJustifyH("LEFT")
+		local rb = UI.Button(rs, 210, 24, L.PF_RESET)
+		rb:SetPoint("BOTTOMLEFT", 14, 14)
+		rb.text:SetTextColor(1, 0.55, 0.45)
+		rb:SetScript("OnClick", function()
+			NS.Confirm(L.PF_RESET_Q, function() PF.ResetAll() end)
+		end)
+	end,
+})
+end
