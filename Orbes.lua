@@ -2633,12 +2633,25 @@ local function UpdatePower()
 	end
 end
 
+-- pontos de combo: só ladino e druida em forma de felino (o jogo diz "máximo 5"
+-- para qualquer classe, e o guerreiro ficava com as bolinhas apagadas em cima)
+function OB.UsesCombos()
+	local okC, _, cls = pcall(UnitClass, "player")
+	if not okC or IsSecret(cls) then return false end
+	if cls == "ROGUE" then return true end
+	if cls == "DRUID" then
+		local energy = (Enum and Enum.PowerType and Enum.PowerType.Energy) or 3
+		local okP, pt = pcall(UnitPowerType, "player")
+		return okP and not IsSecret(pt) and pt == energy or false
+	end
+	return false
+end
 local function UpdateCombos()
 	local th = ThemeKey()
 	if th == "off" or not holder then return end
 	local cpType = (Enum and Enum.PowerType and Enum.PowerType.ComboPoints) or 4
 	local okM, max = pcall(UnitPowerMax, "player", cpType)
-	local hasCP = D().combo ~= false and okM and type(max) == "number" and not IsSecret(max) and max > 0
+	local hasCP = D().combo ~= false and OB.UsesCombos() and okM and type(max) == "number" and not IsSecret(max) and max > 0
 	local cur = 0
 	if hasCP then
 		local okC, v = pcall(UnitPower, "player", cpType)

@@ -2,6 +2,7 @@
 
 ## Next
 
+- Orbs and HUD layouts: the combo point dots only show for Rogues and Druids in Cat Form (Warriors and other classes had empty dots above the orb).
 - Your frames: the golden damage trail of the target and focus (and any frame whose health the game hides) now behaves like yours: it holds while hits keep coming and only drains 0.35 s after the last one, instead of dropping right away.
 
 ## 1.0.24

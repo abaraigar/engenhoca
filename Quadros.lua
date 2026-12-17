@@ -1730,7 +1730,7 @@ local function UpdateCombos()
 	local k = K()
 	local cpType = (Enum and Enum.PowerType and Enum.PowerType.ComboPoints) or 4
 	local okM, max = pcall(UnitPowerMax, "player", cpType)
-	local has = okM and Plain(max) and max > 0
+	local has = okM and Plain(max) and max > 0 and (not (NS.Orbs and NS.Orbs.UsesCombos) or NS.Orbs.UsesCombos())
 	local cur = 0
 	if has then
 		local okC, v = pcall(UnitPower, "player", cpType)
