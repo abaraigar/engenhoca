@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.24
+
+- Max level: the XP globe and the HUD layouts' XP bars now show the reputation you track ("Show as Experience Bar" in the game's Reputation panel), in its standing color. The globe shows the standing (e.g. Honored) and the % to the next one; its tooltip has the faction, the points and how many are left. With no tracked reputation the bars hide and, in Split Orb, your orb comes back in the globe's place (no empty hole). Below max level nothing changes.
+
 ## 1.0.23
 
 - Bank: the **Buy** button for a new bank tab no longer triggers the "action blocked" error. Only the Blizzard interface may buy tabs, so the button now presses the game's own purchase button (the price confirmation is the game's). If the game does not show its confirmation, the game's bank window comes back on screen so you can buy the tab there.
