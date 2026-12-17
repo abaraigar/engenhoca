@@ -2564,8 +2564,8 @@ do
 			ag:SetLooping("BOUNCE")
 			local a = ag:CreateAnimation("Alpha")
 			a:SetFromAlpha(1)
-			a:SetToAlpha(0.55)
-			a:SetDuration(0.8)
+			a:SetToAlpha(0.6)
+			a:SetDuration(1.4)
 			if a.SetSmoothing then a:SetSmoothing("IN_OUT") end
 		end
 		local tex = maskFile and (MEDIA .. "orb_swirl") or "Interface\\Buttons\\WHITE8X8"
@@ -2626,7 +2626,11 @@ do
 		if not inc then return end
 		local okD, dead = pcall(UnitIsDeadOrGhost, unit)
 		local okE, exists = pcall(UnitExists, unit)
-		local off = not fn or (okD and not IsSecret(dead) and dead == true)
+		-- inimigo: a cura dele não interessa, e o jogo esconde o número (a pulsação ficava
+		-- ligada direto, "girando" dentro da esfera do alvo)
+		local okA2, atk = pcall(UnitCanAttack, "player", unit)
+		local foe = unit ~= "player" and okA2 and (IsSecret(atk) or atk == true)
+		local off = not fn or foe or (okD and not IsSecret(dead) and dead == true)
 			or (okE and not IsSecret(exists) and exists ~= true)
 		if off then
 			inc.all:SetValue(0)
