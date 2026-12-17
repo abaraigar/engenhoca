@@ -2,6 +2,7 @@
 
 ## Next
 
+- Interrupts: two clear rows, "Interrupt with" (casts that can be interrupted) and "Stun with" (casts that cannot), each with the ability you pick among the ones you know (for example Pummel or Shield Bash, and Intercept or Intimidating Shout for Warriors), or "Don't alert".
 - Rotation: each ability's resource button now has "Only with resource" (it only shows when you can use it); "Only with X%" also hides it below that, instead of dimming.
 - Rotation: "Game's single button" only shows when the game allows its rotation assistant (Forever's server can keep it off); it now says on screen what happened and, if the game does not let it pick up the button, tells you where to find it in the spellbook.
 - Your frames (Orbs, Split orb): the effects at the side of the orb hug its round edge instead of floating at the corner.

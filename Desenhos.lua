@@ -836,8 +836,10 @@ NS.DEFAULTS.cut = {
 	where = "enemy", -- "enemy" (em cima do inimigo, na placa dele) | "screen" (lugar fixo, móvel)
 	sound = true,      -- (antigo: liga/desliga)
 	soundWhen = nil,   -- "ready" (só com a habilidade pronta) | "always" | "off"; nil = vem do antigo
+	-- cutSpell / stunSpell: a habilidade que você escolheu para cada caso (nil = a primeira que
+	-- você conhece; 0 = não avisa nesse caso). "mode" é o antigo (só vale enquanto não escolheu)
 }
-local CUT_KEYS = { "on", "mode", "where", "sound", "soundWhen", "pos" }
+local CUT_KEYS = { "on", "mode", "where", "sound", "soundWhen", "pos", "cutSpell", "stunSpell" }
 local function D() return CD.SpecTable and CD.SpecTable(NS.db.cut, CUT_KEYS) or NS.db.cut end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
 
@@ -859,10 +861,13 @@ local STUNS = {
 	{ 408 },   -- Golpe nos Rins (ladino)
 	{ 1776 },  -- Goivar (ladino)
 	{ 12809 }, -- Golpe Concussivo (guerreiro, talento)
+	{ 20252 }, -- Interceptar (guerreiro, Postura de Berserker)
+	{ 5246 },  -- Brado Intimidador (guerreiro: medo, para o lançamento)
 	{ 5211 },  -- Golpe Esmagador (druida, urso)
 	{ 19577, pet = true }, -- Intimidação (caçador, talento)
 	{ 19503 }, -- Tiro Dispersante (caçador, talento)
 	{ 6789 },  -- Espiral da Morte (bruxo)
+	{ 8122 },  -- Grito Psíquico (sacerdote: medo, para o lançamento)
 	{ 20549 }, -- Pisotear (taurens)
 }
 
@@ -908,23 +913,43 @@ local function SpellIcon(id)
 end
 
 -- o que a sua classe tem (refeito quando aprende algo / chama o mascote)
-local mine = { cut = nil, stun = nil }
+-- mine.cuts / mine.stuns: todas as que você conhece; mine.cut / mine.stun: as escolhidas
+local mine = { cut = nil, stun = nil, cuts = {}, stuns = {} }
+local function Choose(list, want, oldOff)
+	if want == 0 then return nil end
+	if want == nil and oldOff then return nil end -- (o antigo "só interromper" / "só atordoar")
+	if want then
+		for _, id in ipairs(list) do if id == want then return id end end
+	end
+	return list[1]
+end
 local function Learn()
-	mine.cut, mine.stun = nil, nil
+	mine.cuts, mine.stuns = {}, {}
 	for _, s in ipairs(INTERRUPTS) do
-		if Known(s) then mine.cut = s[1] break end
+		if Known(s) then mine.cuts[#mine.cuts + 1] = s[1] end
 	end
 	for _, s in ipairs(STUNS) do
-		if Known(s) then mine.stun = s[1] break end
+		if Known(s) then mine.stuns[#mine.stuns + 1] = s[1] end
 	end
+	local d = D()
+	mine.cut = Choose(mine.cuts, d.cutSpell, d.mode == "stun" and #mine.stuns > 0)
+	mine.stun = Choose(mine.stuns, d.stunSpell, d.mode == "cut" and #mine.cuts > 0)
 end
 Cut.Learn = Learn
 function Cut.Mine() return mine.cut, mine.stun end
+-- troca a habilidade de um caso ("cut" / "stun"); id 0 = não avisar nesse caso
+function Cut.SetSpell(kind, id)
+	local d = D()
+	-- (fixa os dois como estão agora: o antigo "mode" deixa de valer)
+	d.cutSpell, d.stunSpell = mine.cut or 0, mine.stun or 0
+	d.mode = nil
+	if kind == "cut" then d.cutSpell = id else d.stunSpell = id end
+	Learn()
+end
 
--- escolha valendo (a salva, mas só com o que a classe tem)
+-- o que vale agora: os dois, só um ou nada (vem das escolhas)
 local function Mode()
-	local m = D().mode
-	if mine.cut and mine.stun then return m end
+	if mine.cut and mine.stun then return "both" end
 	if mine.cut then return "cut" end
 	if mine.stun then return "stun" end
 	return nil
@@ -1353,42 +1378,76 @@ NS.AddPage({
 			NS.Refresh()
 		end)
 		local card = NS.CardAt(body, L.SEC_CUT, 0, 200)
-		-- só o que a sua classe tem (com uma só, não há o que escolher)
-		local opts = {}
-		if mine.cut and mine.stun then opts[#opts + 1] = { "both", L.CUT_BOTH } end
-		if mine.cut then opts[#opts + 1] = { "cut", L.CUT_CUT } end
-		if mine.stun then opts[#opts + 1] = { "stun", L.CUT_STUN } end
-		if #opts > 1 then
-			local lbl = UI.TipLabel(card, L.CUT_WHEN, L.CUT_WHEN_TIP)
-			lbl:SetPoint("TOPLEFT", 14, -42)
-			UI.Chips(card, 86, -34, 104, opts, function() return Mode() end, function(v)
-				D().mode = v
+		-- uma linha para cada caso, com a habilidade que você escolhe:
+		-- "Interromper com" (magias que dá para cortar) e "Atordoar com" (as que não dá)
+		local X = 130
+		local function SpellRow(y, kind, label, tip)
+			local lbl = UI.TipLabel(card, label, tip)
+			lbl:SetPoint("TOPLEFT", 14, y - 8)
+			local list = kind == "cut" and mine.cuts or mine.stuns
+			if #list == 0 then
+				local none = UI.Label(card, L.CUT_HAS_NONE, "GameFontHighlight", C.muted)
+				none:SetPoint("LEFT", lbl, "LEFT", X - 14, 0)
+				return
+			end
+			local b = UI.Button(card, 220, 24, "", "flat")
+			b:SetPoint("TOPLEFT", X, y)
+			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			local function Paint()
+				local id = kind == "cut" and mine.cut or mine.stun
+				if id then
+					b.text:SetText("|T" .. SpellIcon(id) .. ":16|t  " .. SpellName(id))
+					b.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+					UI.Paint(b.edge, C.gold)
+				else
+					b.text:SetText(L.CUT_OFF)
+					b.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+					UI.Paint(b.edge, C.line)
+				end
+			end
+			local function Tip(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(label, 1, 0.82, 0.2)
+				GameTooltip:AddLine(tip, 0.85, 0.85, 0.85, true)
+				if #list > 1 then GameTooltip:AddLine(L.CUT_CYCLE, 0.6, 0.6, 0.6, true) end
+				GameTooltip:Show()
+			end
+			b:SetScript("OnClick", function(self, button)
+				-- as que você conhece e, no fim, "Não avisar"
+				local opts = {}
+				for _, id in ipairs(list) do opts[#opts + 1] = id end
+				opts[#opts + 1] = 0
+				local cur = (kind == "cut" and mine.cut or mine.stun) or 0
+				local k = #opts
+				for i, id in ipairs(opts) do if id == cur then k = i end end
+				local step = button == "RightButton" and -1 or 1
+				Cut.SetSpell(kind, opts[(k - 1 + step) % #opts + 1])
 				Update(false)
 				NS.Refresh()
+				Tip(self)
 			end)
+			b:SetScript("OnEnter", Tip)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			UI.track[#UI.track + 1] = { Update = Paint }
+			Paint()
 		end
-		-- o que vai usar (ou que a classe não tem)
-		local y = #opts > 1 and -78 or -44
+		local y = -78
 		local list = {}
-		if mine.cut then list[#list + 1] = "|T" .. SpellIcon(mine.cut) .. ":18|t " .. SpellName(mine.cut) end
-		if mine.stun then list[#list + 1] = "|T" .. SpellIcon(mine.stun) .. ":18|t " .. SpellName(mine.stun) end
+		for _, id in ipairs(mine.cuts) do list[#list + 1] = id end
+		for _, id in ipairs(mine.stuns) do list[#list + 1] = id end
 		if #list > 0 then
-			local head = UI.TipLabel(card, L.CUT_USES, L.CUT_WHEN_TIP)
-			head:SetPoint("TOPLEFT", 14, y)
-			local uses = UI.Label(card, table.concat(list, "     "), "GameFontHighlight")
-			uses:SetPoint("LEFT", head, "RIGHT", 10, 0)
-			uses:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
-			uses:SetJustifyH("LEFT")
+			SpellRow(-34, "cut", L.CUT_WITH, L.CUT_WITH_TT)
+			SpellRow(-68, "stun", L.STUN_WITH, L.STUN_WITH_TT)
 		else
 			local none = UI.Label(card, L.CUT_NONE, "GameFontHighlight", C.muted)
-			none:SetPoint("TOPLEFT", 14, y)
+			none:SetPoint("TOPLEFT", 14, -44)
 			none:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		end
 		if #list > 0 then
 			-- som: só com a habilidade pronta, sempre ou sem som
 			local sl = UI.TipLabel(card, L.CUT_SOUND, L.CUT_SOUND_TIP)
 			sl:SetPoint("TOPLEFT", 14, y - 42)
-			UI.Chips(card, 86, y - 34, 104, { { "ready", L.CUT_SND_READY }, { "always", L.CUT_SND_ALWAYS }, { "off", L.CUT_SND_OFF } },
+			UI.Chips(card, X, y - 34, 104, { { "ready", L.CUT_SND_READY }, { "always", L.CUT_SND_ALWAYS }, { "off", L.CUT_SND_OFF } },
 				function() return Cut.SoundWhen() end,
 				function(v)
 					D().soundWhen = v
@@ -1397,7 +1456,7 @@ NS.AddPage({
 			-- lugar: em cima do inimigo ou fixo na tela (move pelo "Mover peças na tela")
 			local wl = UI.TipLabel(card, L.CUT_WHERE, L.CUT_WHERE_TIP)
 			wl:SetPoint("TOPLEFT", 14, y - 76)
-			UI.Chips(card, 86, y - 68, 150, { { "enemy", L.CUT_ON_ENEMY }, { "screen", L.CUT_ON_SCREEN } },
+			UI.Chips(card, X, y - 68, 150, { { "enemy", L.CUT_ON_ENEMY }, { "screen", L.CUT_ON_SCREEN } },
 				function() return D().where or "enemy" end,
 				function(v)
 					D().where = v
