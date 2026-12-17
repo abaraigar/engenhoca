@@ -22,6 +22,7 @@ NS.DEFAULTS.rot = {
 	enabled = true,    -- sem nenhuma habilidade na rotação a fila não aparece
 	when = "combat",   -- "combat" = em combate | "target" = com alvo inimigo | "always"
 	noRes = "dim",     -- sem mana/fúria/energia: "dim" = mostra apagada | "skip" = pula
+	noRange = "red",   -- longe do alvo: "red" = mostra avermelhada | "skip" = pula
 	ahead = 3,         -- quantas próximas depois da da vez (2..4)
 	next = "on",       -- as próximas: "on" = acesas | "dim" = apagadas | "hide" = só a da vez
 	size = 48,         -- tamanho do ícone da vez
@@ -233,6 +234,15 @@ local function BelowMin(min)
 end
 R.BelowMin = BelowMin
 
+-- a habilidade alcança o alvo? true / false / nil (sem alvo, sem alcance ou o jogo escondeu)
+local function InRange(id)
+	if not (UnitExists and UnitExists("target")) or not (C_Spell and C_Spell.IsSpellInRange) then return nil end
+	local ok, v = pcall(C_Spell.IsSpellInRange, id, "target")
+	if ok and Plain(v) then return v and true or false end
+	return nil
+end
+R.InRange = InRange
+
 local function HostileTarget()
 	local ok, v = pcall(function()
 		if not (UnitExists and UnitExists("target")) then return false end
@@ -322,6 +332,7 @@ local SOON = 2
 function R.Pick(steps, max)
 	local out, used, wait, soon = {}, {}, nil, nil
 	local skipNoRes = D().noRes == "skip"
+	local skipFar = D().noRange == "skip"
 	local anyReady = false -- alguma de cima já está pronta para usar (o "tapa-buraco" não entra)
 	for pass = 1, 2 do
 		for _, st in ipairs(steps) do
@@ -345,6 +356,8 @@ function R.Pick(steps, max)
 							-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
 						elseif u == false and skipNoRes then
 							-- sem recurso e você escolheu pular
+						elseif skipFar and InRange(id) == false then
+							-- longe do alvo e você escolheu pular
 						else
 							used[name] = true
 							out[#out + 1] = { id = id, noRes = (u == false) }
@@ -646,11 +659,7 @@ do
 		for i = 1, (o.n or 3) + 1 do
 			local s = o.slots[i]
 			if s:IsShown() and s.id then
-				local r
-				if has and C_Spell and C_Spell.IsSpellInRange then
-					local ok, v = pcall(C_Spell.IsSpellInRange, s.id, "target")
-					if ok and Plain(v) then r = v end
-				end
+				local r = has and InRange(s.id) or nil
 				if r == false then s.icon:SetVertexColor(1, 0.35, 0.35) else s.icon:SetVertexColor(1, 1, 1) end
 			end
 		end
@@ -1013,7 +1022,7 @@ NS.AddPage({
 		end)
 
 		-- como mostrar
-		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 306)
+		local how = NS.CardAt(body, L.SEC_ROT_HOW, 0, 338)
 		local function ChipRow(y, label, w, options, key)
 			UI.Label(how, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
 			return UI.Chips(how, 104, y, w, options,
@@ -1025,7 +1034,8 @@ NS.AddPage({
 		end
 		ChipRow(-36, L.ROT_WHEN, 104, { { "combat", L.ROT_W_COMBAT }, { "target", L.ROT_W_TARGET }, { "always", L.ROT_W_ALWAYS } }, "when")
 		ChipRow(-68, L.ROT_NORES, 160, { { "dim", L.ROT_NR_DIM }, { "skip", L.ROT_NR_SKIP } }, "noRes")
-		local shows = ChipRow(-100, L.ROT_NEXT, 104, { { "on", L.ROT_NX_ON }, { "dim", L.ROT_NX_DIM }, { "hide", L.ROT_NX_HIDE } }, "next")
+		ChipRow(-100, L.ROT_NORANGE, 160, { { "red", L.ROT_NG_RED }, { "skip", L.ROT_NR_SKIP } }, "noRange")
+		local shows = ChipRow(-132, L.ROT_NEXT, 104, { { "on", L.ROT_NX_ON }, { "dim", L.ROT_NX_DIM }, { "hide", L.ROT_NX_HIDE } }, "next")
 		local tips = { L.ROT_NX_ON_D, L.ROT_NX_DIM_D, L.ROT_NX_HIDE_D }
 		for i, b in ipairs(shows) do
 			b:HookScript("OnEnter", function(self)
@@ -1037,7 +1047,7 @@ NS.AddPage({
 			b:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		end
 		-- "só a da vez": quantas próximas não vale nada, fica apagado
-		for _, b in ipairs(ChipRow(-132, L.ROT_AHEAD, 44, { { 2, "2" }, { 3, "3" }, { 4, "4" } }, "ahead")) do
+		for _, b in ipairs(ChipRow(-164, L.ROT_AHEAD, 44, { { 2, "2" }, { 3, "3" }, { 4, "4" } }, "ahead")) do
 			local up = b.Update
 			b.Update = function()
 				up()
@@ -1051,11 +1061,11 @@ NS.AddPage({
 				R.Changed()
 			end,
 			function(v) return v .. " px" end)
-		size:SetPoint("TOPLEFT", 14, -168)
+		size:SetPoint("TOPLEFT", 14, -200)
 		size:SetPoint("RIGHT", how, "RIGHT", NS.PREV_R, 0)
 		-- onde na tela (o meio dos controles fica em PREV_R/2 do centro do cartão)
 		if NS.Movers and NS.Movers.PosSliders then
-			NS.Movers.PosSliders(how, "rot", -216, math.floor(NS.PREV_R / 2), NS.PREV_R)
+			NS.Movers.PosSliders(how, "rot", -248, math.floor(NS.PREV_R / 2), NS.PREV_R)
 		end
 		local move = UI.Button(how, 150, 24, L.ROT_MOVE)
 		move:SetPoint("BOTTOMLEFT", 14, 12)
@@ -1063,7 +1073,7 @@ NS.AddPage({
 		Preview(how)
 
 		-- a rotação (ordem)
-		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -316, 200)
+		local lc = NS.CardAt(body, L.SEC_ROT_LIST, -348, 200)
 		local hint = UI.Label(lc, L.ROT_LIST_HINT, "GameFontHighlightSmall", C.muted)
 		hint:SetPoint("TOPLEFT", 14, -34)
 		hint:SetPoint("RIGHT", lc, "RIGHT", -14, 0)
