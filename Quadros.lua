@@ -1106,12 +1106,17 @@ local function AuraLayout(S)
 			local topLine = (ln and ln.buff or AU.buff.line) * (topKind == "buff" and 1 or AU.buff.px / AU.debuff.px)
 			local sideLine = (ln and ln.debuff or AU.debuff.line) * (sideKind == "debuff" and 1 or AU.debuff.px / AU.buff.px)
 			topLine, sideLine = math.max(1, math.floor(topLine)), math.max(1, math.floor(sideLine))
+			-- o do lado: colado na borda redonda, começando um pouco acima do meio (no canto do
+			-- quadrado ficava solto no ar, longe da esfera); desce pela borda, onde ela é mais larga
+			local sh = p.GetHeight and tonumber(p:GetHeight()) or 0
+			if not sh or sh <= 0 then sh = 124 end
+			local sy = math.floor(sh * 0.25 + 0.5)
 			if isMe then
 				Flow(box[topKind], "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", topLine, ak)
-				Flow(box[sideKind], "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", sideLine, ak)
+				Flow(box[sideKind], "TOPRIGHT", p, "LEFT", 2, sy, "Left", "Down", sideLine, ak)
 			else
 				Flow(box[topKind], "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, by, "Left", "Up", topLine, ak)
-				Flow(box[sideKind], "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", sideLine, ak)
+				Flow(box[sideKind], "TOPLEFT", p, "RIGHT", -2, sy, "Right", "Down", sideLine, ak)
 			end
 		end
 		AuraOn(box.buff, on)

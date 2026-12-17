@@ -223,7 +223,8 @@ end
 
 -- o seu recurso (mana, energia, fúria...) está abaixo de min %? (nil = não sabe:
 -- o jogo escondeu o número em combate; aí o mínimo não vale)
-local MIN_STEPS = { 0, 20, 40, 60, 80 }
+-- (por habilidade: 0 = padrão (segue "Sem recurso"); 1 = só com recurso; 20..80 = só com tanto %)
+local MIN_STEPS = { 0, 1, 20, 40, 60, 80 }
 local function BelowMin(min)
 	min = tonumber(min)
 	if not min or min <= 0 then return false end
@@ -352,9 +353,11 @@ function R.Pick(steps, max)
 						local u, noRes = Usable(id)
 						-- abaixo do recurso mínimo que você escolheu: conta como "sem recurso"
 						if u ~= false and BelowMin(st.minPct) == true then u, noRes = false, true end
+						-- com uma regra de recurso na linha ("Só com recurso" / "Só com ≥X%"): sem, ela some
+						local strict = (tonumber(st.minPct) or 0) > 0
 						if u == false and noRes ~= true then
 							-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
-						elseif u == false and skipNoRes then
+						elseif u == false and (skipNoRes or strict) then
 							-- sem recurso e você escolheu pular
 						elseif skipFar and InRange(id) == false then
 							-- longe do alvo e você escolheu pular
@@ -1171,7 +1174,7 @@ NS.AddPage({
 			r.up:SetPoint("RIGHT", r.down, "LEFT", -2, 0)
 			r.up:SetScript("OnClick", function() Move(r.index, -1) end)
 			-- recurso mínimo: clique sobe (0, 20, 40, 60, 80 %), botão direito desce
-			r.res = UI.Button(r, 74, 22, "", "flat")
+			r.res = UI.Button(r, 100, 22, "", "flat")
 			r.res.text:SetFontObject("GameFontHighlightSmall")
 			r.res:SetPoint("RIGHT", r.up, "LEFT", -8, 0)
 			r.res:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -1195,7 +1198,7 @@ NS.AddPage({
 			end)
 			r.res:SetScript("OnEnter", ResTip)
 			r.res:SetScript("OnLeave", function() GameTooltip:Hide() end)
-			r.cond = UI.Button(r, 176, 22, "", "flat")
+			r.cond = UI.Button(r, 160, 22, "", "flat")
 			r.cond.text:SetFontObject("GameFontHighlightSmall")
 			r.cond:SetPoint("RIGHT", r.res, "LEFT", -6, 0)
 			r.cond:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -1310,7 +1313,7 @@ NS.AddPage({
 					local tc = on and C.gold or C.text
 					r.cond.text:SetTextColor(tc[1], tc[2], tc[3])
 					local mp = tonumber(st.minPct) or 0
-					r.res.text:SetText(mp > 0 and L.ROT_RES_MIN:format(mp) or L.ROT_RES_ANY)
+					r.res.text:SetText(mp > 1 and L.ROT_RES_MIN:format(mp) or (mp == 1 and L.ROT_RES_NEED) or L.ROT_RES_ANY)
 					UI.Paint(r.res.edge, mp > 0 and C.gold or C.line)
 					local rc = mp > 0 and C.gold or C.muted
 					r.res.text:SetTextColor(rc[1], rc[2], rc[3])
@@ -1357,26 +1360,53 @@ NS.AddPage({
 -- para a sua classe. É o único jeito de uma tecla escolher a habilidade em combate: o jogo
 -- não deixa addon nenhum trocar o que um botão faz no meio da luta.
 NS.Slash = NS.Slash or {}
+-- (a resposta vai para o chat e também aparece no meio da tela, para não passar batido)
+local function AssistSay(msg, bad)
+	NS.Print(msg)
+	local ef = rawget(_G, "UIErrorsFrame")
+	if ef and ef.AddMessage then
+		pcall(ef.AddMessage, ef, (msg:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")), 1, bad and 0.3 or 0.82, bad and 0.3 or 0.1)
+	end
+end
 NS.Slash.assist = function()
 	local AC = rawget(_G, "C_AssistedCombat")
-	if type(AC) ~= "table" or not AC.IsAvailable then
-		NS.Print(L.ROT_AS_NONE)
+	if type(AC) ~= "table" or not (AC.IsAvailable or AC.GetActionSpell) then
+		AssistSay(L.ROT_AS_NONE, true)
 		return
 	end
-	local ok, avail, why = pcall(AC.IsAvailable)
-	if not (ok and avail == true) then
-		NS.Print(L.ROT_AS_NO:format(tostring(why or "?")))
-		return
+	local avail, why = nil, nil
+	if AC.IsAvailable then
+		local ok, a, w = pcall(AC.IsAvailable)
+		if ok then avail, why = a, w end
 	end
-	local okS, sid = pcall(AC.GetActionSpell)
-	local name = okS and type(sid) == "number" and SpellName(sid)
+	local sid
+	if AC.GetActionSpell then
+		local okS, v = pcall(AC.GetActionSpell)
+		if okS and type(v) == "number" and not IsSecret(v) then sid = v end
+	end
+	local name = sid and SpellName(sid)
 	if not name then
-		NS.Print(L.ROT_AS_NO:format("?"))
+		local w = why
+		if type(w) ~= "string" or IsSecret(w) or w == "" then w = avail == false and L.ROT_AS_CLASS or "?" end
+		AssistSay(L.ROT_AS_NO:format(w), true)
 		return
 	end
-	NS.Print(L.ROT_AS_OK:format(name))
-	if not (InCombatLockdown and InCombatLockdown()) then
-		local pick = (C_Spell and C_Spell.PickupSpell) or rawget(_G, "PickupSpell")
-		if pick then pcall(pick, sid) end
+	if InCombatLockdown and InCombatLockdown() then
+		AssistSay(L.ROT_AS_COMBAT, true)
+		return
+	end
+	if ClearCursor then pcall(ClearCursor) end
+	local pick = (C_Spell and C_Spell.PickupSpell) or rawget(_G, "PickupSpell")
+	if pick then pcall(pick, sid) end
+	-- pegou mesmo? (se o jogo não deixou, ensina a pegar no grimório)
+	local held = false
+	if GetCursorInfo then
+		local okC, kind = pcall(GetCursorInfo)
+		held = okC and kind ~= nil
+	end
+	if held then
+		AssistSay(L.ROT_AS_OK:format(name))
+	else
+		AssistSay(L.ROT_AS_BOOK:format(name, name), true)
 	end
 end
