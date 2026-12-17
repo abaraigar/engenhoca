@@ -995,27 +995,22 @@ local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
 	if not wings then RestoreSideBars() end
 
 	if wings then
-		-- Os blocos 6x2 saem da esfera para fora, um ao lado do outro:
-		--   Mais botões:    [barra 3] [F1..F6 / 1..6]  (esfera)  [F7..F12 / 7..=] [barra 4]
-		--   Painel embaixo: [barra 3] [1..12]          (esfera)  [barra 2]        [barra 4]
-		--                              [ painel de informações ]
-		-- (barra 2 = baixo-esquerda, 3 = baixo-direita, 4 = lateral direita, como no jogo)
-		local fbar = wmode == "bars" and FKeyBar() or nil
+		-- Os blocos 6x2 saem da esfera para fora, um ao lado do outro (os dois iguais;
+		-- o "Painel embaixo" só tem o painel de informações a mais, embaixo):
+		--   [barra 3] [F1..F6 / 1..6]  (esfera)  [F7..F12 / 7..=] [barra 4]
+		--             [   painel de informações (Painel embaixo)   ]
+		-- (barra 2 = baixo-esquerda, 3 = baixo-direita, 4 = lateral direita, como no jogo;
+		-- a de cima é a das teclas F, ou a barra 2)
+		local fbar = FKeyBar()
 		local leftList, rightList = {}, {}
-		if wmode == "bars" then
-			for _, bn in ipairs({ "MultiBarBottomRight", "MultiBarBottomLeft" }) do
-				if bn ~= fbar and MultiBarShown(bn) then leftList[#leftList + 1] = bn end
-			end
-			if fbar ~= "MultiBarRight" and MultiBarShown("MultiBarRight") then rightList[1] = "MultiBarRight" end
-		else
-			if MultiBarShown("MultiBarBottomLeft") then rightList[#rightList + 1] = "MultiBarBottomLeft" end
-			if MultiBarShown("MultiBarRight") then rightList[#rightList + 1] = "MultiBarRight" end
-			if MultiBarShown("MultiBarBottomRight") then leftList[1] = "MultiBarBottomRight" end
+		for _, bn in ipairs({ "MultiBarBottomRight", "MultiBarBottomLeft" }) do
+			if bn ~= fbar and MultiBarShown(bn) then leftList[#leftList + 1] = bn end
 		end
+		if fbar ~= "MultiBarRight" and MultiBarShown("MultiBarRight") then rightList[1] = "MultiBarRight" end
 		RestoreSideBars({ MultiBarRight = (fbar == "MultiBarRight") or rightList[#rightList] == "MultiBarRight", MultiBarLeft = fbar == "MultiBarLeft" })
 		-- blocos de cada lado (o de dentro da esquerda é sempre a barra principal)
 		local nL = 1 + #leftList
-		local nR = (wmode == "bars" and 1 or 0) + #rightList
+		local nR = 1 + #rightList
 		local orbSz = math.floor(114 * sc * osc + 0.5)
 		local ab1 = rawget(_G, "ActionButton1")
 		local rawW = (ab1 and ab1.GetWidth and ab1:GetWidth()) or 36
@@ -1049,24 +1044,16 @@ local function ApplyClassicBarLayout(th, sc, ox, oy, osc)
 		local inR = ox + orbSz / 2 - edge
 		local function LX(k) return inL - padIn - gridW - k * (gridW + sideGap) end
 		local function RX(k) return inR + padIn + k * (gridW + sideGap) end
-		if wmode == "bars" then
-			LayoutRow6("ActionButton", 1, LX(0), gridBot, btnSc, w, gap)
-			LayoutRow6("ActionButton", 7, RX(0), gridBot, btnSc, w, gap)
-			if fbar then
-				LayoutRow6(fbar .. "Button", 1, LX(0), topY, btnSc, w, gap)
-				LayoutRow6(fbar .. "Button", 7, RX(0), topY, btnSc, w, gap)
-				MuteBarBox(fbar)
-			end
-			for i, bn in ipairs(rightList) do
-				LayoutButtonGrid6x2(bn .. "Button", RX(i), gridBot, btnSc, gap)
-				MuteBarBox(bn)
-			end
-		else
-			LayoutButtonGrid6x2("ActionButton", LX(0), gridBot, btnSc, gap)
-			for i, bn in ipairs(rightList) do
-				LayoutButtonGrid6x2(bn .. "Button", RX(i - 1), gridBot, btnSc, gap)
-				MuteBarBox(bn)
-			end
+		LayoutRow6("ActionButton", 1, LX(0), gridBot, btnSc, w, gap)
+		LayoutRow6("ActionButton", 7, RX(0), gridBot, btnSc, w, gap)
+		if fbar then
+			LayoutRow6(fbar .. "Button", 1, LX(0), topY, btnSc, w, gap)
+			LayoutRow6(fbar .. "Button", 7, RX(0), topY, btnSc, w, gap)
+			MuteBarBox(fbar)
+		end
+		for i, bn in ipairs(rightList) do
+			LayoutButtonGrid6x2(bn .. "Button", RX(i), gridBot, btnSc, gap)
+			MuteBarBox(bn)
 		end
 		for i, bn in ipairs(leftList) do
 			LayoutButtonGrid6x2(bn .. "Button", LX(i), gridBot, btnSc, gap)

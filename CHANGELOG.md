@@ -2,6 +2,7 @@
 
 ## Next
 
+- Split orb layout "Panel below": the buttons now sit like "More buttons" (1 to 6 on the left and 7 to = on the right of the orb, with bar 2 or the F-key bar right above), with the info panel below.
 - Rotation: abilities like Charge no longer show as "(not learned)" when you know them (the game's lookup by name found another spell with the same name; now your spellbook and your bars are checked too). "Out of range" now asks the bar button that holds the ability, the same check as the red keybind, so it also respects minimum ranges like Charge's.
 
 ## 1.0.26
