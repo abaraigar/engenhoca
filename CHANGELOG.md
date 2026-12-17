@@ -14,6 +14,7 @@
 - New /eng assist: checks whether the game's own rotation assistant (single button) works for your class and, if it does, puts it on your cursor to drop on a bar.
 - Your frames: new "Above you" and "Above target" options: choose whether buffs or debuffs sit above each orb; the other goes to the outer side (left for you, right for the target and focus).
 - New "Profile" page: copy all your options as a text (to another computer, account or a friend), paste one to import it, or reset everything to default. What Engenhoca learned (auction prices, history, word notebook, recipes) is kept.
+- Rotation: each ability can have a minimum resource (20% to 80%; below it, it counts as "no resource"), and a new condition "Only with the ones above on cooldown" for fillers.
 
 ## 1.0.24
 

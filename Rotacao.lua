@@ -93,8 +93,8 @@ end
 R.Steps = Steps
 
 -- condição de cada passo (quando ele entra na fila)
-local CONDS = { "always", "prio", "tmiss", "smiss", "proc", "cp" }
-local COND_KEY = { always = "ROT_C_ALWAYS", prio = "ROT_C_PRIO", tmiss = "ROT_C_TMISS", smiss = "ROT_C_SMISS", proc = "ROT_C_PROC", cp = "ROT_C_CP" }
+local CONDS = { "always", "prio", "fill", "tmiss", "smiss", "proc", "cp" }
+local COND_KEY = { always = "ROT_C_ALWAYS", prio = "ROT_C_PRIO", fill = "ROT_C_FILL", tmiss = "ROT_C_TMISS", smiss = "ROT_C_SMISS", proc = "ROT_C_PROC", cp = "ROT_C_CP" }
 R.COND_KEY = COND_KEY
 local function HasCombo()
 	local _, class = UnitClass("player")
@@ -220,6 +220,19 @@ local function Usable(id)
 	return nil
 end
 
+-- o seu recurso (mana, energia, fúria...) está abaixo de min %? (nil = não sabe:
+-- o jogo escondeu o número em combate; aí o mínimo não vale)
+local MIN_STEPS = { 0, 20, 40, 60, 80 }
+local function BelowMin(min)
+	min = tonumber(min)
+	if not min or min <= 0 then return false end
+	local ok1, cur = pcall(UnitPower, "player")
+	local ok2, max = pcall(UnitPowerMax, "player")
+	if not (ok1 and ok2) or type(cur) ~= "number" or type(max) ~= "number" or IsSecret(cur) or IsSecret(max) or max <= 0 then return nil end
+	return cur * 100 / max < min
+end
+R.BelowMin = BelowMin
+
 local function HostileTarget()
 	local ok, v = pcall(function()
 		if not (UnitExists and UnitExists("target")) then return false end
@@ -309,6 +322,7 @@ local SOON = 2
 function R.Pick(steps, max)
 	local out, used, wait, soon = {}, {}, nil, nil
 	local skipNoRes = D().noRes == "skip"
+	local anyReady = false -- alguma de cima já está pronta para usar (o "tapa-buraco" não entra)
 	for pass = 1, 2 do
 		for _, st in ipairs(steps) do
 			if #out >= max then break end
@@ -316,7 +330,7 @@ function R.Pick(steps, max)
 			if (pass == 1) == isPrio then
 				local id = Resolve(st.id)
 				local name = id and SpellName(id)
-				if id and name and not used[name] and CondOK(st.cond, id, name) then
+				if id and name and not used[name] and not (st.cond == "fill" and anyReady) and CondOK(st.cond, id, name) then
 					local rdy, rem = CdState(id, name)
 					if rdy == false then
 						if rem and (not wait or rem < wait.rem) then wait = { id = id, rem = rem } end
@@ -325,6 +339,8 @@ function R.Pick(steps, max)
 						end
 					else
 						local u, noRes = Usable(id)
+						-- abaixo do recurso mínimo que você escolheu: conta como "sem recurso"
+						if u ~= false and BelowMin(st.minPct) == true then u, noRes = false, true end
 						if u == false and noRes ~= true then
 							-- não dá por outro motivo (forma errada, Executar com o alvo cheio...): pula
 						elseif u == false and skipNoRes then
@@ -332,6 +348,7 @@ function R.Pick(steps, max)
 						else
 							used[name] = true
 							out[#out + 1] = { id = id, noRes = (u == false) }
+							if u ~= false then anyReady = true end
 						end
 					end
 				end
@@ -1131,9 +1148,34 @@ NS.AddPage({
 			r.up = ArrowBtn(r, "Interface\\ChatFrame\\UI-ChatIcon-ScrollUp", L.ROT_UP)
 			r.up:SetPoint("RIGHT", r.down, "LEFT", -2, 0)
 			r.up:SetScript("OnClick", function() Move(r.index, -1) end)
+			-- recurso mínimo: clique sobe (0, 20, 40, 60, 80 %), botão direito desce
+			r.res = UI.Button(r, 74, 22, "", "flat")
+			r.res.text:SetFontObject("GameFontHighlightSmall")
+			r.res:SetPoint("RIGHT", r.up, "LEFT", -8, 0)
+			r.res:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			local function ResTip(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(L.ROT_RES_T, 1, 0.82, 0.2)
+				GameTooltip:AddLine(L.ROT_RES_TT, 0.85, 0.85, 0.85, true)
+				GameTooltip:AddLine(L.ROT_RES_HID, 0.6, 0.6, 0.6, true)
+				GameTooltip:Show()
+			end
+			r.res:SetScript("OnClick", function(self, button)
+				local st = Steps()[r.index]
+				if not st then return end
+				local cur = 1
+				for k, v in ipairs(MIN_STEPS) do if v == (tonumber(st.minPct) or 0) then cur = k end end
+				local step = button == "RightButton" and -1 or 1
+				local v = MIN_STEPS[(cur - 1 + step) % #MIN_STEPS + 1]
+				st.minPct = v > 0 and v or nil
+				R.Changed()
+				ResTip(self)
+			end)
+			r.res:SetScript("OnEnter", ResTip)
+			r.res:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			r.cond = UI.Button(r, 176, 22, "", "flat")
 			r.cond.text:SetFontObject("GameFontHighlightSmall")
-			r.cond:SetPoint("RIGHT", r.up, "LEFT", -10, 0)
+			r.cond:SetPoint("RIGHT", r.res, "LEFT", -6, 0)
 			r.cond:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 			r.cond:SetScript("OnClick", function(self, button)
 				local st = Steps()[r.index]
@@ -1245,6 +1287,11 @@ NS.AddPage({
 					UI.Paint(r.cond.edge, on and C.gold or C.line)
 					local tc = on and C.gold or C.text
 					r.cond.text:SetTextColor(tc[1], tc[2], tc[3])
+					local mp = tonumber(st.minPct) or 0
+					r.res.text:SetText(mp > 0 and L.ROT_RES_MIN:format(mp) or L.ROT_RES_ANY)
+					UI.Paint(r.res.edge, mp > 0 and C.gold or C.line)
+					local rc = mp > 0 and C.gold or C.muted
+					r.res.text:SetTextColor(rc[1], rc[2], rc[3])
 					r.up:SetEnabled(i > 1)
 					r.down:SetEnabled(i < #list)
 					r.bg:SetShown(i % 2 == 1)
