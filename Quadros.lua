@@ -3059,3 +3059,41 @@ function UF.BuildCard(body)
 	}
 	return card
 end
+
+-- /eng esferas: o que está animando na sua esfera e na do alvo (para achar diferenças)
+NS.Slash = NS.Slash or {}
+NS.Slash.esferas = function()
+	local S = Cur()
+	if not S then NS.Print("Seus quadros: estilo do jogo (sem esferas).") return end
+	local function Walk(f, out, depth)
+		if not f or depth > 10 then return end
+		local function Look(obj)
+			if not (obj and obj.GetAnimationGroups) then return end
+			for _, ag in ipairs({ obj:GetAnimationGroups() }) do
+				local okP, playing = pcall(ag.IsPlaying, ag)
+				if okP and playing then
+					local shown = obj.IsVisible and obj:IsVisible() and "visível" or "escondido"
+					for _, an in ipairs({ ag:GetAnimations() }) do
+						local okT, typ = pcall(an.GetObjectType, an)
+						local okD, dur = pcall(an.GetDuration, an)
+						local key = (okT and typ or "?") .. " " .. (okD and string.format("%.2f", dur) or "?") .. "s " .. shown
+						out[key] = (out[key] or 0) + 1
+					end
+				end
+			end
+		end
+		Look(f)
+		if f.GetRegions then for _, r in ipairs({ f:GetRegions() }) do Look(r) end end
+		if f.GetChildren then for _, c in ipairs({ f:GetChildren() }) do Walk(c, out, depth + 1) end end
+	end
+	for _, side in ipairs({ { "você", S.pieces.hp or S.pieces.me }, { "alvo", S.pieces.tg } }) do
+		local p = side[2]
+		local out = {}
+		Walk(p, out, 0)
+		local list = {}
+		for k, n in pairs(out) do list[#list + 1] = n .. "x " .. k end
+		table.sort(list)
+		local okS, sc = pcall(function() return p:GetEffectiveScale() end)
+		NS.Print(string.format("%s (escala %.2f): %s", side[1], okS and sc or 0, #list > 0 and table.concat(list, ", ") or "nada animando"))
+	end
+end
