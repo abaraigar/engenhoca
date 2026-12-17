@@ -3,7 +3,7 @@
 ## Next
 
 - Rotation: each ability's resource button now has "Only with resource" (it only shows when you can use it); "Only with X%" also hides it below that, instead of dimming.
-- Rotation: "Game's single button" now says on screen what happened and, if the game does not let it pick up the button, tells you where to find it in the spellbook.
+- Rotation: "Game's single button" only shows when the game allows its rotation assistant (Forever's server can keep it off); it now says on screen what happened and, if the game does not let it pick up the button, tells you where to find it in the spellbook.
 - Your frames (Orbs, Split orb): the effects at the side of the orb hug its round edge instead of floating at the corner.
 - Your frames (Orbs, Split orb): new option "Your name" shows your level and name above your orb, like the target's; your buffs move up to make room.
 - Orbs and HUD layouts: the combo point dots only show for Rogues and Druids in Cat Form (Warriors and other classes had empty dots above the orb).

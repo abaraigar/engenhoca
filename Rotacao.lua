@@ -1085,6 +1085,15 @@ NS.AddPage({
 			GameTooltip:Show()
 		end)
 		one:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		-- (só aparece se o jogo liberar o assistente: no Forever o servidor pode deixá-lo desligado)
+		local function OneShown()
+			local AC = rawget(_G, "C_AssistedCombat")
+			if type(AC) ~= "table" or not AC.IsAvailable then return false end
+			local ok, a = pcall(AC.IsAvailable)
+			return ok and a == true
+		end
+		one:SetShown(OneShown())
+		how:HookScript("OnShow", function() one:SetShown(OneShown()) end)
 		Preview(how)
 
 		-- a rotação (ordem)
@@ -1388,6 +1397,8 @@ NS.Slash.assist = function()
 	if not name then
 		local w = why
 		if type(w) ~= "string" or IsSecret(w) or w == "" then w = avail == false and L.ROT_AS_CLASS or "?" end
+		-- (o servidor desligou o assistente: chave do mundo, vale para todo mundo)
+		if w == "WRONG_WORLD_STATE_EXPRESSION" then AssistSay(L.ROT_AS_SERVER, true) return end
 		AssistSay(L.ROT_AS_NO:format(w), true)
 		return
 	end
