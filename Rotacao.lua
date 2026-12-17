@@ -284,6 +284,134 @@ local function BelowMin(min)
 end
 R.BelowMin = BelowMin
 
+-- recarga escondida (combate) e o nosso relógio não sabe: o próprio jogo apaga o
+-- ícone enquanto ela estiver em recarga (a recarga global de 1,5 s não conta)
+function R.CdGate(s, e)
+	local parts = { s.icon, s.res, s.cd, s.key }
+	local function Show() s.cdZero = nil; for _, p in ipairs(parts) do pcall(p.SetAlpha, p, 1) end end
+	if not (e and e.cdGate and e.id and C_Spell and C_Spell.GetSpellCooldownDuration) then Show() return nil end
+	local okC, info = pcall(C_Spell.GetSpellCooldown, e.id)
+	if okC and type(info) == "table" and not IsSecret(info.isOnGCD) and info.isOnGCD then
+		-- só a recarga global: fica como estava (trocou de habilidade: aparece)
+		if s.cdGateId ~= e.id then Show() end
+		s.cdGateId = e.id
+		return nil
+	end
+	s.cdGateId = e.id
+	local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, e.id)
+	local okZ, zero = false, nil
+	if okD and dur then okZ, zero = pcall(dur.IsZero, dur) end
+	if not okZ then Show() return nil end
+	s.cdZero = zero
+	for _, p in ipairs(parts) do
+		if not pcall(p.SetAlphaFromBoolean, p, zero, 1, 0) then pcall(p.SetAlpha, p, 1) end
+	end
+	return zero
+end
+
+-- quando o jogo esconde o recurso (combate), o addon não lê o número, mas o
+-- jogo resolve sozinho: UnitPowerPercent com uma curva "degrau" devolve 0 (abaixo
+-- de min %) ou "top" (a partir dele; padrão 1), e isso vira a transparência do ícone.
+-- nil = sem como (cliente sem a função)
+function R.GateAlpha(min, top)
+	min = tonumber(min)
+	top = tonumber(top) or 1
+	local fn = rawget(_G, "UnitPowerPercent")
+	if not (min and min > 1 and fn and C_CurveUtil and C_CurveUtil.CreateCurve) then return nil end
+	R.gates = R.gates or {}
+	local ck = min .. ":" .. top
+	local c = R.gates[ck]
+	if c == nil then
+		local ok, cv = pcall(function()
+			local k = C_CurveUtil.CreateCurve()
+			k:AddPoint(0, 0)
+			k:AddPoint(min / 100 - 0.001, 0)
+			k:AddPoint(min / 100, top)
+			k:AddPoint(1, top)
+			return k
+		end)
+		c = ok and cv or false
+		R.gates[ck] = c
+	end
+	if not c then return nil end
+	local okT, pt = pcall(UnitPowerType, "player")
+	if not okT or IsSecret(pt) then pt = nil end
+	local ok, v = pcall(fn, "player", pt, false, c)
+	if ok and v ~= nil then return v end
+	return nil
+end
+
+-- habilidades para escolher: as das suas barras e, depois, as do grimório que não
+-- estão nelas (fora a aba Geral: atacar, profissões...), na patente mais alta
+function R.PickSpells()
+	local c = CDm()
+	local out, seen = {}, {}
+	for _, id in ipairs(c and c.BarSpells and c.BarSpells() or {}) do
+		local n = SpellName(id)
+		if n and not seen[n] then seen[n] = true; out[#out + 1] = id end
+	end
+	if NS.ForEachBookSpell then
+		local order, best = {}, {}
+		pcall(NS.ForEachBookSpell, function(n, sid, tab)
+			if type(n) == "string" and type(sid) == "number" and not IsSecret(sid) and tab ~= 1 and not seen[n] then
+				if not best[n] then order[#order + 1] = n end
+				best[n] = sid
+			end
+		end)
+		for _, n in ipairs(order) do out[#out + 1] = best[n] end
+	end
+	return out
+end
+
+-- a magia de uma macro pelo texto: a do "#showtooltip X" ou a 1ª de /cast, /castsequence, /use
+function R.MacroSpellName(body)
+	if type(body) ~= "string" then return nil end
+	for line in body:gmatch("[^\r\n]+") do
+		local low = line:lower()
+		local rest = low:match("^%s*#showtooltip%s+(.+)") and line:match("^%s*#[%a]+%s+(.+)")
+			or ((low:match("^%s*/cast%s") or low:match("^%s*/castsequence%s") or low:match("^%s*/use%s")) and line:match("^%s*/%a+%s+(.+)"))
+		if rest then
+			rest = rest:gsub("%b[]", ""):gsub("reset=%S+", "")
+			local first = rest:match("^%s*([^,;]+)")
+			first = first and first:match("^%s*(.-)%s*$")
+			if first and first ~= "" and not first:match("^%d+$") then return first end
+		end
+	end
+	return nil
+end
+-- as suas macros (gerais e deste personagem) que lançam uma magia que você conhece:
+-- { { index, name, icon, spell }, ... }
+function R.MacroSpells()
+	local out = {}
+	if not (GetNumMacros and GetMacroInfo) then return out end
+	local ok, nAcc, nChar = pcall(GetNumMacros)
+	if not ok or type(nAcc) ~= "number" then return out end
+	local maxAcc = tonumber(rawget(_G, "MAX_ACCOUNT_MACROS")) or 120
+	local idx = {}
+	for i = 1, nAcc do idx[#idx + 1] = i end
+	for i = 1, (tonumber(nChar) or 0) do idx[#idx + 1] = maxAcc + i end
+	for _, i in ipairs(idx) do
+		local okI, name, icon, body = pcall(GetMacroInfo, i)
+		if okI and type(name) == "string" and not IsSecret(body) then
+			local sid
+			local sn = R.MacroSpellName(body)
+			if sn and C_Spell and C_Spell.GetSpellInfo then
+				local okS, info = pcall(C_Spell.GetSpellInfo, sn)
+				if okS and type(info) == "table" and type(info.spellID) == "number" and not IsSecret(info.spellID) then sid = info.spellID end
+			end
+			if not sid and sn then sid = Book()[sn] end
+			if not sid and GetMacroSpell then
+				local okM, m = pcall(GetMacroSpell, i)
+				if okM and type(m) == "number" and not IsSecret(m) then sid = m end
+			end
+			if sid and SpellName(sid) then
+				out[#out + 1] = { index = i, name = name, icon = (not IsSecret(icon)) and icon or nil, spell = sid }
+			end
+		end
+	end
+	return out
+end
+
 -- a habilidade alcança o alvo? true / false / nil (sem alvo, sem alcance ou o jogo escondeu)
 local function InRange(id)
 	if not (UnitExists and UnitExists("target")) then return nil end
@@ -388,6 +516,42 @@ local function CondOK(cond, id, name)
 	return true
 end
 
+-- Subjugar (guerreiro): o jogo só o libera (e só acende) na Postura de Batalha, logo
+-- depois de o alvo esquivar. Fora dela, nesses segundos, a fila mostra a Postura de
+-- Batalha no lugar dele: você troca e o Subjugar aparece sozinho.
+R.OVERPOWER = { 7384, 7887, 11584, 11585 }
+R.BATTLE = 2457
+R.DODGE_WINDOW = 5
+R.dodgeUntil = 0
+function R.IsOverpower(name)
+	if not name then return false end
+	for _, sid in ipairs(R.OVERPOWER) do
+		if SpellName(sid) == name then return true end
+	end
+	return false
+end
+-- está na postura (forma) desta magia? nil = não sabe
+function R.InForm(formId)
+	if not (GetNumShapeshiftForms and GetShapeshiftFormInfo) then return nil end
+	local want = SpellName(formId)
+	local ok, n = pcall(GetNumShapeshiftForms)
+	if not (want and ok and type(n) == "number") or IsSecret(n) then return nil end
+	for i = 1, n do
+		local ok2, _, active, _, sid = pcall(GetShapeshiftFormInfo, i)
+		if ok2 and not IsSecret(active) and active then
+			if IsSecret(sid) or type(sid) ~= "number" then return nil end
+			return SpellName(sid) == want
+		end
+	end
+	return false
+end
+-- a postura para mostrar no lugar desta habilidade agora (nil = nada a trocar)
+function R.Dance(id, name)
+	if R.dodgeUntil <= GetTime() or not R.IsOverpower(name) then return nil end
+	if R.InForm(R.BATTLE) ~= false then return nil end
+	return Resolve(R.BATTLE)
+end
+
 -- a fila: até "max" habilidades, na ordem da sua prioridade.
 -- Cada uma: { id, noRes = sem recurso (apagada), wait = nenhuma pronta (a que fica primeiro) }
 -- "prio" (Prioridade): pronta, passa na frente de todas; faltando pouco (SOON s),
@@ -405,7 +569,14 @@ function R.Pick(steps, max)
 			if (pass == 1) == isPrio then
 				local id = Resolve(st.id)
 				local name = id and SpellName(id)
-				if id and name and not used[name] and not (st.cond == "fill" and anyReady) and CondOK(st.cond, id, name) then
+				local dance = id and name and not used[name] and R.Dance(id, name)
+				if dance then
+					if not (st.cond == "fill" and anyReady) and CdState(id, name) ~= false then
+						used[name] = true
+						out[#out + 1] = { id = dance }
+						anyReady = true
+					end
+				elseif id and name and not used[name] and not (st.cond == "fill" and anyReady) and CondOK(st.cond, id, name) then
 					local rdy, rem = CdState(id, name)
 					if rdy == false then
 						if rem and (not wait or rem < wait.rem) then wait = { id = id, rem = rem } end
@@ -415,7 +586,10 @@ function R.Pick(steps, max)
 					else
 						local u, noRes = Usable(id)
 						-- abaixo do recurso mínimo que você escolheu: conta como "sem recurso"
-						if u ~= false and BelowMin(st.minPct) == true then u, noRes = false, true end
+						local below = BelowMin(st.minPct)
+						if u ~= false and below == true then u, noRes = false, true end
+						-- o jogo escondeu o número: fica no lugar e o jogo a mostra só a partir do mínimo
+						local gate = below == nil and (tonumber(st.minPct) or 0) > 1 and tonumber(st.minPct) or nil
 						-- com uma regra de recurso na linha ("Só com recurso" / "Só com ≥X%"): sem, ela some
 						local strict = (tonumber(st.minPct) or 0) > 0
 						if u == false and noRes ~= true then
@@ -426,7 +600,8 @@ function R.Pick(steps, max)
 							-- longe do alvo e você escolheu pular
 						else
 							used[name] = true
-							out[#out + 1] = { id = id, noRes = (u == false) }
+							-- rdy == nil: o jogo escondeu a recarga e o nosso relógio não sabe
+							out[#out + 1] = { id = id, noRes = (u == false), gate = gate, cdGate = (rdy == nil) or nil }
 							if u ~= false then anyReady = true end
 						end
 					end
@@ -469,8 +644,31 @@ R.Rebuild = Rebuild
 -- Teclas dos botões (o atalho escrito no ícone)
 ------------------------------------------------------------------------
 local keyCache, keyDirty = {}, true
+-- o texto de uma macro da barra (para achar a tecla de macros como "/castsequence")
+function R.MacroBody(slot, id)
+	local idx
+	local txt = GetActionText and select(2, pcall(GetActionText, slot))
+	if type(txt) == "string" and not IsSecret(txt) and GetMacroIndexByName then
+		local ok, i = pcall(GetMacroIndexByName, txt)
+		if ok and type(i) == "number" and i > 0 then idx = i end
+	end
+	idx = idx or (type(id) == "number" and id) or nil
+	if not (idx and GetMacroBody) then return nil end
+	local ok, body = pcall(GetMacroBody, idx)
+	if ok and type(body) == "string" and not IsSecret(body) then return body end
+	return nil
+end
+-- tecla da macro que cita esta magia pelo nome; nil = nenhuma
+function R.MacroKey(name)
+	if not name then return nil end
+	for _, m in ipairs(R.macroKeys or {}) do
+		if m.body:find(name, 1, true) then return m.key end
+	end
+	return nil
+end
 local function RebuildKeys()
 	wipe(keyCache)
+	R.macroKeys = {}
 	keyDirty = false
 	if not GetActionInfo then return end
 	for _, prefix in ipairs(BARS) do
@@ -483,6 +681,11 @@ local function RebuildKeys()
 					if type(slot) ~= "number" or IsSecret(slot) then return end
 					local kind, sid = GetActionInfo(slot)
 					if IsSecret(kind) or IsSecret(sid) then return end
+					local hk0 = b.HotKey and b.HotKey:GetText()
+					if kind == "macro" and type(hk0) == "string" and not IsSecret(hk0) and hk0 ~= "" and hk0 ~= RANGE_INDICATOR then
+						local body = R.MacroBody(slot, sid)
+						if body then R.macroKeys[#R.macroKeys + 1] = { body = body, key = hk0 } end
+					end
 					if kind == "macro" and GetMacroSpell then
 						sid = GetMacroSpell(sid)
 						kind = "spell"
@@ -501,7 +704,15 @@ end
 local function KeyFor(id)
 	if keyDirty then RebuildKeys() end
 	local n = SpellName(id)
-	return n and keyCache[n] or ""
+	if not n then return "" end
+	-- a Postura de Batalha no lugar do Subjugar: vale a tecla da macro que faz a troca
+	if id == Resolve(R.BATTLE) or n == SpellName(R.BATTLE) then
+		for _, sid in ipairs(R.OVERPOWER) do
+			local k = R.MacroKey(SpellName(sid))
+			if k and R.MacroKey(n) == k then return k end
+		end
+	end
+	return keyCache[n] or R.MacroKey(n) or ""
 end
 
 ------------------------------------------------------------------------
@@ -709,6 +920,12 @@ do
 				local faint = o.dim and i > 1
 				s.icon:SetDesaturated((e.wait or faint) and true or false)
 				s:SetAlpha((e.wait and 0.6 or 1) * (faint and 0.45 or 1))
+				-- recurso mínimo com o número escondido: o jogo apaga o ícone abaixo dele
+				if e.gate then
+					local a = R.GateAlpha(e.gate, faint and 0.45 or 1)
+					if a ~= nil then pcall(s.SetAlpha, s, a) end
+				end
+				R.CdGate(s, e)
 				s:Show()
 			else
 				s:Hide()
@@ -717,6 +934,17 @@ do
 			o.shown[i] = key
 		end
 		o.glow:SetShown(list[1] ~= nil and not list[1].wait)
+		local ga = list[1] and list[1].gate and R.GateAlpha(list[1].gate)
+		if not (ga ~= nil and ga ~= false and pcall(o.glow.SetAlpha, o.glow, ga)) then
+			-- a da vez com a recarga escondida: o brilho some junto com o ícone
+			-- (na recarga global fica como estava)
+			local zero = list[1] and list[1].cdGate and o.slots[1].cdZero
+			if zero ~= nil then
+				if not pcall(o.glow.SetAlphaFromBoolean, o.glow, zero, 1, 0) then o.glow:SetAlpha(1) end
+			elseif not (list[1] and list[1].cdGate) then
+				o.glow:SetAlpha(1)
+			end
+		end
 	end
 
 	-- longe do alvo: o ícone fica avermelhado (se o jogo disser)
@@ -814,7 +1042,7 @@ local function Build()
 		end
 	end)
 	lane.f:HookScript("OnShow", function()
-		for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BINDINGS", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR" }) do
+		for _, e in ipairs({ "SPELL_UPDATE_COOLDOWN", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BINDINGS", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_MACROS" }) do
 			pcall(dyn.RegisterEvent, dyn, e)
 		end
 	end)
@@ -878,10 +1106,20 @@ end
 if not pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player") then
 	pcall(ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED")
 end
+-- o alvo esquivou (para o Subjugar do guerreiro); só do alvo, para não chamar à toa
+if not pcall(ev.RegisterUnitEvent, ev, "UNIT_COMBAT", "target") then pcall(ev.RegisterEvent, ev, "UNIT_COMBAT") end
 ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 	if not NS.db then return end
+	if event == "UNIT_COMBAT" then
+		if not (IsSecret(a1) or IsSecret(a2)) and a1 == "target" and a2 == "DODGE" then
+			R.dodgeUntil = GetTime() + R.DODGE_WINDOW
+		end
+		return
+	end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if a1 == "player" and D().enabled then OnCast(a3) end
+		-- usou o Subjugar: a janela da esquiva acabou
+		if a1 == "player" and not IsSecret(a3) and R.IsOverpower(SpellName(a3)) then R.dodgeUntil = 0 end
 		return
 	end
 	if event == "ACTIONBAR_SLOT_CHANGED" then
@@ -897,6 +1135,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		wipe(readyAt)
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		wipe(dotUntil)
+		R.dodgeUntil = 0
 	elseif event == "SPELLS_CHANGED" or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
 		wipe(resolved)
 		wipe(slotOf)
@@ -1363,7 +1602,10 @@ NS.AddPage({
 			end)
 			c:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.spell) then
+				if self.macro then
+					GameTooltip:SetText(self.macro, 1, 0.82, 0.2)
+					GameTooltip:AddLine(L.ROT_MACRO_TT:format(SpellName(self.spell) or "?"), 0.85, 0.85, 0.85, true)
+				elseif not pcall(GameTooltip.SetSpellByID, GameTooltip, self.spell) then
 					GameTooltip:AddLine(SpellName(self.spell) or "?")
 				end
 				GameTooltip:Show()
@@ -1412,13 +1654,22 @@ NS.AddPage({
 				lc:SetHeight(56 + math.max(40, #list * ROW) + 50)
 				count:SetText(#list > 0 and L.ROT_COUNT:format(#list) or "")
 				-- habilidades das barras
-				local c = CDm()
-				local spells = c and c.BarSpells and c.BarSpells() or {}
+				local spells = R.PickSpells()
+				-- e, no fim, as suas macros (ícone da macro; entra na rotação como a magia dela)
+				local macs = {}
+				for _, m in ipairs(R.MacroSpells()) do
+					spells[#spells + 1] = m.spell
+					macs[#spells] = m
+				end
 				local perRow = math.max(1, math.floor(((grid:GetWidth() or 600) + GAP) / (ICON + GAP)))
 				for i, id in ipairs(spells) do
 					local cell = Cell(i)
 					cell.spell = id
-					cell.icon:SetTexture(SpellIcon(id) or QMARK)
+					local m = macs[i]
+					cell.macro = m and m.name or nil
+					local mic = m and m.icon
+					if mic == 134400 or mic == "Interface\\Icons\\INV_Misc_QuestionMark" then mic = nil end
+					cell.icon:SetTexture(mic or SpellIcon(id) or QMARK)
 					local inL = InList(SpellName(id))
 					cell.icon:SetDesaturated(not inL)
 					cell.icon:SetAlpha(inL and 1 or 0.6)

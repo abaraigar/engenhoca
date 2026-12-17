@@ -4325,6 +4325,12 @@ do
 			if pending then OB.Layout() else UpdateCombatStatus(); EnsureCombatTicker() end
 			return
 		end
+		if event == "UPDATE_SHAPESHIFT_FORM" then
+			-- trocou de postura/forma: o jogo refaz a barra de posturas e às vezes a tira
+			-- do lugar; põe de volta (em combate, quando a luta acabar)
+			if OB.QueueLayout then OB.QueueLayout() end
+			if C_Timer and C_Timer.After and OB.QueueLayout then C_Timer.After(0.2, OB.QueueLayout) end
+		end
 		if not (holder and IsOn()) then return end
 		if event == "PLAYER_TARGET_CHANGED" then
 			UpdateTarget()
@@ -4351,6 +4357,9 @@ do
 	-- Coalescido (máx 1x por frame) para evitar micro-stutters quando janelas abrem!
 	local layoutQueued = false
 	local function QueueLayout()
+		-- em combate o jogo pode mexer nas barras (ex.: a de posturas ao trocar de postura)
+		-- e o addon não pode arrumar: arruma assim que a luta acabar
+		if Locked() and ReplaceOn() then pending = true return end
 		if barBusy or inLayout or layoutQueued or Locked() or not ReplaceOn() then return end
 		if C_Timer and C_Timer.After then
 			layoutQueued = true
@@ -4362,6 +4371,7 @@ do
 			OB.Layout()
 		end
 	end
+	OB.QueueLayout = QueueLayout
 	-- ligou/desligou a interface de Controle: o jogo mostra/esconde a barra 1 clássica
 	local ab1 = rawget(_G, "ActionButton1")
 	if ab1 and ab1.HookScript then

@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.29
+
+- Rotation: "Only with ≥X%" now works in combat. The game hides your resource number there, so the icon keeps its place and the game itself only shows it once you reach the minimum (before, it acted like "Only with resource").
+- Rotation: "Your abilities" also lists the spells from your spellbook that are not on your action bars (after the bar ones, at the highest rank), so you can pick them, like Heroic Strike. Your macros come last, with their own icon: a macro goes into the rotation as the spell it casts (from #showtooltip or the first /cast, /castsequence or /use).
+- Rotation (Warrior): when your target dodges and you are not in Battle Stance, the queue shows Battle Stance in place of Overpower for a few seconds. Switch, and Overpower shows up by itself (the game only allows it in Battle Stance). If you use a macro for it (for example /castsequence with Battle Stance, Overpower and Berserker Stance), the queue shows the macro key. Spells used only through a macro now show the macro key too.
+- HUD: the stance bar no longer stays out of place after you change stance. The Engenhoca puts it back above the center right away, or as soon as combat ends if the game moved it during a fight.
+- Rotation: in combat, when the game hides a cooldown and the Engenhoca could not count it from your casts, the game itself now hides that icon while it is on cooldown (before, it showed up as if ready). The global cooldown does not count.
+
 ## 1.0.28
 
 - Highlight bar: "Remind buffs" now lists your class buffs and your racial even when they are not on your action bars, at the highest rank you know. In the reminder row, spells on your bars keep their bar order, the others go to the right, and the racial is always last. Find Treasure (Dwarf) is a racial too: it counts as on while it is your minimap tracking.

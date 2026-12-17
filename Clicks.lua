@@ -89,7 +89,7 @@ local function MyClass()
 	return nil
 end
 
--- Chama fn(nome, idDaMagia) para cada magia ativa do livro
+-- Chama fn(nome, idDaMagia, aba) para cada magia ativa do livro (aba 1 = Geral)
 local BOOK = BOOKTYPE_SPELL or "spell"
 local function ForEachBookSpell(fn)
 	if GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemInfo then
@@ -103,7 +103,7 @@ local function ForEachBookSpell(fn)
 						local okP, passive = pcall(IsPassiveSpell or function() return false end, slot, BOOK)
 						if okI and kind == "SPELL" and not (okP and passive) then
 							local okN, name = pcall(GetSpellBookItemName, slot, BOOK)
-							if okN and type(name) == "string" then fn(name, id) end
+							if okN and type(name) == "string" then fn(name, id, tab) end
 						end
 					end
 				end
@@ -122,7 +122,7 @@ local function ForEachBookSpell(fn)
 				for slot = info.itemIndexOffset + 1, info.itemIndexOffset + info.numSpellBookItems do
 					local okI, it = pcall(book.GetSpellBookItemInfo, slot, bank)
 					if okI and type(it) == "table" and not it.isPassive and it.spellID and type(it.name) == "string" then
-						fn(it.name, it.spellID)
+						fn(it.name, it.spellID, line)
 					end
 				end
 			end
