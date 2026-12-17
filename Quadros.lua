@@ -2860,8 +2860,9 @@ function UF.BuildCard(body)
 		r:SetSize(10, 22)
 		r.label = UI.Label(r, label, "GameFontHighlight", C.text)
 		r.label:SetPoint("LEFT", 0, 0)
-		r.label:SetWidth(126)
+		r.label:SetWidth(148)
 		r.label:SetJustifyH("LEFT")
+		r.label:SetWordWrap(false)
 		r.chips = {}
 		local prevB
 		for _, o in ipairs(opts) do
@@ -2869,7 +2870,7 @@ function UF.BuildCard(body)
 			local b = UI.Button(r, 10, 20, o[2], "flat")
 			b.text:SetFontObject("GameFontHighlightSmall")
 			b:SetWidth(math.max(60, math.floor((b.text:GetStringWidth() or 50) + 20)))
-			if prevB then b:SetPoint("LEFT", prevB, "RIGHT", 4, 0) else b:SetPoint("LEFT", r, "LEFT", 132, 0) end
+			if prevB then b:SetPoint("LEFT", prevB, "RIGHT", 4, 0) else b:SetPoint("LEFT", r, "LEFT", 154, 0) end
 			b:SetScript("OnClick", function()
 				if key == "lowAt" then
 					-- "Não avisar" desliga o aviso (e guarda o último %)
@@ -2915,7 +2916,7 @@ function UF.BuildCard(body)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
 	local rASz = ChipRow(L.UF_AUSIZE, "auraSize", { { 80, "80%" }, { 100, "100%" }, { 125, "125%" }, { 150, "150%" } }, L.UF_AUSIZE_TT)
 	local rTopMe = ChipRow(L.UF_TOPME, "auraTopMe", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPME_TT)
-	local rName = ChipRow(L.UF_NAMEME, "nameMe", { { true, L.UF_NM_ON }, { false, L.UF_NM_OFF } }, L.UF_NAMEME_TT)
+	local rName = ChipRow(L.UF_NAMEME, "nameMe", { { false, L.UF_NM_OFF }, { true, L.UF_NM_ON } }, L.UF_NAMEME_TT)
 	local rTopTg = ChipRow(L.UF_TOPTG, "auraTopTg", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPTG_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
@@ -2988,6 +2989,12 @@ function UF.BuildCard(body)
 			local cm = CastMode()
 			rCast.Paint((cm == "ring" and not orb) and "bar" or cm)
 			if not game then y = y - 28 end
+			-- seu nome em cima da esfera: só nos estilos de esfera (no Gibi o nome já fica no quadro)
+			rName:SetShown(orb)
+			rName:ClearAllPoints()
+			rName:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rName.Paint(D().nameMe == true)
+			if orb then y = y - 28 end
 			rAur:ClearAllPoints()
 			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rAur.Paint(MyAuras() and "frame" or "game")
@@ -3011,12 +3018,6 @@ function UF.BuildCard(body)
 			rTopMe:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rTopMe.Paint(D().auraTopMe == "debuff" and "debuff" or "buff")
 			if meOn then y = y - 28 end
-			-- seu nome em cima da esfera: só nos estilos de esfera (no Gibi o nome já fica no quadro)
-			rName:SetShown(orb)
-			rName:ClearAllPoints()
-			rName:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
-			rName.Paint(D().nameMe == true)
-			if orb then y = y - 28 end
 			rTopTg:SetShown(not game)
 			rTopTg:ClearAllPoints()
 			rTopTg:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
