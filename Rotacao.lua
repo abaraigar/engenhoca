@@ -1283,3 +1283,31 @@ NS.AddPage({
 		}
 	end,
 })
+
+-- /eng assist: o assistente de rotação do próprio jogo ("um botão só"), se o Forever tiver
+-- para a sua classe. É o único jeito de uma tecla escolher a habilidade em combate: o jogo
+-- não deixa addon nenhum trocar o que um botão faz no meio da luta.
+NS.Slash = NS.Slash or {}
+NS.Slash.assist = function()
+	local AC = rawget(_G, "C_AssistedCombat")
+	if type(AC) ~= "table" or not AC.IsAvailable then
+		NS.Print(L.ROT_AS_NONE)
+		return
+	end
+	local ok, avail, why = pcall(AC.IsAvailable)
+	if not (ok and avail == true) then
+		NS.Print(L.ROT_AS_NO:format(tostring(why or "?")))
+		return
+	end
+	local okS, sid = pcall(AC.GetActionSpell)
+	local name = okS and type(sid) == "number" and SpellName(sid)
+	if not name then
+		NS.Print(L.ROT_AS_NO:format("?"))
+		return
+	end
+	NS.Print(L.ROT_AS_OK:format(name))
+	if not (InCombatLockdown and InCombatLockdown()) then
+		local pick = (C_Spell and C_Spell.PickupSpell) or rawget(_G, "PickupSpell")
+		if pick then pcall(pick, sid) end
+	end
+end

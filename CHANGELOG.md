@@ -10,6 +10,8 @@
 - Rotation and Highlight bar: Horizontal and Vertical sliders in their options. The rotation queue and the highlight bar never sit on top of each other: when you drag one (or make it bigger) over the other, the other steps aside and goes back to its place when you move away.
 - Rotation: new condition "Priority (as soon as ready)": the ability jumps ahead of all others when ready, and with 2 s left it already shows as the next one with its cooldown running.
 - Split orb layout: new "Layout" option. Panel beside (as before); Panel below (buttons on both sides of the orb: 1-12 on the left and bar 2 on the right, info panel at the bottom); or More buttons (no panel: 1-6 on the left and 7-= on the right with the F-key bar right above). In both new layouts bar 3 goes to the left end and bar 4 to the right end, and the trays line up with the buttons.
+- Your frames: new "Aura size" option (80% to 150%) for the buff and debuff icons on your, target and focus frames.
+- New /eng assist: checks whether the game's own rotation assistant (single button) works for your class and, if it does, puts it on your cursor to drop on a bar.
 
 ## 1.0.24
 

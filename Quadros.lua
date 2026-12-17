@@ -36,6 +36,7 @@ NS.DEFAULTS.uf = {
 	psize = {},      -- [estilo] = { [peça] = { main = %, sub = % } } (sub = a esferinha do recurso)
 	lowAt = 0.35,    -- "Pouca vida": abaixo de quanto da sua vida a sua peça pulsa (0.20 | 0.35 | 0.50; "alert" = false: não avisa)
 	buffMax = 12,    -- quantos buffs aparecem no quadro (os seus e os do alvo): 8 | 12 | 20 | 40 (todos)
+	auraSize = 100,  -- tamanho dos buffs/debuffs nos quadros (%): 80 | 100 | 125 | 150
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -717,6 +718,10 @@ end
 ------------------------------------------------------------------------
 local AU = { buff = { px = 22, n = 12, line = 10 }, debuff = { px = 28, n = 8, line = 4 } }
 local function MyAuras() return NS.db ~= nil and D().auras == "frame" end
+local function AuraScale()
+	local v = tonumber(NS.db and D().auraSize) or 100
+	return math.max(0.6, math.min(2, v / 100))
+end
 local function HoleMode()
 	local h = NS.db and D().holes
 	return (h == "keep" or h == "auras") and h or "hide"
@@ -801,7 +806,10 @@ end
 -- lugar e direção (h "Left"/"Right", v "Up"/"Down"); line = ícones por linha
 local function Flow(c, point, rel, relPoint, x, y, h, v, line, scale)
 	if not c then return end
-	c.flow = { point, rel, relPoint, x, y, h, v, scale or 1 }
+	-- (a distância do quadro não muda com o tamanho dos ícones)
+	scale = scale or 1
+	x, y = x / scale, y / scale
+	c.flow = { point, rel, relPoint, x, y, h, v, scale }
 	if c.kind == "buff" then
 		local n = tonumber(NS.db and D().buffMax) or AU.buff.n
 		pcall(c.SetAuraGroupMaxFrameCount, c, "main", math.max(1, math.min(c.cap or 40, n)))
@@ -1070,6 +1078,7 @@ local function AuraLayout(S)
 			end
 		else
 			local p = spec.piece
+			local ak = AuraScale()
 			if isMe then
 				-- (ladino / druida: as bolinhas de combo passam um pouco do topo da esfera;
 				-- os buffs sobem para não ficar em cima delas)
@@ -1078,11 +1087,11 @@ local function AuraLayout(S)
 					local okC, _, cls = pcall(UnitClass, "player")
 					if okC and (cls == "ROGUE" or cls == "DRUID") then by = by + spec.comboLift end
 				end
-				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", AU.buff.line)
-				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line)
+				Flow(box.buff, "BOTTOMLEFT", p, "TOPLEFT", spec.bx, by, "Right", "Up", AU.buff.line, ak)
+				Flow(box.debuff, "TOPRIGHT", p, "TOPLEFT", -6, 0, "Left", "Down", AU.debuff.line, ak)
 			else
-				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", spec.line and spec.line.buff or AU.buff.line)
-				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", spec.line and spec.line.debuff or AU.debuff.line)
+				Flow(box.buff, "BOTTOMRIGHT", p, "TOPRIGHT", -spec.bx, spec.by, "Left", "Up", spec.line and spec.line.buff or AU.buff.line, ak)
+				Flow(box.debuff, "TOPLEFT", p, "TOPRIGHT", 6, 0, "Right", "Down", spec.line and spec.line.debuff or AU.debuff.line, ak)
 			end
 		end
 		AuraOn(box.buff, on)
@@ -2857,6 +2866,7 @@ function UF.BuildCard(body)
 	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "center", L.UF_CS_MID }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
+	local rASz = ChipRow(L.UF_AUSIZE, "auraSize", { { 80, "80%" }, { 100, "100%" }, { 125, "125%" }, { 150, "150%" } }, L.UF_AUSIZE_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
 	local mv = UI.Button(ctl, 150, 24, L.UF_MOVE)
@@ -2938,6 +2948,11 @@ function UF.BuildCard(body)
 			rBuf:ClearAllPoints()
 			rBuf:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rBuf.Paint(tonumber(D().buffMax) or 12)
+			if bufOn then y = y - 28 end
+			rASz:SetShown(bufOn)
+			rASz:ClearAllPoints()
+			rASz:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rASz.Paint(tonumber(D().auraSize) or 100)
 			if bufOn then y = y - 28 end
 			rHole:SetShown(hud)
 			rHole:ClearAllPoints()
