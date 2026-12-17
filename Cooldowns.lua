@@ -1848,6 +1848,12 @@ local function RecordRemindAura(name, a)
 	if okE and type(dur) == "number" and not IsSecret(dur) and dur > 0 then
 		CD._remDur[name] = dur
 	end
+	-- o número deste buff (para saber quando ele sai, mesmo escondido em combate)
+	local okI, inst = pcall(function() return a.auraInstanceID end)
+	if okI and type(inst) == "number" and not IsSecret(inst) then
+		CD._remInst = CD._remInst or {}
+		CD._remInst[name] = inst
+	end
 end
 
 do
@@ -1860,7 +1866,47 @@ do
 		CD._remExp = CD._remExp or {}
 		local dur = (CD._remDur and CD._remDur[name]) or 300
 		CD._remExp[name] = GetTime() + dur
+		-- o buff que entrar logo em seguida é este (para saber quando ele sai); só dos lembretes
+		for rid in pairs(Reminders()) do
+			if SpellName(rid) == name then CD._remPend = { name = name, t = GetTime() } break end
+		end
 		if CD.RepaintReminders then CD.RepaintReminders() end
+	end)
+	-- buff escondido em combate (Escudo de Raios, de Água...): o jogo não diz se você
+	-- ainda tem, mas avisa quando um buff sai (pelo número dele). Saiu (acabaram as
+	-- cargas, alguém tirou): o lembrete acende, sem esperar o tempo que ele duraria
+	local raura = CreateFrame("Frame")
+	if not pcall(raura.RegisterUnitEvent, raura, "UNIT_AURA", "player") then pcall(raura.RegisterEvent, raura, "UNIT_AURA") end
+	raura:SetScript("OnEvent", function(_, _, unit, info)
+		if IsSecret(unit) or unit ~= "player" or not NS.db or type(info) ~= "table" then return end
+		CD._remInst = CD._remInst or {}
+		local pend = CD._remPend
+		if type(info.addedAuras) == "table" and pend and GetTime() - pend.t < 1 then
+			for _, a in ipairs(info.addedAuras) do
+				local okA, inst, nm = pcall(function() return a.auraInstanceID, a.name end)
+				if okA and type(inst) == "number" and not IsSecret(inst)
+					and (IsSecret(nm) or nm == nil or nm == pend.name) then
+					CD._remInst[pend.name] = inst
+					CD._remPend = nil
+					break
+				end
+			end
+		end
+		local gone = false
+		if type(info.removedAuraInstanceIDs) == "table" then
+			for _, rid in ipairs(info.removedAuraInstanceIDs) do
+				if type(rid) == "number" and not IsSecret(rid) then
+					for name, inst in pairs(CD._remInst) do
+						if inst == rid then
+							CD._remInst[name] = nil
+							if CD._remExp then CD._remExp[name] = nil end
+							gone = true
+						end
+					end
+				end
+			end
+		end
+		if gone and CD.RepaintReminders then CD.RepaintReminders() end
 	end)
 end
 

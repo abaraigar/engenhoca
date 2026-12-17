@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.31
+
+- Highlight bar: a buff reminder now lights up again as soon as the buff leaves in combat, even when the game hides it (for example Lightning Shield running out of charges). Before, it waited for the time the buff would last.
+
 ## 1.0.30
 
 - HUD: the row of effects above your sphere now starts on the side nearest the middle of the screen and grows outward: yours to the left, your target's to the right. Weapon enchants stay next to where your buffs start.
