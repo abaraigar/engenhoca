@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.35
+
+- Highlight bar: in combat, reminders of buffs the game hides (like Lightning Shield) no longer stay dimmed after the global cooldown; they recheck resource and cooldown every 0.25 s. Active totems now come first in the totem row, with empty slots at the end.
+- Highlight bar: new *Remove debuffs* section (Bar tab, under Remind buffs). Pick an ability you know (Stoneform, Cure Poison, Remove Curse, Cleanse...) and, when you have a debuff it removes (poison, disease, curse or magic), its button shows next to the bar, lit in the debuff color, clickable like the bar. Dimmed when on cooldown or without resource; it hides when the debuff leaves. Works in combat (the game's own debuff frame shows it). Bleeds are not a debuff type in the game, so they cannot be tracked this way.
+- Your frames (shaman): your totems now show next to your weapon enchants, with the time left on each (the totem buffs themselves come without a timer in WoW Forever, since they last while you stay close). Right-click a totem to destroy it. Totem buffs no longer show twice (the buff row hides them, since the totem with its timer is right there), and empty totem slots no longer show an empty box. The weapon enchant and totems now sit in a row right above your buffs, starting from the same side.
+
 ## 1.0.34
 
 - Highlight bar: buff reminders now remember the real buff (the rank you actually have) and keep their buffs in the recent-buffs list, so the in-combat game frame never loses track of buffs like Lightning Shield.

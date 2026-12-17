@@ -964,11 +964,38 @@ do
 			b:SetAttribute("clickbutton2", nil)
 		end
 	end
+	-- os buffs dos totens (Força da Terra, Fonte de Mana...) saem da fileira de buffs: o
+	-- totem já aparece ao lado, com o tempo. São os buffs já vistos cujo nome está no nome
+	-- de um totem seu ("Força da Terra" em "Totem de Força da Terra"). Só fora de combate
+	function ENCH.ExcludeTotemBuffs(row)
+		local box = row.buffBox
+		local CDm = NS.Cooldowns
+		if not (box and row.tot and CDm and CDm.Seen and CDm.TotemNames) or Locked() then return end
+		local names = CDm.TotemNames() or {}
+		local set, sig = {}, {}
+		for _, sv in ipairs(CDm.Seen()) do
+			if type(sv.name) == "string" and #sv.name >= 5 and type(sv.id) == "number" then
+				for tn in pairs(names) do
+					if tn:find(sv.name, 1, true) then
+						set[sv.id] = true
+						sig[#sig + 1] = sv.id
+						break
+					end
+				end
+			end
+		end
+		table.sort(sig)
+		sig = table.concat(sig, ",")
+		if sig == row.exclSig then return end
+		row.exclSig = sig
+		pcall(box.SetAuraGroupCandidateFilters, box, "main", next(set) and { excludeSpellIDs = set } or {})
+	end
 	function ENCH.Paint(row)
 		if not row.on then return end
 		local inf = Info() or {}
 		local free = not Locked()
 		local x = 0
+		if free and row.tot then pcall(ENCH.ExcludeTotemBuffs, row) end
 		for i, slot in ipairs(SLOTS) do
 			local b = row.btns[i]
 			local exp = inf[slot]
@@ -992,6 +1019,50 @@ do
 					if row.fromLeft then b:SetPoint("LEFT", row, "LEFT", x, 0) else b:SetPoint("RIGHT", row, "RIGHT", -x, 0) end
 					x = x + row.px + 3
 				end
+			end
+		end
+		-- totens (xamã): o buff deles vem sem tempo (dura enquanto você está perto); o tempo
+		-- é do totem. Ficam sempre no lugar (o jogo não deixa mostrar botão na luta), na
+		-- ordem dos elementos, e só aparecem quando o totem existe
+		-- (fora de combate os totens ativos vêm primeiro, colados; os lugares vazios ficam
+		-- no fim, reservados para um totem posto durante a luta)
+		local order, later = {}, {}
+		for slot in ipairs(row.tot or {}) do
+			local okA, hv, _, _, du = pcall(GetTotemInfo, slot)
+			local active = okA and not IsSecret(hv) and hv and (type(du) ~= "number" or IsSecret(du) or du > 0)
+			if active then order[#order + 1] = slot else later[#later + 1] = slot end
+		end
+		for _, slot in ipairs(later) do order[#order + 1] = slot end
+		for _, slot in ipairs(free and order or {}) do
+			local b = row.tot[slot]
+			if b then
+				b:Show()
+				b:ClearAllPoints()
+				if row.fromLeft then b:SetPoint("LEFT", row, "LEFT", x, 0) else b:SetPoint("RIGHT", row, "RIGHT", -x, 0) end
+				x = x + row.px + 3
+			end
+		end
+		for slot, b in ipairs(row.tot or {}) do
+			-- (o jogo diz "tem" para todo espaço de totem que existe, mesmo vazio: o totem
+			-- de verdade é o que tem duração, como no quadro de totens do próprio jogo)
+			local ok, have, _, _, dur, icon = pcall(GetTotemInfo, slot)
+			if ok and type(dur) == "number" and not IsSecret(dur) and not IsSecret(have) then
+				b:SetAlpha((have and dur > 0) and 1 or 0)
+			elseif ok and IsSecret(have) then
+				if not pcall(b.SetAlphaFromBoolean, b, have, 1, 0) then b:SetAlpha(1) end
+			else
+				b:SetAlpha((ok and have) and 1 or 0)
+			end
+			if ok and icon ~= nil then pcall(b.icon.SetTexture, b.icon, icon) end
+			local okT, tl = pcall(GetTotemTimeLeft, slot)
+			if okT and type(tl) == "number" and not IsSecret(tl) then
+				b.time:SetText(Left(tl * 1000))
+				b.cd:Hide()
+			else
+				-- (tempo escondido: o relógio do jogo conta sozinho)
+				b.time:SetText("")
+				local okD, dur = pcall(GetTotemDuration, slot)
+				if okD and dur and pcall(b.cd.SetCooldownFromDurationObject, b.cd, dur) then b.cd:Show() else b.cd:Hide() end
 			end
 		end
 	end
@@ -1037,6 +1108,49 @@ do
 			b:Hide()
 			row.btns[i] = b
 		end
+		local okC, _, cls = pcall(UnitClass, "player")
+		if okC and cls == "SHAMAN" and GetTotemInfo then
+			row:SetSize(px * 6 + 15, px)
+			row.tot = {}
+			for slot = 1, 4 do
+				local b = CreateFrame("Button", nil, row, "SecureActionButtonTemplate")
+				b:SetSize(px, px)
+				b:RegisterForClicks("RightButtonUp", "RightButtonDown")
+				-- botão direito: destrói o totem (ação segura do próprio jogo; vale em combate)
+				b:SetAttribute("type2", "destroytotem")
+				b:SetAttribute("totem-slot", slot)
+				local edge = b:CreateTexture(nil, "BACKGROUND")
+				edge:SetPoint("TOPLEFT", -1, 1)
+				edge:SetPoint("BOTTOMRIGHT", 1, -1)
+				edge:SetColorTexture(0.25, 0.6, 0.3, 1) -- (borda verde: é totem)
+				b.icon = b:CreateTexture(nil, "ARTWORK")
+				b.icon:SetAllPoints()
+				b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+				b.cd:SetAllPoints()
+				pcall(b.cd.SetDrawSwipe, b.cd, false)
+				pcall(b.cd.SetDrawEdge, b.cd, false)
+				b.cd:Hide()
+				local over = CreateFrame("Frame", nil, b)
+				over:SetAllPoints()
+				over:SetFrameLevel(b:GetFrameLevel() + 3)
+				b.time = over:CreateFontString(nil, "OVERLAY")
+				b.time:SetFont(FONT, math.max(8, math.floor(px * 0.42)), "OUTLINE")
+				b.time:SetPoint("CENTER", 0, 0)
+				b:SetScript("OnEnter", function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+					if not (GameTooltip.SetTotem and pcall(GameTooltip.SetTotem, GameTooltip, slot)) then
+						local okI, _, name = pcall(GetTotemInfo, slot)
+						GameTooltip:SetText((okI and not IsSecret(name) and name) or L.CB_TOTEM, 0.3, 1, 0.3)
+					end
+					GameTooltip:AddLine(L.UF_TOTEM_TIP, 0.6, 0.6, 0.6, true)
+					GameTooltip:Show()
+				end)
+				b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+				b:SetAlpha(0)
+				row.tot[slot] = b
+			end
+		end
 		local acc = 0
 		row:SetScript("OnUpdate", function(self, e)
 			acc = acc + (e or 0)
@@ -1052,6 +1166,7 @@ do
 	function ENCH.Place(row, buff, on)
 		if not row or Locked() then return end
 		local f = buff and buff.flow
+		row.buffBox = buff
 		row.on = (on and f) and true or false
 		if not row.on then row:Hide() return end
 		row:SetScale(f[8])
@@ -1061,11 +1176,11 @@ do
 			-- buffs ao lado (à esquerda da esfera): a arma fica logo acima da coluna deles
 			row:SetPoint("BOTTOMRIGHT", f[2], f[3], f[4], f[5] + 4)
 		elseif f[1]:find("RIGHT") then
-			-- buffs crescendo para a esquerda: a arma fica à direita de onde eles começam
-			-- (mão principal mais perto deles)
-			row.fromLeft = true
-			local pt = f[1]:gsub("RIGHT", "LEFT")
-			row:SetPoint(pt, f[2], f[3], f[4] + 4, f[5])
+			-- buffs crescendo para a esquerda: a arma e os totens ficam numa fileira logo em
+			-- cima, começando do mesmo lado (lugar fixo: presa ao quadro de buffs do jogo ela
+			-- sumia, porque o tamanho dele é secreto para addons). Mão principal mais perto
+			-- do meio
+			row:SetPoint(f[1], f[2], f[3], f[4], f[5] + row.px + 4)
 		else
 			local pt = f[1]:gsub("LEFT", "RIGHT")
 			row:SetPoint(pt, f[2], f[3], f[4] - 4, f[5])
@@ -1076,6 +1191,7 @@ do
 	local ev = CreateFrame("Frame")
 	pcall(ev.RegisterUnitEvent, ev, "UNIT_INVENTORY_CHANGED", "player")
 	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	pcall(ev.RegisterEvent, ev, "PLAYER_TOTEM_UPDATE")
 	ev:SetScript("OnEvent", function()
 		for row in pairs(ENCH.rows) do ENCH.Paint(row) end
 	end)

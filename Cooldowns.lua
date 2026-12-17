@@ -1336,7 +1336,8 @@ local function Filter(unit) return unit == "target" and "HARMFUL|PLAYER" or "HEL
 
 -- quadro do jogo que acompanha o buff "aura" (em você) com "need" cargas.
 -- holder = quadro nosso que segura tudo (é ele que some/aparece em combate)
-function Native.New(holder, aura, need, unit)
+-- (filt/cand: outro filtro, ex.: debuffs seus por tipo; aura vira só o nome do quadro)
+function Native.New(holder, aura, need, unit, filt, cand)
 	unit = unit or "player"
 	if nativeState == false or not aura or Native.Locked() then return nil end
 	if nativeState == nil then
@@ -1353,7 +1354,7 @@ function Native.New(holder, aura, need, unit)
 		c:SetAllPoints(holder)
 		if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
 		c:SetUnit(unit)
-		s.f = c:AddAuraSlot(SLOT, Filter(unit), { candidateFilters = { includeSpellIDs = { [aura] = true } } })
+		s.f = c:AddAuraSlot(SLOT, filt or Filter(unit), { candidateFilters = cand or { includeSpellIDs = { [aura] = true } } })
 		s.f:SetAllPoints(c)
 		s.bar = CreateFrame("StatusBar", nil, s.f)
 		s.bar:SetAllPoints(s.f)
@@ -1683,6 +1684,7 @@ local function TotemNames()
 	if nCount == #SHAMAN_TOTEMS then CD._totemNames = by end
 	return by
 end
+CD.TotemNames = TotemNames
 local function IsTotemSpell(id)
 	local by = TotemNames()
 	local n = by and SpellName(id)
@@ -1920,6 +1922,7 @@ do
 		if racc < 0.25 then return end
 		racc = 0
 		if CD.RepaintReminders then pcall(CD.RepaintReminders) end
+		if CD.CleansePaint then pcall(CD.CleansePaint) end
 	end)
 	local rcomb = CreateFrame("Frame")
 	rcomb:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -2111,6 +2114,13 @@ local function RemindPaint(o)
 		end
 	end
 	o.remHas, o.remUnit = has, unit
+	-- na luta (buff escondido): confere de novo recurso e recarga a cada repintura (0,25 s).
+	-- O jogo nem sempre avisa quando a recarga global acaba: sem isto o brilho e o ícone
+	-- ficavam apagados até a próxima magia, mesmo com o escudo pronto para usar
+	if o.remMode then
+		UsablePaint(o)
+		pcall(Paint, o)
+	end
 end
 
 function CD.RepaintReminders()
@@ -2333,6 +2343,7 @@ function CD.Later(kind)
 			for _, o in pairs(overlays) do
 				if o:IsShown() then Paint(o) end
 			end
+			if CD.CleansePaint then CD.CleansePaint() end
 		end
 	end
 	if C_Timer and C_Timer.After then C_Timer.After(kind == "paint" and 0 or 0.1, Run) else Run() end
@@ -2386,6 +2397,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		for _, o in pairs(overlays) do
 			if o:IsShown() then UsablePaint(o) end
 		end
+		if CD.CleansePaint then CD.CleansePaint() end
 		return
 	end
 	if event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" or event == "UPDATE_SHAPESHIFT_FORM" then
@@ -3623,6 +3635,7 @@ function CD.LayoutBar()
 			ButtonVisibility(b, nil)
 			b:Hide()
 		end
+		if CD.CleanseLayout then pcall(CD.CleanseLayout) end
 		Map()
 		return
 	end
@@ -3682,6 +3695,7 @@ function CD.LayoutBar()
 	end
 	mover:SetShown(unlocked)
 	Map()
+	if CD.CleanseLayout then pcall(CD.CleanseLayout) end
 end
 
 function CD.UnlockBar(v)
@@ -3698,6 +3712,151 @@ function CD.UnlockBar(v)
 	NS.Refresh()
 end
 function CD.BarUnlocked() return unlocked end
+
+------------------------------------------------------------------------
+-- Tirar debuffs: ao lado da Barra, um botão da habilidade que você escolheu (Forma de
+-- Pedra, Curar Veneno...) que só aparece quando você está com um debuff que ela tira.
+-- Quem mostra é o quadro de debuffs do próprio jogo (vale em combate): o ícone e o
+-- brilho na cor do tipo (veneno verde, doença marrom, maldição roxa, magia azul).
+-- Clicável como a Barra; em recarga ou sem recurso fica apagado.
+-- (Sangramento não é um "tipo" de debuff no jogo: não dá para acompanhar assim.)
+------------------------------------------------------------------------
+CD.CLEANSE = {
+	{ 20594, { "Poison", "Disease" } },            -- Forma de Pedra (anão)
+	{ 526, { "Poison" } }, { 8946, { "Poison" } }, -- Curar Veneno (xamã / druida)
+	{ 2893, { "Poison" } },                        -- Suprimir Veneno
+	{ 2870, { "Disease" } }, { 528, { "Disease" } }, -- Curar Doença (xamã / sacerdote)
+	{ 552, { "Disease" } },                        -- Suprimir Doença
+	{ 475, { "Curse" } }, { 2782, { "Curse" } },   -- Remover Maldição (mago / druida)
+	{ 1152, { "Poison", "Disease" } },             -- Purificar (paladino)
+	{ 4987, { "Poison", "Disease", "Magic" } },    -- Purificação (paladino)
+	{ 527, { "Magic" } },                          -- Dissipar Magia (sacerdote)
+	{ 8166, { "Poison" } }, { 8170, { "Disease" } }, -- totens de purificação
+}
+CD.DISPEL_COLOR = {
+	Poison = { 0.15, 0.85, 0.15 }, Disease = { 0.75, 0.5, 0.1 }, Curse = { 0.7, 0.2, 1 }, Magic = { 0.25, 0.6, 1 },
+}
+function CD.CleanseSet() return PerChar("cleanse") end
+-- as que você conhece: { { id = patente mais alta, base, types } }
+function CD.CleanseCandidates()
+	local out, seen = {}, {}
+	for _, e in ipairs(CD.CLEANSE) do
+		local n = SpellName(e[1])
+		if n and not seen[n] then
+			local id = CD.BestRank(n, e[1])
+			if id then
+				seen[n] = true
+				out[#out + 1] = { id = id, base = e[1], types = e[2] }
+			end
+		end
+	end
+	return out
+end
+CD.cleanseBtns = {}
+local function CleanseBtn(i)
+	local b = CD.cleanseBtns[i]
+	if b then return b end
+	b = CreateFrame("Button", nil, hbar, "SecureActionButtonTemplate")
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b:SetAttribute("type", "spell")
+	-- (portões: sem recurso / em recarga = apagado; o jogo decide mesmo em combate)
+	b.use = CreateFrame("Frame", nil, b)
+	b.use:SetAllPoints()
+	b.cd = CreateFrame("Frame", nil, b.use)
+	b.cd:SetAllPoints()
+	b.nat = {}
+	b:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		if not (self.spell and pcall(GameTooltip.SetSpellByID, GameTooltip, self.spell)) then
+			GameTooltip:AddLine(SpellName(self.spell) or "?")
+		end
+		GameTooltip:AddLine(L.HB_CLEANSE_TIP, 0.7, 0.7, 0.7, true)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	CD.cleanseBtns[i] = b
+	return b
+end
+function CD.CleanseLayout()
+	if not NS.db or Locked() or not hbar then return end
+	local d = B()
+	local on = CD.CleanseSet()
+	local list = {}
+	if d.enabled then
+		for _, e in ipairs(CD.CleanseCandidates()) do
+			if on[e.base] then list[#list + 1] = e end
+		end
+	end
+	local S = math.max(24, math.min(96, tonumber(d.size) or 44))
+	local GAP = math.max(0, math.min(20, tonumber(d.gap) or BAR_GAP))
+	local click = d.click == true or d.click == "buffs"
+	for i, e in ipairs(list) do
+		local b = CleanseBtn(i)
+		b.spell = e.id
+		b:SetAttribute("spell", e.id)
+		b:SetSize(S, S)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", hbar, "TOPRIGHT", GAP + 6 + (i - 1) * (S + GAP), 0)
+		b:EnableMouse(click)
+		-- um quadro do jogo por tipo (cada um com a sua cor)
+		for _, t in ipairs(e.types) do
+			local n = b.nat[t]
+			if not n then
+				local holder = CreateFrame("Frame", nil, b.cd)
+				holder:SetAllPoints()
+				-- (se o jogo não aceitar este filtro, não desliga o quadro dos outros recursos)
+				local st0, why0 = nativeState, nativeWhy
+				local s = Native.New(holder, "dispel:" .. t, 1, "player", "HARMFUL",
+					{ includeDispelTypes = { [t] = true } })
+				if not s and nativeState == false and st0 ~= false then
+					nativeState, nativeWhy = st0, why0
+					CD.cleanseWhy = "o jogo não aceitou o filtro por tipo de debuff"
+				end
+				if s then
+					local g = Native.Glow(s, CD.DISPEL_COLOR[t] or ORANGE)
+					n = { s = s, g = g, holder = holder }
+					b.nat[t] = n
+				end
+			end
+			if n then
+				n.holder:Show()
+				pcall(n.g.icon.SetTexture, n.g.icon, SpellIcon(e.id) or 134400)
+				n.g.icon:Show()
+				if Native.SizeGlow then pcall(Native.SizeGlow, n.g, S) end
+			end
+		end
+		-- (tipos que esta habilidade não tira: escondidos)
+		for t, n in pairs(b.nat) do
+			local want = false
+			for _, x in ipairs(e.types) do if x == t then want = true end end
+			if not want then n.holder:Hide() end
+		end
+		b:Show()
+	end
+	for i = #list + 1, #CD.cleanseBtns do CD.cleanseBtns[i]:Hide() end
+	CD.CleansePaint()
+end
+local function GateAlpha(f, v)
+	if v == nil then f:SetAlpha(1)
+	elseif IsSecret(v) then
+		if not pcall(f.SetAlphaFromBoolean, f, v, 1, 0.35) then f:SetAlpha(1) end
+	else f:SetAlpha(v and 1 or 0.35) end
+end
+function CD.CleansePaint()
+	for _, b in ipairs(CD.cleanseBtns) do
+		if b:IsShown() and b.spell then
+			GateAlpha(b.use, SpellUsable(b.spell))
+			local okC, info = pcall(C_Spell.GetSpellCooldown, b.spell)
+			local gcd = okC and type(info) == "table" and not IsSecret(info.isOnGCD) and info.isOnGCD
+			if not gcd then
+				local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, b.spell)
+				local okZ, zero = false, nil
+				if okD and dur then okZ, zero = pcall(dur.IsZero, dur) end
+				GateAlpha(b.cd, okZ and zero or nil)
+			end
+		end
+	end
+end
 
 -- peça do modo de edição: a barra inteira (vazia: o espaço de 4 botões)
 if NS.Movers then
@@ -4178,7 +4337,16 @@ NS.AddPage({
 				end
 				local trayH = #list > 0 and math.max(56, H + 20) or 46
 				previewBox:SetHeight(trayH)
-				local x0 = ((previewBox:GetWidth() or 600) - W) / 2
+				-- os de "Tirar debuffs" ficam à direita da barra (onde aparecem no jogo)
+				local clOn = {}
+				if #list > 0 then
+					local cset = CD.CleanseSet()
+					for _, e in ipairs(CD.CleanseCandidates()) do
+						if cset[e.base] then clOn[#clOn + 1] = e end
+					end
+				end
+				local extra = #clOn > 0 and (G0 + 6 + #clOn * S0 + (#clOn - 1) * G0) or 0
+				local x0 = ((previewBox:GetWidth() or 600) - W - extra) / 2
 				local y0 = (trayH - H) / 2
 				for i, id in ipairs(list) do
 					local c = cells[i]
@@ -4217,6 +4385,31 @@ NS.AddPage({
 					c:Show()
 				end
 				for i = #list + 1, #cells do cells[i]:Hide() end
+				previewBox.cleCells = previewBox.cleCells or {}
+				for j, e in ipairs(clOn) do
+					local c = previewBox.cleCells[j]
+					if not c then
+						c = SmallIcon(previewBox, 36)
+						c:SetScript("OnEnter", function(self)
+							GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+							if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+								GameTooltip:AddLine(SpellName(self.id) or "?")
+							end
+							GameTooltip:AddLine(L.HB_CLEANSE_PV, 0.75, 0.85, 1, true)
+							GameTooltip:Show()
+						end)
+						c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+						previewBox.cleCells[j] = c
+					end
+					c.id = e.id
+					c:SetSize(S0, S0)
+					c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
+					UI.Paint(c.edge, CD.DISPEL_COLOR[e.types[1]] or ORANGE)
+					c:ClearAllPoints()
+					c:SetPoint("TOPLEFT", previewBox, "TOPLEFT", x0 + W + G0 + 6 + (j - 1) * (S0 + G0), -y0)
+					c:Show()
+				end
+				for j = #clOn + 1, #previewBox.cleCells do previewBox.cleCells[j]:Hide() end
 				empty:SetShown(#list == 0)
 
 				-- 2) seletores de "Lembrar buffs" agrupados abaixo da prévia
@@ -4269,6 +4462,60 @@ NS.AddPage({
 					y = y - rows * 34 - 4
 				end
 				for i = idx + 1, #remCells do remCells[i]:Hide() end
+				-- tirar debuffs: as habilidades que você conhece (clique para ligar)
+				local clist = CD.CleanseCandidates()
+				local con = CD.CleanseSet()
+				if not remWrap.cleHead then
+					remWrap.cleHead = UI.Label(remWrap, L.HB_CLEANSE, "GameFontHighlightSmall", C.muted)
+					remWrap.cleCells = {}
+				end
+				remWrap.cleHead:SetShown(#clist > 0)
+				if #clist > 0 then
+					y = y - 4
+					remWrap.cleHead:ClearAllPoints()
+					remWrap.cleHead:SetPoint("TOPLEFT", 14, y)
+					y = y - 16
+				end
+				for i, e in ipairs(clist) do
+					local c = remWrap.cleCells[i]
+					if not c then
+						c = SmallIcon(remWrap, 28)
+						c.check = UI.Tex(c, "OVERLAY", ORANGE)
+						c.check:SetSize(8, 8)
+						c.check:SetPoint("BOTTOMRIGHT", -2, 2)
+						c:SetScript("OnClick", function(self)
+							local set = CD.CleanseSet()
+							set[self.base] = (not set[self.base]) and true or nil
+							if Locked() then NS.Print(L.HB_NOCOMBAT) end
+							CD.LayoutBar()
+							NS.Refresh()
+						end)
+						c:SetScript("OnEnter", function(self)
+							GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+							if not pcall(GameTooltip.SetSpellByID, GameTooltip, self.id) then
+								GameTooltip:AddLine(SpellName(self.id) or "?")
+							end
+							local names = {}
+							for _, t in ipairs(self.types or {}) do names[#names + 1] = L["HB_DISPEL_" .. t] or t end
+							GameTooltip:AddLine(L.HB_CLEANSE_OPT:format(table.concat(names, ", ")), 1, 0.6, 0.2, true)
+							GameTooltip:Show()
+						end)
+						c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+						remWrap.cleCells[i] = c
+					end
+					c.id, c.base, c.types = e.id, e.base, e.types
+					c.icon:SetTexture(SpellIcon(e.id) or EX_SKILL)
+					local on = con[e.base] and true or false
+					c.icon:SetDesaturated(not on)
+					c.icon:SetAlpha(on and 1 or 0.55)
+					UI.Paint(c.edge, on and ORANGE or C.line)
+					c.check:SetShown(on)
+					c:ClearAllPoints()
+					c:SetPoint("TOPLEFT", 14 + (i - 1) * 34, y)
+					c:Show()
+				end
+				for i = #clist + 1, #remWrap.cleCells do remWrap.cleCells[i]:Hide() end
+				if #clist > 0 then y = y - 34 - 4 end
 				remEmpty:SetShown(#cands == 0)
 				local remH = math.max(96, -y + 6)
 				remWrap:SetHeight(remH)
