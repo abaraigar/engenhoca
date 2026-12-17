@@ -1291,15 +1291,51 @@ end
 ------------------------------------------------------------------------
 local COMBO_ANGLES = { 138, 114, 90, 66, 42 }
 
+-- O redemoinho das esferas gira pelo relógio (não pela animação do jogo): todas as
+-- esferas ficam no mesmo ângulo, no mesmo instante e na mesma velocidade. Com a
+-- animação do jogo, a do alvo parecia girar mais rápido que a sua (ela dá um
+-- "pulinho" a cada troca de alvo, e o giro dela ficava diferente).
+local spinners, spinF = {}, nil
+local SPIN_STEP = 1 / 40
+local function SpinTick(self, e)
+	self.acc = (self.acc or 0) + e
+	if self.acc < SPIN_STEP then return end
+	self.acc = 0
+	local t = GetTime()
+	for sp in pairs(spinners) do
+		local tex = sp.tex
+		if tex:IsVisible() then
+			pcall(tex.SetRotation, tex, (t * sp.rate) % (2 * math.pi))
+		end
+	end
+end
 local function MakeRotAnim(tex, deg, dur)
-	if not tex.CreateAnimationGroup then return nil end
-	local ag = tex:CreateAnimationGroup()
-	ag:SetLooping("REPEAT")
-	local rot = ag:CreateAnimation("Rotation")
-	rot:SetDegrees(deg)
-	rot:SetDuration(dur)
-	rot:SetOrder(1)
-	return ag
+	if not tex.SetRotation then
+		-- (sem SetRotation: a animação do jogo, como antes)
+		if not tex.CreateAnimationGroup then return nil end
+		local ag = tex:CreateAnimationGroup()
+		ag:SetLooping("REPEAT")
+		local rot = ag:CreateAnimation("Rotation")
+		rot:SetDegrees(deg)
+		rot:SetDuration(dur)
+		rot:SetOrder(1)
+		return ag
+	end
+	local sp = { tex = tex, rate = math.rad(deg) / dur, playing = false }
+	function sp:IsPlaying() return self.playing end
+	function sp:Play()
+		self.playing = true
+		spinners[self] = true
+		if not spinF then spinF = CreateFrame("Frame") end
+		spinF:SetScript("OnUpdate", SpinTick)
+	end
+	function sp:Stop()
+		self.playing = false
+		spinners[self] = nil
+		pcall(self.tex.SetRotation, self.tex, 0)
+		if spinF and not next(spinners) then spinF:SetScript("OnUpdate", nil) end
+	end
+	return sp
 end
 
 local function SetAnimPlaying(ag, play)

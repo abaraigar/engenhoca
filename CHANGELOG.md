@@ -1,7 +1,8 @@
 # Engenhoca
 
-## Next
+## 1.0.26
 
+- Orbs: the swirl inside every orb (yours, target, focus and the HUD layouts) now turns by the clock instead of the game's animation, so all of them turn at the same speed and angle; the target's orb no longer looks like it spins faster than yours.
 - Your frames: the names above the orbs (yours, target and focus) show the full name ("Tio Ed"), not only the first part.
 
 ## 1.0.25
