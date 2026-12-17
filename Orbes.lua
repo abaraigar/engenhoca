@@ -1358,7 +1358,7 @@ local function BuildLiquidChamber(parent, maskFile)
 	if sw2.AddMaskTexture then pcall(sw2.AddMaskTexture, sw2, cmask) end
 
 	return {
-		bar = bar, clip = clip, sw1 = sw1, sw2 = sw2,
+		bar = bar, clip = clip, sw1 = sw1, sw2 = sw2, mask = mask, cmask = cmask,
 		ag1 = MakeRotAnim(sw1, 360, 22),
 		ag2 = MakeRotAnim(sw2, -360, 34),
 	}
@@ -1580,6 +1580,7 @@ local function BuildSplitOrb(orb)
 end
 
 local function StyleSplitOrb(orb, size, swirlOn, textMode)
+	orb._sty = { size, swirlOn, textMode }
 	local inner = math.floor(size * 0.70 + 0.5)
 	orb:SetSize(size, size)
 	orb.bowl:SetSize(inner, inner)
@@ -1590,6 +1591,14 @@ local function StyleSplitOrb(orb, size, swirlOn, textMode)
 	local ps = math.max(7, fsz - 1)
 	local dx = math.floor(inner * 0.25)
 	local dy = math.max(5, math.floor(fsz * 0.58 + 0.5))
+	-- inteira de vida (alvo sem recurso): os números da vida no meio, os do recurso somem
+	local full = orb.full
+	if full then
+		dx = 0
+		fsz = math.max(9, math.min(18, math.floor(size * 0.125 + 0.5)))
+		ps = math.max(8, math.min(14, math.floor(size * 0.10 + 0.5)))
+		dy = math.floor(fsz * 0.45)
+	end
 	orb.hpVal:SetFont(FONT, fsz, "OUTLINE")
 	orb.hpPct:SetFont(FONT, textMode == "both" and ps or fsz, "OUTLINE")
 	orb.powVal:SetFont(FONT, fsz, "OUTLINE")
@@ -1612,6 +1621,7 @@ local function StyleSplitOrb(orb, size, swirlOn, textMode)
 		orb.powVal:SetPoint("CENTER", dx, dy); orb.powVal:Show()
 		orb.powPct:SetPoint("CENTER", dx, -dy); orb.powPct:Show()
 	end
+	if full then orb.powVal:Hide(); orb.powPct:Hide() end
 	local dotSz = math.max(10, math.min(18, math.floor(size * 0.135 + 0.5)))
 	local rad = size * 0.52
 	for i, dot in ipairs(orb.combos) do
@@ -1622,6 +1632,26 @@ local function StyleSplitOrb(orb, size, swirlOn, textMode)
 	end
 	ringOrbs[orb] = true
 	TintRing(orb)
+end
+
+-- esfera dividida inteira de vida (o alvo não tem recurso: mob sem mana) ou de volta
+-- às duas metades. extra = outras câmaras da metade da vida (o rastro do dano)
+local function SplitFull(orb, full, extra)
+	full = full and true or false
+	if not orb or not orb.hpCh or orb.full == full then return end
+	orb.full = full
+	local file = MEDIA .. (full and "orb_mask" or "orb_mask_left")
+	for _, ch in ipairs({ orb.hpCh, extra or false }) do
+		if ch and ch.mask then
+			ch.mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			ch.cmask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		end
+	end
+	orb.powCh.bar:SetShown(not full)
+	-- o mesmo anel, sem a barra do meio
+	orb.bezel:SetTexture(MEDIA .. (full and "orb_ring" or "orb_split"))
+	TintRing(orb)
+	if orb._sty then StyleSplitOrb(orb, orb._sty[1], orb._sty[2], orb._sty[3]) end
 end
 
 local function PaintCombos(comboF, combos, cur, max)
@@ -2656,7 +2686,7 @@ end
 
 -- peças dos modelos que o "Estilo dos quadros" (Quadros.lua) também usa
 OB.Kit = {
-	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb,
+	BuildFullOrb = BuildFullOrb, StyleFullOrb = StyleFullOrb, BuildSplitOrb = BuildSplitOrb, StyleSplitOrb = StyleSplitOrb, SplitFull = SplitFull,
 	BuildLiquidChamber = BuildLiquidChamber, SizeChamber = SizeChamber, TintChamber = TintChamber, PaintCombos = PaintCombos,
 	FormatDualText = FormatDualText, FormatSingleText = FormatSingleText, TintRing = TintRing,
 	PowerColor = PowerColor, TargetColor = TargetColor, ClassColor = ClassColor, RED = RED,

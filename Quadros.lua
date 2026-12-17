@@ -1303,6 +1303,7 @@ local function BuildSplit()
 		pow = ot.powCh.bar, powVal = ot.powVal, powPct = ot.powPct,
 		tintPow = function(r, g, b) k.TintChamber(ot.powCh, r, g, b) end,
 		name = name, low = tg.halo.core, lowAG = tg.haloAG, exec = true, orb = ot,
+		splitFull = ot, -- (alvo sem recurso: a esfera fica inteira de vida)
 	}
 	ot.comboF:Hide()
 	S.pieces.tg = tg
@@ -1747,6 +1748,19 @@ local function UpdateHealth(unit, instant)
 	end
 end
 
+-- tem recurso de verdade? Mob (não controlado por jogador) com fúria / energia é enfeite
+-- (fica sempre em 0): só mana conta. O número escondido pelo jogo: conta que tem.
+local function HasPower(unit, ok2, max)
+	if unit ~= "player" then
+		local okC, ctl = pcall(UnitPlayerControlled, unit)
+		if okC and not IsSecret(ctl) and ctl == false then
+			local okT, pt = pcall(UnitPowerType, unit)
+			if okT and Plain(pt) and pt ~= 0 then return false end
+		end
+	end
+	return ok2 and (IsSecret(max) or (Plain(max) and max > 0)) and true or false
+end
+
 local function UpdatePower(unit)
 	local S = Cur()
 	local list = S and SIDE[unit] and S[SIDE[unit]]
@@ -1760,10 +1774,9 @@ local function UpdatePower(unit)
 	local pf = UnitPowerPercent and PPCT[unit] or nil
 	for _, w in ipairs(list) do
 		if w.pow then
-			if w.powWrap then
-				local has = ok2 and (IsSecret(max) or (Plain(max) and max > 0))
-				w.powWrap:SetShown(has and true or false)
-			end
+			local has = HasPower(unit, ok2, max)
+			if w.powWrap then w.powWrap:SetShown(has) end
+			if w.splitFull and k.SplitFull then k.SplitFull(w.splitFull, not has, w.splitFull.trailCh) end
 			if ok1 and ok2 then SetBar(w.pow, nil, cur, max) end
 			if w.tintPow then w.tintPow(r, g, b) end
 			if w.powVal and w.powPct then k.FormatDualText(w.powVal, w.powPct, tm, ok1, cur, ok2, max, pf)

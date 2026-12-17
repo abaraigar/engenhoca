@@ -2,6 +2,7 @@
 
 ## Next
 
+- Your frames: a target with no real resource (mobs whose rage or energy is always empty) no longer shows an empty resource: on Orbs the small orb hides, and on Split orb the whole orb becomes health (same ring, without the middle bar).
 - Orbs: the target's orb no longer has a fast "swirl" inside when it is an enemy (the incoming heal layer kept pulsing because the game hides enemy heals); incoming heals now breathe slower.
 - Interrupts: two clear rows, "Interrupt with" (casts that can be interrupted) and "Stun with" (casts that cannot), each with the ability you pick among the ones you know (for example Pummel or Shield Bash, and Intercept or Intimidating Shout for Warriors), or "Don't alert".
 - Rotation: each ability's resource button now has "Only with resource" (it only shows when you can use it); "Only with X%" also hides it below that, instead of dimming.
