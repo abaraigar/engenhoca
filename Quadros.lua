@@ -2128,17 +2128,28 @@ do
 		return xp, mx, rest
 	end
 	local function Capped()
-		local ok, off = pcall(function() return IsXPUserDisabled and IsXPUserDisabled() end)
-		if ok and off == true then return true end
-		local okA, top = pcall(function() return GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion() end)
-		local okB, lv = pcall(UnitLevel, "player")
-		return okA and okB and Plain(top) and Plain(lv) and top > 0 and lv >= top or false
+		return NS.Orbs and NS.Orbs.AtMaxLevel and NS.Orbs.AtMaxLevel() or false
+	end
+	-- no nível máximo: a reputação marcada para acompanhar (nil = mostra XP)
+	local function Rep()
+		if not Capped() then return nil end
+		return NS.Orbs.WatchedRep and NS.Orbs.WatchedRep() or nil
 	end
 	local function Paint()
 		if not (xpG and xpG:IsShown()) then return end
+		local o = xpG.orb
+		local rp = Rep()
+		if rp then
+			o.bar:SetMinMaxValues(0, rp.max)
+			if not (T_EASE and pcall(o.bar.SetValue, o.bar, rp.cur, T_EASE)) then o.bar:SetValue(rp.cur) end
+			K().TintChamber(o.ch, rp.r, rp.g, rp.b)
+			xpG.rest.bar:Hide()
+			o.valText:SetText(rp.label)
+			o.pctText:SetText(math.floor(rp.cur / rp.max * 100) .. "%")
+			return
+		end
 		local xp, mx, rest = XpNums()
 		if not xp then return end
-		local o = xpG.orb
 		o.bar:SetMinMaxValues(0, mx)
 		if not (T_EASE and pcall(o.bar.SetValue, o.bar, xp, T_EASE)) then o.bar:SetValue(xp) end
 		local c = rest > 0 and XP_BLUE or XP_PURPLE
@@ -2154,6 +2165,17 @@ do
 		o.pctText:SetText(math.floor(xp / mx * 100) .. "%")
 	end
 	local function Tip(self)
+		local rp = Rep()
+		if rp then
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(rp.name, rp.r + (1 - rp.r) * 0.35, rp.g + (1 - rp.g) * 0.35, rp.b + (1 - rp.b) * 0.35)
+			GameTooltip:AddLine(string.format("%s  ·  %s / %s  (%d%%)", rp.label, Num(rp.cur), Num(rp.max),
+				math.floor(rp.cur / rp.max * 100)), 1, 1, 1)
+			if rp.cur < rp.max then GameTooltip:AddLine(string.format(L.UF_REP_NEED, Num(rp.max - rp.cur)), 0.85, 0.85, 0.85) end
+			GameTooltip:AddLine(L.UF_REP_HOW, 0.6, 0.6, 0.6, true)
+			GameTooltip:Show()
+			return
+		end
 		local xp, mx, rest = XpNums()
 		if not xp then return end
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -2192,13 +2214,15 @@ do
 		end)
 	end
 	XpGlobe = function()
+		-- no nível máximo sem reputação marcada: sem globo, a esfera do Modelo fica
+		if NS.Orbs and NS.Orbs.SplitCenterKeep then pcall(NS.Orbs.SplitCenterKeep, Capped() and not Rep()) end
 		local hole
 		-- só a Esfera dividida dá o lugar (MeHole); com "Manter" a esfera dela não some
 		if NS.db and Style() ~= "game" and HoleMode() ~= "keep" and NS.Orbs and NS.Orbs.MeHole and K() then
 			local ok, h = pcall(NS.Orbs.MeHole)
 			if ok then hole = h end
 		end
-		if hole and Capped() then hole = nil end
+		if hole and Capped() and not Rep() then hole = nil end
 		if NS.Orbs and NS.Orbs.HideSplitXP then pcall(NS.Orbs.HideSplitXP, hole ~= nil) end
 		if not hole then
 			if xpG then
@@ -2226,6 +2250,22 @@ do
 		end
 		xpG:Show()
 		Paint()
+	end
+	-- reputação marcada / desmarcada, subiu de nível: decide de novo (globo ou esfera);
+	-- junta os avisos seguidos num só
+	do
+		local w = CreateFrame("Frame")
+		local queued = false
+		for _, e in ipairs({ "UPDATE_FACTION", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED" }) do pcall(w.RegisterEvent, w, e) end
+		w:SetScript("OnEvent", function()
+			if queued or not NS.db then return end
+			if not (C_Timer and C_Timer.After) then XpGlobe() return end
+			queued = true
+			C_Timer.After(0.3, function()
+				queued = false
+				if not Locked() then XpGlobe() end
+			end)
+		end)
 	end
 
 	-- "Do jogo": buffs em cima do quadro do jogo (embaixo se não couber), debuffs à

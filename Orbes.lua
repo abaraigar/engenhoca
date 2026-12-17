@@ -2266,10 +2266,13 @@ local function UnitPieces()
 	if ui.padBoss then Add(ui.padBoss.tgt, ui.padBoss.cast) end
 	return t
 end
+-- (splitKeep: a esfera do meio da Esfera dividida não some; ver OB.SplitCenterKeep)
+local splitKeep, muteOn = false, false
 function OB.MuteUnits(on)
 	if Locked() then return false end
+	muteOn = on and true or false
 	for _, f in ipairs(UnitPieces()) do
-		if on then
+		if on and not (splitKeep and ui.split and f == ui.split.center) then
 			if not f.ufMuted then
 				f.ufMuted = true
 				f.ufMouse = f.IsMouseEnabled and f:IsMouseEnabled() or false
@@ -2298,6 +2301,55 @@ end
 function OB.MeHole()
 	local f = ui.split and ui.split.center
 	if f and f.ufMuted and f:IsVisible() then return f end
+end
+-- no nível máximo (ou XP desligado): o globo e as barras de XP mostram a reputação
+-- que você marcou para acompanhar ("Mostrar como barra de experiência")
+function OB.AtMaxLevel()
+	local ok, off = pcall(function() return IsXPUserDisabled and IsXPUserDisabled() end)
+	if ok and off == true then return true end
+	local okA, top = pcall(function() return GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion() end)
+	local okB, lv = pcall(UnitLevel, "player")
+	return okA and okB and type(top) == "number" and type(lv) == "number" and not IsSecret(top) and not IsSecret(lv)
+		and top > 0 and lv >= top or false
+end
+do
+	-- (cores das reputações como no jogo: hostil vermelho, neutro amarelo, amigável+ verde)
+	local REP_COL = { { 0.8, 0.3, 0.22 }, { 0.8, 0.3, 0.22 }, { 0.75, 0.27, 0 }, { 0.9, 0.7, 0 },
+		{ 0, 0.6, 0.1 }, { 0, 0.6, 0.1 }, { 0, 0.6, 0.1 }, { 0, 0.6, 0.1 } }
+	local function N(v) return type(v) == "number" and not IsSecret(v) end
+	-- { name, label, cur, max, r, g, b } ou nil (nenhuma marcada)
+	function OB.WatchedRep()
+		local name, st, lo, hi, val
+		if C_Reputation and C_Reputation.GetWatchedFactionData then
+			local ok, d = pcall(C_Reputation.GetWatchedFactionData)
+			if ok and type(d) == "table" and d.name then
+				name, st, lo, hi, val = d.name, d.reaction, d.currentReactionThreshold, d.nextReactionThreshold, d.currentStanding
+			end
+		end
+		if not name and GetWatchedFactionInfo then
+			local ok, n, a, b, c, v = pcall(GetWatchedFactionInfo)
+			if ok and n then name, st, lo, hi, val = n, a, b, c, v end
+		end
+		if type(name) ~= "string" or IsSecret(name) or name == "" then return nil end
+		if not (N(st) and N(lo) and N(hi) and N(val)) then return nil end
+		local span = hi - lo
+		local cur = val - lo
+		if span <= 0 then span, cur = 1, 1 end
+		cur = math.max(0, math.min(span, cur))
+		local label = rawget(_G, "FACTION_STANDING_LABEL" .. st) or ""
+		local c = REP_COL[st] or REP_COL[4]
+		local fc = rawget(_G, "FACTION_BAR_COLORS")
+		if type(fc) == "table" and type(fc[st]) == "table" and fc[st].r then c = { fc[st].r, fc[st].g, fc[st].b } end
+		return { name = name, label = label, cur = cur, max = span, r = c[1], g = c[2], b = c[3] }
+	end
+end
+-- no nível máximo sem reputação marcada o globo de XP sai: a sua esfera do Modelo
+-- Esfera dividida volta para o lugar (sem buraco)
+function OB.SplitCenterKeep(keep)
+	keep = keep and true or false
+	if splitKeep == keep or Locked() then return end
+	splitKeep = keep
+	OB.MuteUnits(muteOn)
 end
 -- o globo de XP está no lugar da esfera: a barra de XP do painel sai (é a mesma coisa)
 function OB.HideSplitXP(hide)
@@ -3207,7 +3259,20 @@ local function UpdateXPAndInfo()
 		local okR, r = pcall(GetXPExhaustion)
 		if okR and type(r) == "number" and not IsSecret(r) and r > 0 then rest = r / mx end
 	end
-	for _, b in pairs(XPBars()) do PaintXP(b, frac, rest) end
+	-- no nível máximo: a reputação marcada (na cor dela); sem nenhuma, as barras somem
+	local rp = OB.AtMaxLevel() and (OB.WatchedRep() or false) or nil
+	for _, b in pairs(XPBars()) do
+		if rp == nil then
+			b:SetAlpha(1)
+			PaintXP(b, frac, rest)
+		elseif rp then
+			b:SetAlpha(1)
+			PaintXP(b, rp.cur / rp.max, 0)
+			b:SetStatusBarColor(rp.r, rp.g, rp.b)
+		else
+			b:SetAlpha(0)
+		end
+	end
 
 	-- Nome completo (compatível com sobrenome do Forever!) / Nível / Ouro / Bolsas / Durabilidade
 	local pname = UnitFullNameSafe("player")
@@ -3906,7 +3971,7 @@ do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 		"UPDATE_SHAPESHIFT_FORM", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_TARGET_CHANGED",
-		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "UPDATE_EXHAUSTION",
+		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "UPDATE_EXHAUSTION", "UPDATE_FACTION",
 		"UPDATE_INVENTORY_DURABILITY", "LFG_COMPLETION_REWARD", "SCENARIO_COMPLETED",
 		"SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "BOSS_KILL", "GAME_PAD_ACTIVE_CHANGED", "CVAR_UPDATE" }) do
 		pcall(ev.RegisterEvent, ev, e)
@@ -3999,7 +4064,7 @@ do
 			return
 		end
 		if event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_MONEY" or event == "UPDATE_EXHAUSTION"
-			or event == "BAG_UPDATE_DELAYED" or event == "UPDATE_INVENTORY_DURABILITY" then
+			or event == "UPDATE_FACTION" or event == "BAG_UPDATE_DELAYED" or event == "UPDATE_INVENTORY_DURABILITY" then
 			UpdateXPAndInfo()
 			return
 		end
