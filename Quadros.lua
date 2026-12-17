@@ -912,8 +912,14 @@ do
 		c = { at = GetTime(), name = EnchName(slot) }
 		local learned = NS.db and type(NS.db.imbues) == "table" and NS.db.imbues or {}
 		if enchID then
+			-- (várias magias podem ter sido anotadas com o mesmo encantamento: vale a que
+			-- é de encantar arma e, entre elas, a de número maior = a patente mais alta)
+			local CDm = NS.Cooldowns
 			for sp, e in pairs(learned) do
-				if e == enchID then c.spell = sp break end
+				if e == enchID and type(sp) == "number" and (not (CDm and CDm.ImbueName) or CDm.ImbueName(sp))
+					and (not c.spell or sp > c.spell) then
+					c.spell = sp
+				end
 			end
 		end
 		if not c.spell and c.name then

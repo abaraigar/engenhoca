@@ -1457,7 +1457,10 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 		if straight < ROAD_MIN or straight > REACH_MAX then return nil end
 		local g = RoadGraph(a.c)
 		if not g then return nil end
-		if cacheN > 120 then T._ResetWalls() end
+		-- (os pontos guardados são fixos: mestres de voo, portos, destinos; o seu ponto de
+		-- partida, que mudava sempre, não entra. Limite alto: com 120 a memória era apagada
+		-- no meio de cada cálculo e a seta recalculava tudo a cada 12 s, engasgando)
+		if cacheN > 2000 then T._ResetWalls() end
 		local ra = Reach(g, a)
 		if next(ra) == nil then return nil end
 		local best
@@ -1835,11 +1838,19 @@ function T.QuestGuide(pc, px, py, gc, gx, gy, label)
 		local left = BoatLeft(cur)
 		return { flying = true, text = (left and string.format(L("ARROW_ASHORE"), Clock(left)) or L("ARROW_BOAT")) }
 	end
-	local fresh = qg.gc == gc and qg.pc == pc and Dist(qg.gx, qg.gy, gx, gy) < 150
-		and Dist(qg.lx, qg.ly, px, py) < 200 and not qg.flew and now - qg.at < QG_EVERY
+	local same = qg.gc == gc and qg.pc == pc and Dist(qg.gx, qg.gy, gx, gy) < 150
+		and Dist(qg.lx, qg.ly, px, py) < 200 and not qg.flew
+	local fresh = same and now - qg.at < QG_EVERY
+	-- (passou o tempo, mas você quase não saiu do lugar desde o último cálculo: a rota é a
+	-- mesma. Antes recalculava a cada 12 s mesmo parado, e cada cálculo custa um engasgo)
+	if same and not fresh and qg.at > 0 and qg.px0 and Dist(qg.px0, qg.py0, px, py) < 40 then
+		qg.at = now
+		fresh = true
+	end
 	if not fresh then
 		local okP, legs = pcall(Plan, { c = pc, x = px, y = py }, { c = gc, x = gx, y = gy, label = label })
-		qg = { gc = gc, gx = gx, gy = gy, pc = pc, at = now, seen = now, legs = okP and legs or nil, i = 1 }
+		qg = { gc = gc, gx = gx, gy = gy, pc = pc, at = now, seen = now, legs = okP and legs or nil, i = 1,
+			px0 = px, py0 = py }
 	end
 	qg.lx, qg.ly = px, py
 	local legs = qg.legs

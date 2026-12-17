@@ -456,3 +456,91 @@ NS.Slash = NS.Slash or {}
 NS.Slash.guia = function() G.Open() end
 NS.Slash.guide = NS.Slash.guia
 NS.Slash["guía"] = NS.Slash.guia
+
+------------------------------------------------------------------------
+-- /engenhoca desempenho: quem está pesando (o medidor de addons do próprio jogo)
+-- /engenhoca desempenho medir: cronometra as funções da Engenhoca por uns minutos
+-- e mostra as mais lentas (para achar engasgos que vêm de tempos em tempos)
+------------------------------------------------------------------------
+do
+	local P = { on = false, stat = {}, since = 0 }
+	NS.Perf = P
+	local function Metric(name, key)
+		local AP, E = C_AddOnProfiler, Enum and Enum.AddOnProfilerMetric
+		if not (AP and AP.GetAddOnMetric and E and E[key]) then return nil end
+		local ok, v = pcall(AP.GetAddOnMetric, name, E[key])
+		return ok and type(v) == "number" and v or nil
+	end
+	local function Report()
+		NS.Print("desempenho dos addons (medidor do jogo, desde que o jogo abriu):")
+		if not (C_AddOnProfiler and C_AddOnProfiler.GetAddOnMetric) then
+			print("   este jogo não tem o medidor de addons")
+		else
+			local rows = {}
+			local n = (C_AddOns and C_AddOns.GetNumAddOns and C_AddOns.GetNumAddOns()) or 0
+			for i = 1, n do
+				local okI, name = pcall(C_AddOns.GetAddOnInfo, i)
+				local loaded = okI and name and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(name)
+				if loaded then
+					local peak = Metric(name, "PeakTime") or 0
+					rows[#rows + 1] = { name = name, peak = peak, o50 = Metric(name, "CountTimeOver50Ms") or 0,
+						o10 = Metric(name, "CountTimeOver10Ms") or 0, avg = Metric(name, "RecentAverageTime") or 0 }
+				end
+			end
+			table.sort(rows, function(a, b)
+				if a.o50 ~= b.o50 then return a.o50 > b.o50 end
+				return a.peak > b.peak
+			end)
+			for i = 1, math.min(8, #rows) do
+				local r = rows[i]
+				print(string.format("   %d. %s: travou >50ms %d vezes, >10ms %d | pior %.0f ms | média agora %.2f ms",
+					i, r.name, r.o50, r.o10, r.peak, r.avg))
+			end
+		end
+		if next(P.stat) then
+			local list = {}
+			for name, s in pairs(P.stat) do list[#list + 1] = { name = name, s = s } end
+			table.sort(list, function(a, b) return a.s.max > b.s.max end)
+			print(string.format("   Engenhoca, funções mais lentas (medindo há %ds):", math.floor(GetTime() - P.since)))
+			for i = 1, math.min(10, #list) do
+				local e = list[i]
+				print(string.format("      %s: pior %.1f ms | %d vezes, %d acima de 10 ms | total %.0f ms",
+					e.name, e.s.max, e.s.n, e.s.slow, e.s.total))
+			end
+		elseif not P.on then
+			print("   para achar a parte da Engenhoca: /engenhoca desempenho medir (e jogue uns minutos)")
+		end
+	end
+	local function Finish(name, t0, ...)
+		local dt = debugprofilestop() - t0
+		local s = P.stat[name]
+		if not s then s = { max = 0, n = 0, slow = 0, total = 0 } P.stat[name] = s end
+		s.n = s.n + 1
+		s.total = s.total + dt
+		if dt > s.max then s.max = dt end
+		if dt > 10 then s.slow = s.slow + 1 end
+		return ...
+	end
+	local SKIP = { L = true, UI = true, C = true, db = true, DEFAULTS = true, Slash = true, Perf = true, LangBig = true }
+	local function Measure()
+		if P.on then NS.Print("já está medindo; /engenhoca desempenho mostra o resultado") return end
+		if not debugprofilestop then NS.Print("este jogo não deixa cronometrar") return end
+		P.on, P.since = true, GetTime()
+		local n = 0
+		for mname, mod in pairs(NS) do
+			if type(mname) == "string" and type(mod) == "table" and not SKIP[mname] and mod ~= NS then
+				for fname, fn in pairs(mod) do
+					if type(fname) == "string" and type(fn) == "function" then
+						local label = mname .. "." .. fname
+						mod[fname] = function(...) return Finish(label, debugprofilestop(), fn(...)) end
+						n = n + 1
+					end
+				end
+			end
+		end
+		NS.Print(string.format("medindo %d funções. Jogue alguns minutos onde engasga e digite /engenhoca desempenho (um /reload para de medir)", n))
+	end
+	NS.Slash = NS.Slash or {}
+	NS.Slash.desempenho = Report
+	NS.Slash["desempenho medir"] = Measure
+end

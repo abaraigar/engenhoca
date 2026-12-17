@@ -117,6 +117,12 @@ local function QuestieUnit(unit)
 	if not okG or type(guid) ~= "string" or IsSecret(guid) then return nil end
 	local kind, _, _, _, _, npc = strsplit("-", guid)
 	if not (npc and (kind == "Creature" or kind == "Vehicle")) then return nil end
+	-- (NPC amigo: o Questie só ajuda com monstro de matar/coletar; num acampamento são
+	-- dezenas de NPCs entrando na tela de uma vez)
+	if UnitCanAttack then
+		local okA, atk = pcall(UnitCanAttack, "player", unit)
+		if okA and not IsSecret(atk) and atk == false then return nil end
+	end
 	local now = GetTime()
 	local c = qtCache[npc]
 	if c and now - c.at < 3 then return c.q, c.prog, c.item end
@@ -1424,16 +1430,11 @@ end
 ev:SetScript("OnEvent", function(_, event, unit)
 	if not NS.db then return end
 	if event == "NAME_PLATE_UNIT_ADDED" then
-		local plate = PlateFor(unit)
-		if not plate then return end
-		UpdatePlate(plate, unit)
-		-- a placa da Engenhoca pode nascer logo depois deste aviso: ajeita o lugar
-		if C_Timer and C_Timer.After then
-			C_Timer.After(0, function()
-				local q = icons[plate]
-				if q and q:IsShown() then pcall(Anchor, q, plate) end
-			end)
-		end
+		-- (chegando num acampamento entram dezenas de placas no mesmo instante: cada uma lê
+		-- a dica do NPC; agora vão para uma fila, 3 por quadro, sem engasgar)
+		if type(unit) ~= "string" or IsSecret(unit) then return end
+		Q.plateQ[#Q.plateQ + 1] = unit
+		Q.plateRun:Show()
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
 		local plate = PlateFor(unit)
 		local q = plate and icons[plate]
@@ -1450,6 +1451,28 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		RequestAll()
 		Q.ApplyArrow("log")
 	end
+end)
+
+-- a fila das placas novas (ver NAME_PLATE_UNIT_ADDED)
+Q.plateQ = {}
+Q.plateRun = CreateFrame("Frame")
+Q.plateRun:Hide()
+Q.plateRun:SetScript("OnUpdate", function(self)
+	local qd = Q.plateQ
+	for _ = 1, 3 do
+		local unit = table.remove(qd, 1)
+		if not unit then self:Hide() return end
+		local plate = PlateFor(unit)
+		-- (a placa pode já ter saído ou mudado de dono: confere de novo)
+		local pu = plate and PlateUnit(plate)
+		if plate and (pu == nil or pu == unit) then
+			UpdatePlate(plate, unit)
+			-- a placa da Engenhoca pode nascer logo depois do aviso: ajeita o lugar
+			local q = icons[plate]
+			if q and q:IsShown() then pcall(Anchor, q, plate) end
+		end
+	end
+	if #qd == 0 then self:Hide() end
 end)
 
 -- "A mais perto": confere de tempos em tempos

@@ -1534,6 +1534,16 @@ end
 local IMBUES = { 8017, 8024, 8033, 8232 } -- Arma de Rocha, de Labaredas, de Gelo, Fúria-do-vento
 NS.DEFAULTS.imbues = {} -- magia que encanta a arma -> número do encantamento (aprendido ao lançar)
 local function Learned() return NS.db and type(NS.db.imbues) == "table" and NS.db.imbues or {} end
+-- pelo nome: é uma magia de encantar arma? (não olha o aprendido)
+function CD.ImbueName(id)
+	local n = SpellName(id)
+	if not n then return false end
+	for _, x in ipairs(IMBUES) do
+		if x == id or SpellName(x) == n then return true end
+	end
+	local _, cls = UnitClass("player")
+	return cls == "SHAMAN" and (n:find("^Arma ") or n:find(" Weapon$") or n:find("^Weapon ")) and true or false
+end
 local function IsImbue(id)
 	if Learned()[id] then return true end
 	local n = SpellName(id)
@@ -1586,12 +1596,27 @@ do
 			local hit
 			if Fresh(now.mhOn, now.mh, now.mhLeft, was and was.mhOn, was and was.mh, was and was.mhLeft) then hit = now.mh or true
 			elseif Fresh(now.ohOn, now.oh, now.ohLeft, was and was.ohOn, was and was.oh, was and was.ohLeft) then hit = now.oh or true end
-			if hit then
+			-- (só magia de encantar arma: antes qualquer magia lançada na hora em que o
+			-- encantamento renovava era anotada, e o ícone da arma saía errado)
+			if hit and CD.ImbueName(spellID) then
 				NS.db.imbues = type(NS.db.imbues) == "table" and NS.db.imbues or {}
 				NS.db.imbues[spellID] = hit
 			end
 		end
 		if C_Timer and C_Timer.After then C_Timer.After(0.5, Check) else Check() end
+	end)
+	-- limpa o que foi anotado errado antes (magias que não encantam arma)
+	local clean = CreateFrame("Frame")
+	clean:RegisterEvent("PLAYER_LOGIN")
+	clean:SetScript("OnEvent", function()
+		local function Run()
+			local t = NS.db and NS.db.imbues
+			if type(t) ~= "table" then return end
+			for sp in pairs(t) do
+				if type(sp) ~= "number" or (SpellName(sp) and not CD.ImbueName(sp)) then t[sp] = nil end
+			end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(3, function() pcall(Run) end) else pcall(Run) end
 	end)
 end
 
@@ -1932,7 +1957,14 @@ function CD.HasBuff(id)
 	if name and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
 		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, "HELPFUL")
 		if ok and a ~= nil then
-			if unit == "player" then RecordRemindAura(name, a) end
+			if unit == "player" then
+				RecordRemindAura(name, a)
+				-- guarda o número do buff que você tem de verdade (a patente certa): é ele que
+				-- o quadro do jogo acompanha na luta (antes dependia só da lista dos últimos buffs)
+				local rem = Reminders()
+				local okS, sid = pcall(function() return a.spellId end)
+				if rem[id] and okS and type(sid) == "number" and not IsSecret(sid) and rem[id] ~= sid then rem[id] = sid end
+			end
 			return true, unit, true
 		end
 		if not ok then
@@ -2125,7 +2157,22 @@ local function AddSeen(list, id, name, icon)
 		if s.id == id then return false end
 	end
 	table.insert(list, 1, { id = id, name = name, icon = icon })
-	while #list > 18 do table.remove(list) end
+	-- (cheia: sai o mais antigo que não é de um lembrete seu; o Escudo de Raios saía da
+	-- lista depois de muitos buffs diferentes e o lembrete perdia o quadro do jogo)
+	if #list > 18 then
+		local keep = {}
+		for rid in pairs(Reminders()) do
+			local rn = SpellName(rid)
+			if rn then keep[rn] = true end
+		end
+		while #list > 18 do
+			local drop = #list
+			for i = #list, 1, -1 do
+				if not keep[list[i].name] then drop = i break end
+			end
+			table.remove(list, drop)
+		end
+	end
 	return true
 end
 CD.AddSeen = AddSeen

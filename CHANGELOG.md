@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.34
+
+- Highlight bar: buff reminders now remember the real buff (the rank you actually have) and keep their buffs in the recent-buffs list, so the in-combat game frame never loses track of buffs like Lightning Shield.
+- Weapon enchant icon: fixed the wrong icon. The Engenhoca learns which spell gives each weapon enchant by watching your casts, and it was also recording unrelated spells cast while the enchant refreshed. Now it only learns weapon imbue spells, cleans the wrong entries at login and picks the right one (highest rank).
+- Quests: fixed a stutter when arriving at busy camps and towns. New nameplates are now checked for quest icons a few per frame instead of all at once, and friendly NPCs skip the Questie lookup (it only helps with kill and loot targets).
+- Quest arrow: fixed a stutter every ~12 seconds introduced in 1.0.33. The route memory limit was so low that it was cleared in the middle of every recalculation, so all road distances were recomputed each time. The arrow also no longer recalculates its route every 12 seconds while you are standing still.
+- New `/engenhoca desempenho`: shows which addons are causing hitches (the game's own addon profiler). `/engenhoca desempenho medir` times the Engenhoca's functions for a few minutes and lists the slowest.
+
 ## 1.0.33
 
 - Performance and stability pass (no feature changes):
