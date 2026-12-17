@@ -1,5 +1,9 @@
 # Engenhoca
 
+## Next
+
+- Your frames: the names above the orbs (yours, target and focus) show the full name ("Tio Ed"), not only the first part.
+
 ## 1.0.25
 
 - HUD Layouts page: removed "Portrait" and "Target portrait" (they no longer did anything); the Split orb "Layout" and the Souls position now sit right under the layout choice; "Hide the bar's gryphons" sits under "Replace the classic bar", which it depends on.

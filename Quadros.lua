@@ -679,6 +679,9 @@ end
 -- nome do alvo com o nível na cor da dificuldade (e "+" para elite)
 local function PaintName(fs, unit)
 	local okN, name = pcall(UnitName, unit)
+	-- (no Forever o nome vem em duas partes, "Tio" e "Ed": junta as duas)
+	local okF, full = pcall(NS.FullName, unit)
+	if okF and type(full) == "string" and full ~= "" then okN, name = true, full end
 	local okL, lvl = pcall(UnitLevel, unit)
 	local lv = ""
 	local col = "|cffffd100"
@@ -1844,7 +1847,7 @@ local function UpdateInfo(unit)
 					w.name:SetPoint("BOTTOM", w.nameOpt.piece, "TOP", 0, y)
 					PaintName(w.name, "player")
 				end
-			elseif unit == "player" then SafeText(w.name, UnitName("player") or "") else PaintName(w.name, unit) end
+			elseif unit == "player" then SafeText(w.name, (NS.FullName and NS.FullName("player")) or UnitName("player") or "") else PaintName(w.name, unit) end
 		end
 		if w.ring then
 			if unit == "player" then
