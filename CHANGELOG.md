@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.37
+
+- Center column: with the Highlight bar in the middle of the screen, the Engenhoca cast bar, the swing timer and the Rotation now stack right above it (bar -> cast -> swing -> rotation) instead of overlapping. Dragging the cast bar or the Rotation to another place keeps your spot.
+- Interrupt alert: new "Range" option. "Only in range" (default) shows the alert and plays the sound only when your interrupt (or stun) reaches the caster; if you get in range mid-cast it shows then. "Always" keeps the old behavior, handy to call an interrupt from a teammate.
+
 ## 1.0.36
 
 - Rotation: fixed squares that sometimes turned invisible or black. In combat, an ability whose cooldown the game hides is now shown or hidden by asking the game how much cooldown is left (more than the global cooldown = hidden), instead of freezing the last state during the global cooldown, which could keep a ready ability invisible while you kept casting. Each square now hides as a whole layer, so the black background never stays without the icon.

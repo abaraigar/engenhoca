@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.36"
+	or "1.0.37"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -1635,17 +1635,46 @@ local function CastScale() return math.max(0.6, math.min(2.5, tonumber(db.barSca
 
 local origGameCastPts
 local gameCastHooked = false
+local function ColumnBase()
+	if db.castFree then return nil end
+	local CD = NS.Cooldowns
+	return CD and CD.ColumnBase and CD.ColumnBase() or nil
+end
 local function PlaceCastHold()
 	if not myHold then return end
 	local ox, oy
 	if NS.Orbs and NS.Orbs.CastDockPos then ox, oy = NS.Orbs.CastDockPos() end
 	myHold:ClearAllPoints()
-	if ox and oy then
+	-- coluna do meio: logo acima da Barra de destaque (sem cair em cima dela)
+	local base = ColumnBase()
+	if base then
+		myHold:SetPoint("BOTTOM", base, "TOP", 0, 8)
+	elseif ox and oy then
 		myHold:SetPoint("BOTTOM", UIParent, "BOTTOM", ox, oy)
 	else
 		local p = db.castPos or CAST_POS
 		myHold:SetPoint("CENTER", UIParent, "CENTER", tonumber(p.x) or CAST_POS.x, tonumber(p.y) or CAST_POS.y)
 	end
+end
+
+-- Coluna do meio, de baixo para cima: Barra de destaque -> barra de
+-- lançamento -> auto-ataque -> Rotação. Só a barra de lançamento da
+-- Engenhoca entra (a do jogo não pode ser movida em combate).
+-- NS.ColumnTop: o topo da coluna, onde a Rotação se apoia (nil = sem coluna)
+function NS.ColumnTop()
+	if not (myHold and db and db.castbar == "tio" and ColumnBase()) then return nil end
+	if swing and db.swing then
+		local ok, _, rel = pcall(swing.GetPoint, swing, 1)
+		if ok and rel == myHold then return swing end
+	end
+	return myHold
+end
+function NS.PlaceColumn()
+	if not db then return end
+	pcall(PlaceCastHold)
+	if swing and PlaceSwing then pcall(PlaceSwing) end
+	local R = NS.Rotation
+	if R and R.Place then pcall(R.Place) end
 end
 
 function NS.PlaceCastAbove(ox, oy)
@@ -1687,6 +1716,8 @@ function NS.PlaceCastAbove(ox, oy)
 		end
 	end
 	if swing and PlaceSwing then PlaceSwing() end
+	local R = NS.Rotation
+	if R and R.Place then pcall(R.Place) end
 end
 
 -- tamanho: 260 x 22 vezes o "Tamanho" das barras de combate
@@ -4755,11 +4786,13 @@ Movers.Register({
 	end,
 	set = function(x, y)
 		Movers.Release("cast", "CastDockPos")
+		db.castFree = true
 		db.castPos = { x = x, y = y }
 		PlaceCastHold()
 		if swing then PlaceSwing() end
 	end,
 	reset = function()
+		db.castFree = nil
 		if Movers.Unrelease("cast") then
 			PlaceCastHold()
 			if swing then PlaceSwing() end

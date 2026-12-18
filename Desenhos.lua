@@ -836,10 +836,11 @@ NS.DEFAULTS.cut = {
 	where = "enemy", -- "enemy" (em cima do inimigo, na placa dele) | "screen" (lugar fixo, móvel)
 	sound = true,      -- (antigo: liga/desliga)
 	soundWhen = nil,   -- "ready" (só com a habilidade pronta) | "always" | "off"; nil = vem do antigo
+	range = "range",   -- "range" (só com o inimigo ao alcance da sua habilidade) | "always"
 	-- cutSpell / stunSpell: a habilidade que você escolheu para cada caso (nil = a primeira que
 	-- você conhece; 0 = não avisa nesse caso). "mode" é o antigo (só vale enquanto não escolheu)
 }
-local CUT_KEYS = { "on", "mode", "where", "sound", "soundWhen", "pos", "cutSpell", "stunSpell" }
+local CUT_KEYS = { "on", "mode", "where", "sound", "soundWhen", "pos", "cutSpell", "stunSpell", "range" }
 local function D() return CD.SpecTable and CD.SpecTable(NS.db.cut, CUT_KEYS) or NS.db.cut end
 local function IsSecret(v) return issecretvalue and issecretvalue(v) or false end
 
@@ -1062,6 +1063,7 @@ local function Alert()
 		acc = 0
 		if self.cutID then ReadyAlpha(self.cut.ready, self.cutID) end
 		if self.stunID then ReadyAlpha(self.stun.ready, self.stunID) end
+		if NS.Cut.RangePaint then NS.Cut.RangePaint(self) end
 	end)
 	return alert
 end
@@ -1113,7 +1115,6 @@ local function Anchor(a, unit)
 end
 Cut.Anchor = Anchor
 
-local lastSound = 0
 -- escolha do som (o antigo era só liga/desliga)
 function Cut.SoundWhen()
 	local d = D()
@@ -1177,6 +1178,53 @@ function Cut.ReadyPlain(id)
 	local now = GetTime and GetTime() or 0
 	return now - last >= cd - 0.1
 end
+-- a sua habilidade alcança quem está lançando? true / false / nil (não dá para saber)
+function Cut.InRange(id, unit)
+	if not (id and unit) then return nil end
+	local R = NS.Rotation
+	if unit == "target" and R and R.InRange then
+		local ok, v = pcall(R.InRange, id)
+		if ok and v ~= nil then return v end
+	end
+	if not (C_Spell and C_Spell.IsSpellInRange) then return nil end
+	local ok, v = pcall(C_Spell.IsSpellInRange, id, unit)
+	if ok and v ~= nil and not IsSecret(v) then
+		if type(v) == "number" then return v == 1 end
+		return v and true or false
+	end
+	return nil
+end
+-- "Só no alcance": falso só quando o jogo diz que NENHUMA das suas habilidades
+-- do aviso alcança (sem resposta = avisa, é melhor sobrar do que faltar)
+function Cut.Reach(a)
+	if (D().range or "range") ~= "range" then return true end
+	local any, known = false, false
+	for _, id in ipairs({ a.cutID or false, a.stunID or false }) do
+		if id then
+			local r = Cut.InRange(id, a.unit)
+			if r == nil then return true end
+			known = true
+			if r then any = true end
+		end
+	end
+	return any or not known
+end
+-- some/aparece conforme o alcance; ao entrar no alcance no meio do
+-- lançamento, toca o som que ficou guardado
+function Cut.RangePaint(a)
+	local ok = Cut.Reach(a)
+	a:SetAlpha(ok and 1 or 0)
+	if ok and a.soundPending then
+		a.soundPending = nil
+		local now = GetTime and GetTime() or 0
+		if now - Cut.lastSound > 1 then
+			Cut.lastSound = now
+			pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master")
+		end
+	end
+end
+Cut.lastSound = 0
+
 local function Update(started)
 	if not NS.db then return end
 	local d = D()
@@ -1187,10 +1235,11 @@ local function Update(started)
 		if name == nil then name, ni, unit = CastOf("focus") end
 	end
 	if name == nil then
-		if alert then alert:Hide() end
+		if alert then alert.soundPending = nil alert:Hide() end
 		return
 	end
 	local a = Alert()
+	a.unit = unit
 	a.cutID = (mode == "cut" or mode == "both") and mine.cut or nil
 	-- atordoar: nas que não dá para cortar; se a classe não corta, em todas
 	a.stunID = (mode == "stun" or mode == "both") and mine.stun or nil
@@ -1214,6 +1263,9 @@ local function Update(started)
 	end
 	Anchor(a, unit)
 	a:Show()
+	local reach = Cut.Reach(a)
+	a:SetAlpha(reach and 1 or 0)
+	if started then a.soundPending = nil end
 	-- som no começo do lançamento (quando dá para saber que vai aparecer algo)
 	local sw = Cut.SoundWhen()
 	if started and sw ~= "off" then
@@ -1234,8 +1286,11 @@ local function Update(started)
 			else id = a.stunID end
 			if id and Cut.ReadyPlain(id) == false then some = false end
 		end
-		if some and now - lastSound > 1 then
-			lastSound = now
+		-- longe: guarda o som para quando você chegar ao alcance (no mesmo lançamento)
+		if some and not reach then
+			a.soundPending = true
+		elseif some and now - Cut.lastSound > 1 then
+			Cut.lastSound = now
 			pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master")
 		end
 	end
@@ -1377,7 +1432,7 @@ NS.AddPage({
 			Update(false)
 			NS.Refresh()
 		end)
-		local card = NS.CardAt(body, L.SEC_CUT, 0, 200)
+		local card = NS.CardAt(body, L.SEC_CUT, 0, 234)
 		-- uma linha para cada caso, com a habilidade que você escolhe:
 		-- "Interromper com" (magias que dá para cortar) e "Atordoar com" (as que não dá)
 		local X = 130
@@ -1460,6 +1515,16 @@ NS.AddPage({
 				function() return D().where or "enemy" end,
 				function(v)
 					D().where = v
+					Update(false)
+					NS.Refresh()
+				end)
+			-- alcance: só avisa com o inimigo ao alcance da sua habilidade, ou sempre
+			local rl = UI.TipLabel(card, L.CUT_RANGE, L.CUT_RANGE_TIP)
+			rl:SetPoint("TOPLEFT", 14, y - 110)
+			UI.Chips(card, X, y - 102, 150, { { "range", L.CUT_RANGE_IN }, { "always", L.CUT_RANGE_ALL } },
+				function() return D().range or "range" end,
+				function(v)
+					D().range = v
 					Update(false)
 					NS.Refresh()
 				end)

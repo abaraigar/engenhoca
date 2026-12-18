@@ -1001,6 +1001,13 @@ local function Size() return math.max(28, math.min(96, tonumber(D().size) or 48)
 local function Place()
 	if not lane then return end
 	lane.f:ClearAllPoints()
+	-- coluna do meio: logo acima do auto-ataque / barra de lançamento, a não
+	-- ser que você tenha arrastado a Rotação para outro lugar
+	local top = (not D().free) and NS.ColumnTop and NS.ColumnTop()
+	if top then
+		lane.f:SetPoint("BOTTOM", top, "TOP", 0, 10)
+		return
+	end
 	lane.f:SetPoint("CENTER", UIParent, "CENTER", tonumber(D().x) or 0, tonumber(D().y) or -120)
 end
 R.Place = Place
@@ -1187,10 +1194,12 @@ if NS.Movers then
 		get = function() return tonumber(D().x) or 0, tonumber(D().y) or -120 end,
 		set = function(x, y)
 			D().x, D().y = x, y
+			D().free = true
 			Place()
 		end,
 		reset = function()
 			D().x, D().y = 0, -120
+			D().free = nil
 			Place()
 		end,
 	})

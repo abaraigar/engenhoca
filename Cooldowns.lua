@@ -3643,6 +3643,8 @@ function CD.LayoutBar()
 	pendingBar = false
 	local d = B()
 	if not d.enabled then
+		CD.colOK = false
+		if NS.PlaceColumn then pcall(NS.PlaceColumn) end
 		if hbar then
 			Visibility("hide")
 			mover:Hide()
@@ -3702,6 +3704,10 @@ function CD.LayoutBar()
 	else
 		hbar:SetPoint("CENTER", UIParent, "CENTER", d.x or 0, d.y or -190)
 	end
+	-- coluna do meio: com a Barra no centro da tela, a barra de lançamento, o
+	-- auto-ataque e a Rotação ficam empilhados logo acima dela (NS.PlaceColumn)
+	CD.colOK = (not (hx and hy)) and (not unlocked) and #list > 0
+	if NS.PlaceColumn then pcall(NS.PlaceColumn) end
 	if unlocked then
 		Visibility("show")
 	elseif #list == 0 then
@@ -3714,6 +3720,13 @@ function CD.LayoutBar()
 	mover:SetShown(unlocked)
 	Map()
 	if CD.CleanseLayout then pcall(CD.CleanseLayout) end
+end
+
+-- a Barra de destaque, quando está no centro da tela e com botões: a base
+-- da coluna do meio (lançamento, auto-ataque e Rotação acima dela)
+function CD.ColumnBase()
+	if CD.colOK and hbar then return hbar end
+	return nil
 end
 
 function CD.UnlockBar(v)
