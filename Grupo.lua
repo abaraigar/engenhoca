@@ -655,7 +655,7 @@ local MAX_MY_BUFFS, MY_BUFF_PX = 3, 15
 local PASSIVE_SELF_IDS = {
 	-- Escudo de Raios (patentes 1-9) e Escudo de Água (patentes 1-9)
 	[324] = true, [325] = true, [905] = true, [945] = true, [8134] = true, [10431] = true, [10432] = true, [25469] = true, [25472] = true,
-	[52127] = true, [52129] = true, [52131] = true, [52134] = true, [52136] = true, [52138] = true, [24398] = true, [33736] = true,
+	[52127] = true, [52129] = true, [52131] = true, [52134] = true, [52136] = true, [52138] = true, [24398] = true, [33736] = true, [408510] = true,
 	-- Buffs longos de 30 min / 1 h comuns (Fortitude, Intelecto, Marca do Indomado, Fogo Interior)
 	[1243] = true, [1244] = true, [1245] = true, [2791] = true, [10937] = true, [10938] = true, [21562] = true, [21564] = true,
 	[588] = true, [7128] = true, [602] = true, [1006] = true, [10951] = true, [10952] = true,

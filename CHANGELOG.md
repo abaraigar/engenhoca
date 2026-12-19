@@ -1,5 +1,12 @@
 # Engenhoca
 
+## 1.0.38
+
+- Remind buffs: Water Shield now shows up for shamans. In WoW Forever it is a Restoration talent with a different spell number than in other versions, so the Engenhoca never found it.
+- Remind buffs (all classes): any buff of yours that the Engenhoca has seen on you, from a spell you know, is now offered even when it is not on your bars, so buffs with WoW Forever spell numbers are no longer missed. Buffs from other players or your pet, forms and stances, mounts, tracking and passives are left out; your buffs shorter than 2 minutes go to the Combat group. A buff shows up after you have had it once out of combat.
+- Class bars: new *Action bars* card with "Don't add new spells to the bars automatically". Checked, the game no longer places spells on your bars by itself, also when you switch specialization (the game's own option, kept by the game).
+- Shaman: the totem list is no longer rebuilt every 30 seconds (two TBC totems don't exist in WoW Forever, so it never finished).
+
 ## 1.0.37
 
 - Center column: with the Highlight bar in the middle of the screen, the Engenhoca cast bar, the swing timer and the Rotation now stack right above it (bar -> cast -> swing -> rotation) instead of overlapping. Dragging the cast bar or the Rotation to another place keeps your spot.

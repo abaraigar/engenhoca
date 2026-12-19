@@ -1655,7 +1655,8 @@ end
 -- sem precisar apertar fora de combate antes.
 local KNOWN_BUFFS = {
 	WARRIOR = { 6673, 469, 1719, 12292, 18499, 2687, 12328, 20230, 871, 2565, 12975, 23920 },
-	SHAMAN = { 324, 52127, 974, 16166, 16188, 30823, 2825, 32182 },
+	-- Escudo de Água: 408510 é o do WoW Forever (talento de Restauração); 24398/52127 são de outras versões
+	SHAMAN = { 324, 408510, 24398, 52127, 974, 16166, 16188, 30823, 2825, 32182 },
 	MAGE = { 1459, 23028, 168, 7302, 6117, 30482, 1463, 11426, 12042, 12043, 12472, 11129, 604, 1008 },
 	PRIEST = { 1243, 21562, 588, 14752, 27681, 976, 27683, 17, 15286, 10060, 15473, 6346, 14751 },
 	DRUID = { 1126, 21849, 467, 16864, 22812, 5217, 5229, 17116, 22842, 29166, 50334, 52610 },
@@ -1695,7 +1696,10 @@ local function TotemNames()
 	-- (guarda mesmo se algum totem não existir neste jogo; antes refazia a cada pergunta.
 	-- Faltando nomes, tenta de novo depois de 30 s)
 	CD._totemPart, CD._totemTry = by, GetTime() + 30
-	if nCount == #SHAMAN_TOTEMS then CD._totemNames = by end
+	-- (completa, ou igual à tentativa anterior: os que faltam não existem neste jogo,
+	-- como os totens do TBC no WoW Forever; antes refazia a cada 30 s para sempre)
+	if nCount == #SHAMAN_TOTEMS or (nCount > 0 and nCount == CD._totemLast) then CD._totemNames = by end
+	CD._totemLast = nCount
 	return by
 end
 CD.TotemNames = TotemNames
@@ -1726,6 +1730,13 @@ local function KnownBuffNames()
 		if n then by[n] = sid end
 	end
 	return by
+end
+-- buff seu de menos de 2 min (em segundos) conta como de luta
+local SHORT_BUFF = 120
+local function SeenByName(n)
+	for _, s in ipairs(Seen()) do
+		if s.name == n then return s end
+	end
 end
 
 -- habilidades das suas barras que dá para lembrar: põem um buff em você
@@ -1797,7 +1808,50 @@ function CD.RemindGroupOf(id)
 	for _, sid in ipairs(COMBAT_BUFF_IDS) do
 		if SpellName(sid) == n then return "combat" end
 	end
+	-- fora das listas (ex.: versão do WoW Forever com outro número): buff seu curto
+	-- (menos de 2 min) é de luta. Os da lista da classe (selos, Palavra de Poder:
+	-- Escudo...) ficam onde sempre ficaram.
+	if not KnownBuffNames()[n] then
+		local s = SeenByName(n)
+		if s and type(s.d) == "number" and s.d > 0 and s.d < SHORT_BUFF then return "combat" end
+	end
 	return "buff"
+end
+
+-- formas, posturas, auras do paladino, furtividade: ficam na barra de posturas, não são lembrete
+local function FormNames()
+	local by = {}
+	local num = rawget(_G, "GetNumShapeshiftForms")
+	local info = rawget(_G, "GetShapeshiftFormInfo")
+	if not (num and info) then return by end
+	local ok, count = pcall(num)
+	if not ok or IsSecret(count) or type(count) ~= "number" then return by end
+	for i = 1, count do
+		local ok2, _, _, _, sid = pcall(info, i)
+		local n = ok2 and type(sid) == "number" and not IsSecret(sid) and SpellName(sid)
+		if n then by[n] = true end
+	end
+	return by
+end
+local function IsPassive(id)
+	for _, fn in pairs({ a = C_Spell and C_Spell.IsSpellPassive or nil, b = rawget(_G, "IsPassiveSpell") }) do
+		local ok, v = pcall(fn, id)
+		if ok and not IsSecret(v) and v == true then return true end
+	end
+	return false
+end
+local function IsMountSpell(id)
+	local MJ = C_MountJournal
+	if not (MJ and MJ.GetMountFromSpell) then return false end
+	local ok, v = pcall(MJ.GetMountFromSpell, id)
+	return ok and v ~= nil and not IsSecret(v)
+end
+-- subiu de patente: a marca guardada na patente antiga passa para a nova
+local function MoveMarkToRank(rem, id, n)
+	if rem[id] then return end
+	for k, v in pairs(rem) do
+		if k ~= id and SpellName(k) == n then rem[id] = v; rem[k] = nil break end
+	end
 end
 function CD.RemindCandidates()
 	local seenBy = {}
@@ -1842,13 +1896,27 @@ function CD.RemindCandidates()
 			local id = CD.BestRank(n, sid)
 			if id then
 				have[n] = true
-				-- subiu de patente: a marca guardada na patente antiga passa para a nova
-				if not rem[id] then
-					for k, v in pairs(rem) do
-						if k ~= id and SpellName(k) == n then rem[id] = v; rem[k] = nil break end
-					end
-				end
+				MoveMarkToRank(rem, id, n)
 				out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (g == "racial" and sid) or nil, group = g }
+			end
+		end
+	end
+	-- buffs seus que você já teve, de um feitiço que você conhece, mesmo sem estar nas
+	-- listas por número: no WoW Forever vários vêm com outro número (Escudo de Água é
+	-- o talento 408510), e assim vale para qualquer classe. Ficam de fora os de luta
+	-- (curtos), os lançados por outros, formas/posturas, montarias, rastreamentos e passivos.
+	local forms
+	for _, s in ipairs(Seen()) do
+		local n = s.name
+		local short = type(s.d) == "number" and s.d > 0 and s.d < SHORT_BUFF
+		if type(n) == "string" and not have[n] and s.mine ~= false and not short then
+			forms = forms or FormNames()
+			local id = not forms[n] and CD.BestRank(n, nil)
+			if id and not IsPassive(id) and not IsMountSpell(id) and not IsTotemSpell(id)
+				and not CD.IsRacial(id) and CD.TrackingOn(id) == nil and CD.RemindGroupOf(id) == "buff" then
+				have[n] = true
+				MoveMarkToRank(rem, id, n)
+				out[#out + 1] = { id = id, aura = s.id, group = "buff" }
 			end
 		end
 	end
@@ -2176,11 +2244,20 @@ local function AuraPaint(o)
 end
 
 -- guarda os buffs que você tem agora (para escolher na aba)
-local function AddSeen(list, id, name, icon)
+-- (d = duração em segundos, 0 = sem fim; mine = lançado por você: os dois servem para
+-- oferecer em "Lembrar buffs" os buffs seus que não estão nas listas por número)
+local function AddSeen(list, id, name, icon, d, mine)
 	for _, s in ipairs(list) do
-		if s.id == id then return false end
+		if s.id == id then
+			if (d ~= nil and s.d ~= d) or (mine ~= nil and s.mine ~= mine) then
+				if d ~= nil then s.d = d end
+				if mine ~= nil then s.mine = mine end
+				return true
+			end
+			return false
+		end
 	end
-	table.insert(list, 1, { id = id, name = name, icon = icon })
+	table.insert(list, 1, { id = id, name = name, icon = icon, d = d, mine = mine })
 	-- (cheia: sai o mais antigo que não é de um lembrete seu; o Escudo de Raios saía da
 	-- lista depois de muitos buffs diferentes e o lembrete perdia o quadro do jogo)
 	if #list > 18 then
@@ -2207,13 +2284,19 @@ function CD.RecordSeen()
 	for i = 1, 40 do
 		local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
 		if not ok or a == nil then break end
-		local okR, id, name, icon = pcall(function()
+		local okR, id, name, icon, d, mine = pcall(function()
 			if IsSecret(a.spellId) or IsSecret(a.name) then return nil end
-			return a.spellId, a.name, a.icon
+			local dur, src = a.duration, a.sourceUnit
+			if IsSecret(dur) or type(dur) ~= "number" then dur = nil end
+			local m
+			if not IsSecret(src) then
+				if src == "player" then m = true elseif type(src) == "string" then m = false end
+			end
+			return a.spellId, a.name, a.icon, dur, m
 		end)
 		if okR and type(id) == "number" and type(name) == "string" then
 			names[id] = name
-			if AddSeen(list, id, name, icon) then changed = true end
+			if AddSeen(list, id, name, icon, d, mine) then changed = true end
 		end
 	end
 	return changed

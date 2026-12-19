@@ -5641,6 +5641,15 @@ NS.AddPage({
 		hint:SetPoint("LEFT", open, "RIGHT", 12, 0)
 		hint:SetPoint("RIGHT", card, "RIGHT", -14, 0)
 		hint:SetJustifyH("LEFT")
+
+		-- o jogo põe sozinho nas barras cada feitiço que você aprende (também ao trocar de
+		-- especialização, com os talentos da outra): opção do próprio jogo, guardada por ele
+		local push = CardAt(body, L.CB_PUSH_SEC, -160, 78)
+		local ck = UI.Check(push, L.CB_PUSH, function() return GetCV("AutoPushSpellToActionBar") == "0" end, function(v)
+			SetCV("AutoPushSpellToActionBar", v and "0" or "1")
+		end, L.CB_PUSH_DESC)
+		ck:SetPoint("TOPLEFT", 14, -36)
+		ck:SetPoint("RIGHT", push, "RIGHT", -14, 0)
 	end,
 })
 
