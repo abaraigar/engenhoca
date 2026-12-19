@@ -28,6 +28,9 @@ local STRAIGHT = 1.35   -- reta -> caminho de verdade (estimativa)
 local FLY_SPEED = 30    -- jardas por segundo no voo
 local FLY_BENT = 1.25   -- a rota do voo nao e reta
 local FLY_EXTRA = 20    -- falar com o mestre de voo, decolar, pousar
+local FLY_AFK = 0.8     -- na hora de escolher, o tempo voando conta 80%: você não faz nada
+                        -- (sem isso a Revocação + caminhada + barco ganhava do voo direto
+                        -- Auberdine > Theramore por 1 min; o tempo mostrado segue o de verdade)
 local BOAT_WAIT = 90    -- espera media no porto
 local ARRIVE = 25       -- chegou ao destino final (jardas)
 local ARRIVE_NODE = 30  -- chegou ao mestre de voo ou ao porto
@@ -918,7 +921,7 @@ local function Plan(from, to, pen)
 		for v = 2, #nodes do
 			if v ~= u and not done[v] then
 				local b = nodes[v]
-				local cost, how, mode
+				local cost, how, mode, real
 				if a.c == b.c then
 					cost, how = WalkCost(a, b, speed)
 					mode = "walk"
@@ -932,21 +935,22 @@ local function Plan(from, to, pen)
 						local fly = Dist(a.x, a.y, b.x, b.y) * FLY_BENT / FLY_SPEED + FLY_EXTRA
 						local learned = FlightTimes()[tostring(a.id) .. "-" .. tostring(b.id)]
 						if type(learned) == "number" then fly = learned + FLY_EXTRA end
-						if fly < cost then cost, how, mode = fly, nil, "fly" end
+						local pick = (fly - FLY_EXTRA) * FLY_AFK + FLY_EXTRA
+						if pick < cost then cost, how, mode, real = pick, nil, "fly", fly end
 					end
 				end
 				if u == 1 and b.kind == "tele" then
-					local real = TELE_CAST + (b.wait or 0)
-					local tc = real + (b.tele.extra or 0)
-					if not cost or tc < cost then cost, how, mode, b.real = tc, nil, "tele", real end
+					local rt = TELE_CAST + (b.wait or 0)
+					local tc = rt + (b.tele.extra or 0)
+					if not cost or tc < cost then cost, how, mode, real = tc, nil, "tele", rt end
 				end
 				if a.pair == b then
 					local boat = (a.portal and 0 or BOAT_WAIT) + (a.secs or 60)
-					if not cost or boat < cost then cost, how, mode = boat, nil, a.portal and "portal" or "boat" end
+					if not cost or boat < cost then cost, how, mode, real = boat, nil, a.portal and "portal" or "boat", nil end
 				end
 				if cost and (not dist[v] or ud + cost < dist[v]) then
 					dist[v] = ud + cost
-					prev[v] = { u = u, mode = mode, how = how, secs = cost, real = mode == "tele" and b.real or nil }
+					prev[v] = { u = u, mode = mode, how = how, secs = cost, real = real }
 				end
 			end
 		end

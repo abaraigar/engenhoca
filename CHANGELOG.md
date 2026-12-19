@@ -1,5 +1,15 @@
 # Engenhoca
 
+## 1.0.39
+
+- Profession route: fixed the cost math that favored a recipe using lots of a material you already had (e.g. Barbaric Harness for 33 crafts). The route is now planned in one pass and what you own counts at its auction value, so it picks the truly cheaper recipes (e.g. Thick Armor Kit, then Nightscape pieces).
+- Profession route: the header shows real money: "cost ≈" (or "profit ≈") plus a line with what to buy, what you already have, recipes and what comes back selling the crafted items to a vendor. Steps that pay for themselves show in green with "+".
+- Item names: windows no longer show "item 4234"; they redraw once the game loads the name.
+- Mini guide (next to the profession window): materials title shows how much is still to buy for the current step, and each material shows its price and where it comes from.
+- Vendor items: when a vendor sells the item, its price is used unless the auction is clearly cheaper (under 80%). The tooltip shows both prices.
+- Auction house, Professions tab: choose "This step only" or "Up to target"; new "Search next" button walks the shopping list, with a small bar above the auction window while you shop; vendor items go to the end and the footer splits auction and vendor totals.
+- Travel: next to a flight master with a known flight toward the destination, the guide now prefers the flight instead of Astral Recall or Hearthstone plus a long walk and boat (time spent flying weighs less when choosing; the time shown is still the real one).
+
 ## 1.0.38
 
 - Remind buffs: Water Shield now shows up for shamans. In WoW Forever it is a Restoration talent with a different spell number than in other versions, so the Engenhoca never found it.
