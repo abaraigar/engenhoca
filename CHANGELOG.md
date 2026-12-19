@@ -1,5 +1,14 @@
 # Engenhoca
 
+## 1.0.40
+
+- Combat numbers: damage and healing from your totems and guardians now show (e.g. Magma, Searing and Fire Nova Totem, Healing Stream pulses). Before, only you and your pet counted.
+- Highlight bar: with party frames on, it stays in the center (below your character, above the totem row) instead of moving above the portrait; the cast bar stacks above it.
+- Healer-only party frames: no longer guess "not a healer" when the talent tree is not loaded yet right after login; retries and rechecks on spec change.
+- Damage meter panel: "You" is matched by the game's own flag (or your full name), so a party member with the same first name is no longer marked as you.
+- Bags: sections renamed to "To level your profession" and "Other trade goods", with a tooltip on each title explaining what goes there.
+- Chat translation: many new words and expressions (English and Spanish) from real chat; Portuguese messages are no longer detected as Spanish; fixed "do not" losing its subject, "using" and "não" before feminine words.
+
 ## 1.0.39
 
 - Profession route: fixed the cost math that favored a recipe using lots of a material you already had (e.g. Barbaric Harness for 33 crafts). The route is now planned in one pass and what you own counts at its auction value, so it picks the truly cheaper recipes (e.g. Thick Armor Kit, then Nightscape pieces).

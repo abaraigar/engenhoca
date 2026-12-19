@@ -1,0 +1,1 @@
+{ "private": true, "description": "Ferramentas do caderno do chat (fora do addon)", "dependencies": { "fengari": "0.1.4" } }

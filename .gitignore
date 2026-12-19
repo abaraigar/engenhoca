@@ -6,3 +6,8 @@
 Thumbs.db
 .DS_Store
 /.release/
+
+# ferramentas do caderno (npm install)
+node_modules/
+ferramentas/caderno/*.json
+!ferramentas/caderno/package.json

@@ -50,8 +50,8 @@ local SECTIONS = {
 	{ key = "gear", label = "BAG_S_GEAR" },
 	{ key = "cons", label = "BAG_S_CONS" },
 	{ key = "quest", label = "BAG_S_QUEST" },
-	{ key = "prof", label = "BAG_S_PROF" },
-	{ key = "trade", label = "BAG_S_TRADE" },
+	{ key = "prof", label = "BAG_S_PROF", tip = "BAG_S_PROF_TT" },
+	{ key = "trade", label = "BAG_S_TRADE", tip = "BAG_S_TRADE_TT" },
 	{ key = "reag", label = "BAG_S_REAG" },
 	{ key = "recipe", label = "BAG_S_RECIPE" },
 	{ key = "misc", label = "BAG_S_MISC" },
@@ -295,6 +295,18 @@ local function Head(p, i)
 	h.line = content:CreateTexture(nil, "ARTWORK")
 	h.line:SetHeight(1)
 	h.line:SetColorTexture(C.line[1], C.line[2], C.line[3], 0.7)
+	-- dica do grupo (passar o mouse no título): só nos grupos que precisam explicar
+	h.hit = CreateFrame("Frame", nil, content)
+	h.hit:SetPoint("TOPLEFT", h, "TOPLEFT", -2, 2)
+	h.hit:SetPoint("BOTTOMRIGHT", h.count, "BOTTOMRIGHT", 2, -2)
+	h.hit:SetScript("OnEnter", function(self)
+		if not h.tip then return end
+		GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+		GameTooltip:SetText(h:GetText() or "", 1, 0.82, 0.2)
+		GameTooltip:AddLine(h.tip, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	h.hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	p.heads[i] = h
 	return h
 end
@@ -347,7 +359,7 @@ local function Layout(p)
 		table.insert(bySec[e.sec], e)
 	end
 	local y, bi, hi = 0, 0, 0
-	local function Header(text, n, col)
+	local function Header(text, n, col, tip)
 		hi = hi + 1
 		local h = Head(p, hi)
 		h:ClearAllPoints()
@@ -359,6 +371,9 @@ local function Layout(p)
 		h.line:SetPoint("LEFT", h.count, "RIGHT", 8, 0)
 		h.line:SetPoint("RIGHT", win.content, "LEFT", width, 0)
 		h:Show(); h.count:Show(); h.line:Show()
+		h.tip = tip
+		h.hit:EnableMouse(tip ~= nil)
+		h.hit:Show()
 		y = y + HEAD_H
 	end
 	-- peças de conjunto: uma seção com o nome de cada conjunto ("Conjunto Healer")
@@ -382,13 +397,13 @@ local function Layout(p)
 				groups[#groups + 1] = { key = s.key, title = title, list = by[nm] }
 			end
 		elseif list and #list > 0 then
-			groups[#groups + 1] = { key = s.key, title = L[s.label], list = list }
+			groups[#groups + 1] = { key = s.key, title = L[s.label], list = list, tip = s.tip and L[s.tip] }
 		end
 	end
 	for _, g in ipairs(groups) do
 		local list = g.list
 		do
-			Header(g.title, #list, SEC_COLOR[g.key] or C.gold)
+			Header(g.title, #list, SEC_COLOR[g.key] or C.gold, g.tip)
 			for k, e in ipairs(list) do
 				local b = GetButton(p, bi + 1)
 				if not b then
@@ -425,7 +440,7 @@ local function Layout(p)
 	end
 	-- sobras
 	for i = bi + 1, #p.buttons do p.buttons[i]:Hide() end
-	for i = hi + 1, #p.heads do p.heads[i]:Hide(); p.heads[i].count:Hide(); p.heads[i].line:Hide() end
+	for i = hi + 1, #p.heads do p.heads[i]:Hide(); p.heads[i].count:Hide(); p.heads[i].line:Hide(); p.heads[i].hit:Hide() end
 	ApplyAlpha(p)
 	-- tamanho: até onde cabe na tela; o resto rola
 	local screenH = tonumber(UIParent and UIParent:GetHeight()) or 768

@@ -870,13 +870,13 @@ local function Call(f, ...)
 	if ok then return a end
 end
 local treeCache
+local treeFail = 0 -- quando a leitura falhou (talentos ainda não carregados): tenta de novo depois de 5 s
 local treeNames -- os nomes das três árvores, na ordem do jogo (para as listas por função)
 local function MainTree()
-	if treeCache ~= nil then
-		if treeCache then return treeCache.name, treeCache.idx end
-		return nil
-	end
-	treeCache = false
+	if treeCache then return treeCache.name, treeCache.idx end
+	-- falhou há pouco: não lê a árvore inteira de novo a cada chamada
+	if treeCache == false and GetTime() - treeFail < 5 then return nil end
+	treeCache, treeFail = false, GetTime()
 	local T = C_Traits
 	if type(T) ~= "table" then return nil end
 	local S = C_SpecializationInfo
@@ -926,6 +926,11 @@ local function MainTree()
 end
 M.MainTree = MainTree
 function M.ResetTree() treeCache = nil end
+-- a árvore foi lida? (false = o jogo ainda não deu os talentos)
+function M.TreeKnown()
+	local n, i = MainTree()
+	return n ~= nil or i ~= nil
+end
 
 -- a função pela árvore com mais pontos (sem a escolha do botão): os quadros
 -- de grupo "só curando" usam esta

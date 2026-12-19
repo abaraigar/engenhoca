@@ -489,6 +489,12 @@ function CT.OnLog(...)
 	if IsSecret(sub) or IsSecret(src) then A.logSecret = A.logSecret + 1 return end
 	if not playerGUID then playerGUID = UnitGUID and Plain(UnitGUID("player")) or nil end
 	local mine, pet = src == playerGUID, petGUID ~= nil and src == petGUID
+	-- seus totens e guardiões: o jogo marca a unidade como "sua" (afiliação MINE) e do tipo
+	-- guardião / objeto. Antes só contava você e o mascote, e o dano do totem sumia
+	if not (mine or pet) and bit and bit.band then
+		local fl = Plain(select(6, ...))
+		if type(fl) == "number" and bit.band(fl, 0x1) ~= 0 and bit.band(fl, 0x2000 + 0x4000) ~= 0 then mine = true end
+	end
 	if not (mine or pet) then
 		-- de outro jogador no seu alvo: só se escolhido (menor e cinza)
 		if D().others and CT.Shows("dmg") then
@@ -550,7 +556,7 @@ end
 -- Os que não batem são dos outros: somem, ou aparecem menores e cinza.
 local SWING_WIN, CAST_WIN, WAIT = 0.22, 0.75, 0.25
 local HEAL_WIN = 0.8 -- cura chega logo depois de sair (e pode pegar vários: a marca não se gasta)
-local TOTEM_DOTS = { [3599] = true, [8190] = true } -- totens de fogo: não causam dano instantâneo ao soltar
+local TOTEM_DOTS = { [3599] = true, [8190] = true, [1535] = true } -- totens de fogo: não causam dano instantâneo ao soltar
 -- curas contínuas (HoTs e totens de cura): janela em segundos em que os ticks em grupo contam como seus
 local HOT_IDS = {
 	[5394] = 65, [6375] = 65, [6377] = 65, [10462] = 65, [10463] = 65, -- Xamã: Totem de Torrente Curativa
@@ -561,7 +567,7 @@ local HOT_IDS = {
 }
 -- danos contínuos e canalizados (DoTs, totens de fogo, AoEs): { duração, escola } para casar em grupo
 local DOT_IDS = {
-	[8050] = { 18, 4 }, [3599] = { 55, 4 }, [8190] = { 22, 4 },             -- Xamã: Choque Flamejante, Totem Calcinante, Totem de Magma
+	[8050] = { 18, 4 }, [3599] = { 55, 4 }, [8190] = { 22, 4 }, [1535] = { 6, 4 }, -- Xamã: Choque Flamejante, Totem Calcinante, de Magma, de Nova de Fogo
 	[589] = { 24, 32 }, [2944] = { 24, 32 }, [34914] = { 18, 32 }, [15407] = { 6, 32 }, [14914] = { 10, 2 }, [47540] = { 5, 2 }, -- Sacerdote
 	[172] = { 20, 32 }, [980] = { 26, 32 }, [603] = { 62, 32 }, [18265] = { 30, 32 }, [30108] = { 18, 32 },
 	[689] = { 6, 32 }, [1120] = { 16, 32 }, [348] = { 18, 4 }, [1949] = { 16, 4 }, [5740] = { 10, 4 }, -- Bruxo

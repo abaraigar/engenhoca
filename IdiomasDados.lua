@@ -768,3 +768,81 @@ tips are welcome=gorjetas são bem-vindas;flying over=voando para aí;going to=v
 leave form=sair da forma;which one=qual;the one=o que;i did=eu fiz;was it=era;sorry bro=desculpa mano;so plan=então o plano;
 really appreciate it=agradeço muito;appreciate it=agradeço;much appreciated=muito obrigado;
 ]]
+
+-- Ajustes vindos do caderno do chat (dez/2026): palavras e expressões que apareceram no
+-- servidor e saíam erradas ou sem tradução. Palavras iguais ao português ficam de fora
+-- (atrapalhariam a detecção da língua).
+LD.EN_FIX2 = [[
+hunter=caçador;hunters=caçadores;paladin=paladino;paladins=paladinos;drood=druida;king=rei;kings=bênção dos reis;
+open=abrir;opened=abriu;opening=abrindo;enter=entrar;key=chave;keys=chaves;talk=falar;talking=falando;speak=falar;switch=trocar;
+weird=estranho;whack=horrível;scuffed=bugado;valuable=valioso;tempted=tentado;probably=provavelmente;wherever=onde;
+whenever=quando quiser;deeper=mais fundo;basically=basicamente;mission=missão;guide=guiar;explore=explorar;save=salvar;
+return=voltar;random=aleatória;book=livro;person=pessoa;ramp=rampa;gate=portão;tombs=tumbas;cages=jaulas;body=corpo;
+dog=cachorro;green=verde;purple=roxo;purp=roxo;orange=laranja;rocks=pedras;rock=pedra;stone=pedra;iron=ferro;
+screen=tela;multiple=várias;dwarf=anão;session=sessão;markers=marcadores;gather=coletar;round=rodada;
+smoke=fumar;rent=alugar;house=casa;family=família;necessary=necessário;young=jovem;name=nome;versions=versões;
+correct=certo;fighters=lutadores;chinese=chinês;believe=acho;blacksmith=ferreiro;instant=instantâneo;mobility=mobilidade;
+hidden=escondida;chamber=câmara;shield=escudo;princess=princesa;prophet=profeta;wep=arma;weap=arma;newbz=novatos;
+dawg=mano;ima=vou;theres=tem;shes=ela está;hes=ele está;guess=acho;labyrinth=labirinto;pause=pausar;
+using=usando;circles=círculos;fill=encher;jump=pular;check=olhar;following=seguindo;lacking=faltando;tele=teleportar;
+form=forma;fat=gordo;shortly=logo;evasion=evasão;whirlwind=redemoinho;crusade=cruzado;heartstone=pedra de regresso;
+appreciate=agradeço;else=mais;close=perto;
+]]
+LD.EN_GLOSS2 = [[
+los=linha de visão;lfw=procurando trabalho;ig=eu acho;les=vamos;
+]]
+LD.EN2_FIX2 = [[
+first time=primeira vez;my first time=minha primeira vez;not sure=não tenho certeza;im not sure=não tenho certeza;i'm not sure=não tenho certeza;
+pick up=pegar;picked up=pegou;pick it up=pega;finishing up=terminando;a lot=muito;all day=o dia todo;the past two days=os últimos dois dias;
+i got you=deixa comigo;i got you guys=deixa comigo pessoal;thats what she said=foi o que ela disse;that's what she said=foi o que ela disse;
+call out=avisar;for ya=para você;see ya=até mais;in and out=entrar e sair;run in and out=entrar e sair correndo;
+here that can=aqui que possa;party members=membros do grupo;of our party=do nosso grupo;of our party members=dos membros do nosso grupo;need heals=precisa de cura;
+chain pulling=puxando em sequência;chain pull=puxar em sequência;
+got your mana=vejo sua mana;he gets back=ele voltar;gets back=voltar;i have run this dungeon=eu fiz essa masmorra;
+wont stop coming=não param de vir;won't stop coming=não param de vir;will get done=vai ser feito;where he is=onde ele está;
+where she is=onde ela está;where is it=onde está;you right=você tem razão;you're right=você tem razão;ur right=você tem razão;
+i dont need=eu não preciso de;i don't need=eu não preciso de;i dont need it=eu não preciso;i don't need it=eu não preciso;
+we are finish=terminamos;we are done=terminamos;we're done=terminamos;thanks for grp=obrigado pelo grupo;thx for grp=obrigado pelo grupo;
+ty for grp=obrigado pelo grupo;thanks for all=obrigado por tudo;thx guys for all=valeu pessoal por tudo;ty all for=obrigado a todos por;
+if needed=se precisar;u havent done=você não fez;you havent done=você não fez;you haven't done=você não fez;so much=tanto;so many=tantos;
+let me try=deixa eu tentar;lets me try=deixa eu tentar;what if=e se;that one=aquele;on that one=naquele;the ones that=os que;
+for the ones that=para os que;trying to=tentando;trying to do=tentando fazer;i mean=quer dizer;all of them=todos eles;all of us=todos nós;
+rain of fire=chuva de fogo;those guys=aqueles caras;its not=não é;it's not=não é;i have no=eu não tenho;have no=não tem;
+a summon=uma invocação;i might need=talvez eu precise de;anyone need=alguém precisa de;anyone need to=alguém precisa;hearth out=voltar com a pedra de regresso;
+im still missing=ainda me falta;i'm still missing=ainda me falta;try sharing=tenta compartilhar;will dps=vou dar dano;
+can i have=pode me dar;can i get=pode me dar;can we=podemos;we left=deixamos;we just left=só deixamos;did we miss=a gente pulou;
+we miss=pulamos;we missed=pulamos;come to u=ir até você;come to you=ir até você;running in circles=andando em círculos;
+turn off=desliga;go cat=vira felino;go bear=vira urso;cat go bear=felino vira urso;lets go back=vamos voltar;let's go back=vamos voltar;
+the final boss=o chefe final;someone else=outra pessoa;going back in=voltando lá para dentro;he's riding=ele está montado;
+ive got it=peguei;i've got it=peguei;anyone mind if=alguém se importa se;off healing=curar de apoio;off heal=curar de apoio;
+fall damage=dano de queda;take no fall damage=não toma dano de queda;cast bars=barras de lançamento;for free=de graça;
+away for free=de graça;open trade=abre a troca;to if=para altaforja;port to if=portal para altaforja;go past=passar de;
+bout to=prestes a;about to=prestes a;bout to be there=quase chegando;were close=estamos perto;so close=quase;
+]]
+LD.ES_FIX = [[
+activa=ativa;activo=ativo;activos=ativos;activas=ativas;contenido=conteúdo;jugadores=jogadores;jugador=jogador;mejorar=melhorar;
+clase=classe;clases=classes;ofrece=oferece;servicio=serviço;traes=traz;cualquier=qualquer;necesites=precisar;compañeros=companheiros;
+compañero=companheiro;progresar=progredir;nuestras=nossas;nuestro=nosso;nuestra=nossa;nuestros=nossos;formacion=formação;formación=formação;
+crecimiento=crescimento;reclutando=recrutando;recluta=recruta;reclutamos=recrutamos;primer=primeiro;asegura=garanta;equiparnos=nos equipar;
+equiparse=se equipar;disfrutar=curtir;logros=conquistas;recibirán=vão receber;apoyo=apoio;lograr=conseguir;puesto=colocado;
+apoyar=apoiar;comunicarse=se comunicar;únete=entre;unete=entre;amarillas=amarelas;trabajar=trabalhar;sirve=serve;salgan=saiam;
+toxicidad=toxicidade;whispeame=me chama no sussurro;caja=caixa;invasiones=invasões;debo=devo;encantamiento=encantamento;
+encantamientos=encantamentos;cae=cai;cabeza=cabeça;caiga=caia;campear=campar;haciendo=fazendo;viene=vem;incluido=incluído;
+usas=usa;aventureros=aventureiros;vivir=viver;crecer=crescer;quedes=fique;flojera=preguiça;alla=lá;allá=lá;algun=algum;
+pueda=possa;estancado=preso;mantenimientos=manutenções;mantenimiento=manutenção;ropa=roupa;agarras=pega;llegas=chega;
+juguete=brinquedo;fijo=fixo;galleta=bolacha;vial=frasco;duelos=duelos;metro=metrô;chat=chat;disfruta=curte;jengibre=gengibre;picaros=ladinos;pícaros=ladinos;puertas=portas;abiertas=abertas;
+valientes=valentes;dispuestos=dispostos;leyendas=lendas;vacio=vazio;vacío=vazio;casi=quase;compromiso=compromisso;enanos=anões;
+invernadero=estufa;dime=me diz;patron=receita;patrón=receita;cuero=couro;estabilidad=estabilidade;fuego=fogo;portalsito=portalzinho;
+ayudarme=me ajudar;ayude=ajude;razon=razão;razón=razão;compañía=companhia;reír=rir;portales=portais;ajedrez=xadrez;amigable=amigável;
+tierras=terras;llega=chega;tenes=você tem;tenés=você tem;peleando=lutando;llegan=chegam;hara=vai fazer;hará=vai fazer;nombre=nome;
+reyes=bênção dos reis;salvaje=selvagem;driuda=druida;ni=nem;debes=você deve;leveo=upar;levear=upar;gremio=guilda;dragona=dragoa;
+olvides=esqueça;ignea=ígnea;ígnea=ígnea;agilidad=agilidade;paladin=paladino;tiren=soltem;loco=louco;
+]]
+LD.ES2_FIX = [[
+cuanto vale=quanto custa;cuánto vale=quanto custa;de una=na hora;a nadie le importa=ninguém liga;vamos a hacer=vamos fazer;
+vamos a ser=vamos ser;no vamos a ser=não vamos ser;ven a=venha;ni llegan=nem chegam;tu sabes=você sabe;tú sabes=você sabe;
+dime tu=me diz você;tu traes=você traz;osea=ou seja;o sea=ou seja;re bueno=muito bom;esta re bueno=está muito bom;
+a donde=pra onde;tierras del interior=terras agrestes;como se llega=como chega;me de=me dê;niños rata=crianças chatas;
+con razon=por isso;con razón=por isso;no te olvides=não esqueça;tiren el buff=soltem o buff;yo tambien ocupo=eu também preciso;
+subir de nivel=subir de nível;donde se vende=onde vende;esto te sirve=isso te serve;
+]]

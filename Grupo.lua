@@ -980,7 +980,9 @@ end
 -- Melhorias); sem ela, a especialização que o jogo diz
 function G.IsHealerNow()
 	local up = NS.Upgrades
-	if up and up.AutoRole then
+	-- só confia na árvore quando ela foi lida: sem ela o "Auto" chutava a primeira
+	-- função da classe (xamã = elemental) e escondia os quadros de quem é cura
+	if up and up.AutoRole and up.TreeKnown and up.TreeKnown() then
 		local ok, r = pcall(up.AutoRole)
 		if ok and type(r) == "string" then return r == "healer" end
 	end
@@ -1217,12 +1219,20 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		return
 	end
 	if event == "PLAYER_SPECIALIZATION_CHANGED" then
+		if NS.Upgrades and NS.Upgrades.ResetTree then NS.Upgrades.ResetTree() end
 		G.Layout() -- (a condição "só curando" muda; em combate espera)
 		return
 	end
 	if event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ROLES_ASSIGNED" or event == "ROLE_CHANGED_INFORM"
 		or event == "PLAYER_ENTERING_WORLD" then
 		G.Layout() -- (reordena: tank, cura, dano; em combate espera)
+		-- ao entrar, os talentos chegam um pouco depois: confere o "só curando" de novo
+		if event == "PLAYER_ENTERING_WORLD" and D().when == "heal" and C_Timer then
+			C_Timer.After(3, function()
+				if NS.Upgrades and NS.Upgrades.ResetTree then NS.Upgrades.ResetTree() end
+				G.Layout()
+			end)
+		end
 		return
 	end
 	if not anchor:IsShown() then return end

@@ -3117,6 +3117,36 @@ local function IsActiveDungeon()
 	return inDungeon and not dgDone
 end
 
+-- qual linha do medidor é você: primeiro a marca do próprio jogo (isLocalPlayer / GUID) em
+-- TODAS as linhas; só depois o nome completo, e só se um único bater. (No Forever o nome tem
+-- sobrenome e o UnitName dá só o primeiro: "Tio Ed" e "Tio Paroba" eram os dois "Tio", e o
+-- primeiro da lista virava "você")
+local function FindMe(list)
+	if type(list) ~= "table" then return nil end
+	local okG, guid = pcall(UnitGUID, "player")
+	if not okG or IsSecret(guid) then guid = nil end
+	for i, src in ipairs(list) do
+		if type(src) == "table" then
+			if not IsSecret(src.isLocalPlayer) and src.isLocalPlayer == true then return i end
+			if guid and not IsSecret(src.sourceGUID) and src.sourceGUID == guid then return i end
+		end
+	end
+	local full = NS.FullName and NS.FullName("player")
+	if not full then return nil end
+	local hit
+	for i, src in ipairs(list) do
+		local nm = type(src) == "table" and src.name
+		if type(nm) == "string" and not IsSecret(nm) then
+			nm = nm:match("^(.-)%-[^%-]*$") or nm -- (sem o "-Reino")
+			if nm == full then
+				if hit then return nil end
+				hit = i
+			end
+		end
+	end
+	return hit
+end
+
 local function ReadMyLiveRate(useOverall)
 	local isHeal = (NS.Grupo and NS.Grupo.IsHealerNow and NS.Grupo.IsHealerNow()) and true or false
 	if not (C_DamageMeter and C_DamageMeter.GetCombatSessionFromType) then return isHeal, nil end
@@ -3135,22 +3165,8 @@ local function ReadMyLiveRate(useOverall)
 		end
 	end
 	if not (s and type(s.combatSources) == "table") then return isHeal, nil end
-	local myGUID = UnitGUID and UnitGUID("player") or nil
-	local myFirst = UnitName and UnitName("player") or nil
-	for _, src in ipairs(s.combatSources) do
-		if type(src) == "table" then
-			local isMe = false
-			if not IsSecret(src.isLocalPlayer) and src.isLocalPlayer == true then
-				isMe = true
-			elseif myGUID and not IsSecret(src.sourceGUID) and src.sourceGUID == myGUID then
-				isMe = true
-			elseif myFirst and type(src.name) == "string" and not IsSecret(src.name) then
-				local shortN = src.name:match("^([^%-%s]+)") or src.name
-				if shortN == myFirst then isMe = true end
-			end
-			if isMe then return isHeal, src.amountPerSecond end
-		end
-	end
+	local k = FindMe(s.combatSources)
+	if k then return isHeal, s.combatSources[k].amountPerSecond end
 	return isHeal, nil
 end
 
@@ -3216,14 +3232,6 @@ do
 		local heal = NS.Grupo and NS.Grupo.IsHealerNow and NS.Grupo.IsHealerNow()
 		if heal then return MODES[2], 2, true end
 		return MODES[1], 1, true
-	end
-	local function IsMe(src, guid, first)
-		if not IsSecret(src.isLocalPlayer) and src.isLocalPlayer == true then return true end
-		if guid and not IsSecret(src.sourceGUID) and src.sourceGUID == guid then return true end
-		if first and type(src.name) == "string" and not IsSecret(src.name) then
-			return (src.name:match("^([^%-%s]+)") or src.name) == first
-		end
-		return false
 	end
 	local function HasList(s) return type(s) == "table" and type(s.combatSources) == "table" and #s.combatSources > 0 end
 	-- a luta atual; fora de combate, a última
@@ -3389,13 +3397,7 @@ do
 		end
 		lm.empty:Hide()
 		local list = s.combatSources
-		local okG, guid = pcall(UnitGUID, "player")
-		if not okG or IsSecret(guid) then guid = nil end
-		local first = UnitName and UnitName("player") or nil
-		local k
-		for i, src in ipairs(list) do
-			if type(src) == "table" and IsMe(src, guid, first) then k = i break end
-		end
+		local k = FindMe(list)
 		-- de cima: o 1º; embaixo: você (ou o 2º, quando o 1º é você / você não aparece)
 		local b = (k and k > 1) and k or (list[2] and 2 or nil)
 		Fill(r1, 1, list[1], s.maxAmount, k == 1)
@@ -3676,7 +3678,7 @@ function OB.CastDockPos()
 	return nil
 end
 function OB.HighlightDockPos()
-	if hbarDock and not DockFree("hbar") then return hbarDock.x, hbarDock.y end
+	if hbarDock and not DockFree("hbar") then return hbarDock.x, hbarDock.y, hbarDock.col end
 	return nil
 end
 function OB.TipDockPos()
@@ -4135,6 +4137,14 @@ local function RunLayout()
 				castY = math.max(castY, 396 + oy)
 			end
 		end
+		-- com o Grupo ligado, a Barra de Destaque fica no meio, logo acima dos totens / posturas
+		-- (abaixo do personagem), e a barra de lançamento sobe para cima dela
+		local centerBar
+		if pActive and not isPadCP then
+			centerBar = { x = stackX, y = castY, col = true }
+			local hh = NS.Cooldowns and NS.Cooldowns.BarHeight and NS.Cooldowns.BarHeight() or 0
+			if hh > 0 then castY = castY + hh + 8 end
+		end
 		castDock = { x = stackX, y = castY }
 		if NS.PlaceCastAbove then pcall(NS.PlaceCastAbove, stackX, castY) end
 
@@ -4180,9 +4190,9 @@ local function RunLayout()
 		-- na borda nem encosta no dragão do Alvo!) e Caixa de Drop logo acima da linha dos retratos!
 		local pfCenterX = anchorSide and (stackX - pfOffX - 110) or (stackX - pfOffX)
 		local zoneTopY  = pfBotY + 96
-		-- Só move a Barra de Destaque (Procs/Buffs) pra cima do retrato esquerdo quando o Grupo (Healer) está ativo;
-		-- sem Grupo, permanece no centro padrão da tela!
-		hbarDock = pActive and { x = pfCenterX, y = zoneTopY } or nil
+		-- Barra de Destaque com o Grupo (Healer) ligado: no meio, acima dos totens (centerBar); no controle
+		-- nativo vai para cima do retrato esquerdo. Sem Grupo, fica no centro padrão da tela
+		hbarDock = centerBar or (pActive and { x = pfCenterX, y = zoneTopY }) or nil
 		-- Cruz MMO no controle nativo: a barra de lançamento fica logo acima das cruzes (y >= 396), na altura
 		-- dos pés do boneco; a Barra de Destaque (Procs/DoTs) no meio da tela ficava em cima dela ou na frente
 		-- do boneco -> vai para a Zona Esquerda (acima do seu retrato), como quando o Grupo está ligado

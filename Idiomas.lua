@@ -39,7 +39,13 @@ local CONTRACT = Parse(LD.EN_CONTRACT)
 for k, v in pairs(CONTRACT) do DICT.en[k] = DICT.en[k] or v end
 for k, v in pairs(Parse(LD.EN_FIX)) do DICT.en[k] = v end
 for k, v in pairs(Parse(LD.EN2_FIX)) do MULTI.en[k] = v end
+-- ajustes do caderno do chat
+for k, v in pairs(Parse(LD.EN_FIX2)) do DICT.en[k] = v end
+for k, v in pairs(Parse(LD.EN2_FIX2)) do MULTI.en[k] = v end
+for k, v in pairs(Parse(LD.ES_FIX)) do DICT.es[k] = v end
+for k, v in pairs(Parse(LD.ES2_FIX)) do MULTI.es[k] = v end
 local GLOSS_EN = Parse(LD.EN_GLOSS)
+for k, v in pairs(Parse(LD.EN_GLOSS2)) do GLOSS_EN[k] = v end
 local MARK = { en = Set(LD.MARK_EN), es = Set(LD.MARK_ES), pt = Set(LD.MARK_PT) }
 LG.DICT, LG.MARK = DICT, MARK
 
@@ -106,7 +112,13 @@ function LG.Detect(msg)
 		return nil
 	end
 	local sc = { en = 0, es = 0, pt = 0 }
-	for _, w in ipairs(words) do
+	for wi, w in ipairs(words) do
+		-- "e" (o espanhol usa "y"; "e" só antes de i/hi) e letras que o espanhol não tem
+		if w == "e" and not (words[wi + 1] or ""):find("^h?i") then sc.pt = sc.pt + 1 end
+		if not MARK.pt[w] and (w:find("ã", 1, true) or w:find("õ", 1, true) or w:find("ç", 1, true) or w:find("ê", 1, true)
+			or w:find("ô", 1, true) or w:find("â", 1, true) or w:find("à", 1, true)) then
+			sc.pt = sc.pt + 1
+		end
 		-- palavra de mais de uma língua ("no", "a"): não conta para nenhuma
 		local me, ms, mp = MARK.en[w], MARK.es[w], MARK.pt[w]
 		local n = (me and 1 or 0) + (ms and 1 or 0) + (mp and 1 or 0)
@@ -396,7 +408,7 @@ local PLURAL_OF = { o = "os", a = "as", meu = "meus", minha = "minhas", seu = "s
 	este = "estes", esta = "estas", nosso = "nossos", nossa = "nossas", um = "uns", uma = "umas", aquele = "aqueles", aquela = "aquelas" }
 local ARTICLE_ES = { el = 1, un = 1, mi = 1, tu = 1, su = 1, este = 1, ese = 1, del = 1, al = 1, nuestro = 1, mis = 1, tus = 1, sus = 1 }
 local MASC_A = { dia = 1, mapa = 1, problema = 1, sistema = 1, tema = 1, clima = 1, idioma = 1, programa = 1, planeta = 1,
-	cara = 1, guia = 1, aggro = 1 }
+	cara = 1, guia = 1, aggro = 1, druida = 1 }
 local FEM_W = {}
 for w in ("chave missão mão ponte parte sorte morte noite gente fonte torre classe pele rede árvore nave cor dor flor vez voz paz " ..
 	"luz raiz cruz nuvem haste ordem prisão opção região reunião legião sessão saída entrada"):gmatch("[^ ]+") do
@@ -637,6 +649,21 @@ end
 -- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
 function LG.Gloss(msg, lang)
 	local words = Words(msg)
+	-- "do not" / "does not" / "did not" = "dont" / "doesnt" / "didnt" (o "não" já sabe conjugar)
+	if lang == "en" then
+		local m, k = {}, 1
+		while k <= #words do
+			local w1, w2 = words[k], words[k + 1]
+			if w2 == "not" and (w1 == "do" or w1 == "does" or w1 == "did") then
+				m[#m + 1] = w1 .. "nt"
+				k = k + 2
+			else
+				m[#m + 1] = w1
+				k = k + 1
+			end
+		end
+		words = m
+	end
 	local parts, list, unknown = {}, {}, {}
 	local srcs, verbs = {}, {}
 	local i = 1
@@ -889,7 +916,7 @@ function LG.Gloss(msg, lang)
 					base = isPlur and (Feminine(nw) and "algumas" or "alguns") or "um pouco de"
 				end
 				if Feminine(nw) and FEM_OF[base] then base = FEM_OF[base] end
-				if lang == "en" and AGREE[s] and Feminine(nw) and base:find("o$") then base = base:sub(1, -2) .. "a" end
+				if lang == "en" and AGREE[s] and Feminine(nw) and base:find("o$") and base ~= "não" then base = base:sub(1, -2) .. "a" end
 				if lang == "en" and nw:find("[^s]s$") and srcs[j + 1] and srcs[j + 1]:find("s$") and PLURAL_OF[base] then
 					base = PLURAL_OF[base] -- "your bags" = "suas bolsas"
 				end

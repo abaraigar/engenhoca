@@ -3778,9 +3778,9 @@ function CD.LayoutBar()
 	if #list == 0 then W, H = unlocked and (4 * S + 3 * GAP) or S, S end
 	hbar:SetSize(W, H)
 	hbar:ClearAllPoints()
-	local hx, hy
+	local hx, hy, hcol
 	if (not unlocked) and NS.Orbs and NS.Orbs.HighlightDockPos then
-		hx, hy = NS.Orbs.HighlightDockPos()
+		hx, hy, hcol = NS.Orbs.HighlightDockPos()
 	end
 	if hx and hy then
 		hbar:SetPoint("BOTTOM", UIParent, "BOTTOM", hx, hy)
@@ -3789,7 +3789,15 @@ function CD.LayoutBar()
 	end
 	-- coluna do meio: com a Barra no centro da tela, a barra de lançamento, o
 	-- auto-ataque e a Rotação ficam empilhados logo acima dela (NS.PlaceColumn)
-	CD.colOK = (not (hx and hy)) and (not unlocked) and #list > 0
+	-- (encaixada no meio pelo Modelo, com o Grupo ligado, também é a base da coluna)
+	CD.colOK = (not (hx and hy) or hcol == true) and (not unlocked) and #list > 0
+	-- a altura mudou e o Modelo encaixa a barra no meio: ele refaz a pilha (lançamento em cima)
+	local newH = #list > 0 and H or 0
+	if hcol and CD.barH ~= newH and NS.Orbs and NS.Orbs.OnPartyChanged then
+		CD.barH = newH
+		pcall(NS.Orbs.OnPartyChanged)
+	end
+	CD.barH = newH
 	if NS.PlaceColumn then pcall(NS.PlaceColumn) end
 	if unlocked then
 		Visibility("show")
@@ -3807,6 +3815,12 @@ end
 
 -- a Barra de destaque, quando está no centro da tela e com botões: a base
 -- da coluna do meio (lançamento, auto-ataque e Rotação acima dela)
+-- altura da Barra de destaque (0 = desligada ou vazia): o Modelo reserva o espaço no meio
+function CD.BarHeight()
+	if not (NS.db and B().enabled) then return 0 end
+	return CD.barH or 0
+end
+
 function CD.ColumnBase()
 	if CD.colOK and hbar then return hbar end
 	return nil
