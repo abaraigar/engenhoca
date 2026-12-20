@@ -31,6 +31,11 @@ local WHO_COND = {
 	mouseover = "[@mouseover,exists,nodead]", tot = "[@targettarget,exists,nodead]", focus = "[@focus,exists,nodead]",
 	self = "[@player]", cursor = "[@cursor]",
 }
+-- sequência = 2 passos ou mais
+function MC.IsSeq(st)
+	st = st or state
+	return type(st.steps) == "table" and #st.steps >= 2
+end
 -- "reset=4/target/combat/shift" (nil = nunca volta sozinha ao 1º passo)
 function MC.ResetText(st)
 	local parts = {}
@@ -65,9 +70,10 @@ function MC.SeqBody(st)
 end
 function MC.AutoBody(st)
 	st = st or state
-	if st.mode == "seq" then return MC.SeqBody(st) end
 	if st.recipe == "mount" then return "#showtooltip\n/run C_MountJournal.SummonByID(0)" end
-	local sp = st.spell
+	-- 2 ou mais passos: cada aperto, o próximo (/castsequence); 1: a macro de sempre
+	if MC.IsSeq(st) then return MC.SeqBody(st) end
+	local sp = st.steps and st.steps[1]
 	if not (sp and type(sp.name) == "string") then return nil end
 	local lines = { "#showtooltip" }
 	if st.stop then lines[#lines + 1] = "/stopcasting" end
@@ -103,13 +109,14 @@ end
 function MC.Name(st)
 	st = st or state
 	if type(st.customName) == "string" and st.customName ~= "" then return Cut16(st.customName) end
-	if st.mode == "seq" then
+	if st.recipe ~= "mount" and MC.IsSeq(st) then
 		if type(st.seqName) == "string" and st.seqName ~= "" then return Cut16(st.seqName) end
 		local e = st.steps and st.steps[1]
 		return e and Cut16(L.MC_SEQ_NAME:format(e.name)) or nil
 	end
 	if st.recipe == "mount" then return Cut16(L.MC_MOUNT_NAME) end
-	return st.spell and Cut16(st.spell.name) or nil
+	local sp = st.steps and st.steps[1]
+	return sp and Cut16(sp.name) or nil
 end
 
 ------------------------------------------------------------------------
@@ -283,7 +290,7 @@ function MC.Presets()
 	return out
 end
 function MC.LoadPreset(p)
-	state.mode = "seq"
+	state.recipe = "spell"
 	state.steps = {}
 	for i, e in ipairs(p.steps) do state.steps[i] = e end
 	state.rsecs = p.pr.secs or 0
@@ -307,29 +314,13 @@ NS.AddPage({
 	icon = "Interface\\Icons\\INV_Scroll_03", desc = L.MC_DESC,
 	build = function(body)
 		local card = NS.CardAt(body, L.MC_SEC_BUILD, 0, 374)
-		-- modo: uma habilidade ou uma sequência (cada aperto, o próximo passo)
-		local modeRow = UI.Chips(card, 14, -32, 150, { { "one", L.MC_MODE_ONE }, { "seq", L.MC_MODE_SEQ } },
-			function() return state.mode end,
-			function(v)
-				state.mode = v
-				state.customBody, state.customName, state.customIcon = nil, nil, nil
-				NS.Refresh()
-			end)
-		for _, ch in ipairs(modeRow) do
-			ch:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP")
-				GameTooltip:SetText(L.MC_MODE_SEQ, 1, 0.82, 0.2)
-				GameTooltip:AddLine(L.MC_MODE_TT, 0.9, 0.9, 0.9, true)
-				GameTooltip:Show()
-			end)
-			ch:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		end
-		-- 1) a habilidade: procura + ícones (roda do mouse rola)
-		local l1 = UI.Label(card, L.MC_STEP1, "GameFontHighlight", C.gold)
-		l1:SetPoint("TOPLEFT", 14, -70)
+		-- 1) as habilidades: procura + ícones (roda do mouse rola). Uma = a macro
+		-- de sempre; duas ou mais = uma por aperto (sequência)
+		local l1 = UI.TipLabel(card, L.MC_STEP1, L.MC_MODE_TT)
+		l1:SetPoint("TOPLEFT", 14, -36)
 		local sb = CreateFrame("Frame", nil, card)
 		sb:SetSize(150, 20)
-		sb:SetPoint("TOPRIGHT", card, "TOPRIGHT", NS.PREV_R, -66)
+		sb:SetPoint("TOPRIGHT", card, "TOPRIGHT", NS.PREV_R, -32)
 		UI.Box(sb, C.line, C.inset)
 		local search = CreateFrame("EditBox", nil, sb)
 		search:SetPoint("TOPLEFT", 6, 0)
@@ -339,7 +330,7 @@ NS.AddPage({
 		local hint = UI.Label(sb, L.MC_SEARCH, "GameFontDisableSmall", C.muted)
 		hint:SetPoint("LEFT", 6, 0)
 		local grid = CreateFrame("Frame", nil, card)
-		grid:SetPoint("TOPLEFT", 14, -92)
+		grid:SetPoint("TOPLEFT", 14, -58)
 		grid:SetSize(COLS * CELL, ROWS * CELL)
 		grid:EnableMouseWheel(true)
 		local cells, off, shown = {}, 0, {}
@@ -367,14 +358,12 @@ NS.AddPage({
 					c.icon:SetPoint("BOTTOMRIGHT", -1, 1)
 					c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 					c:SetScript("OnClick", function(self)
-						if state.mode == "seq" then
-							-- sequência: entra no fim (a mesma pode entrar mais de uma vez)
-							if #state.steps < MC.MAX_STEPS then state.steps[#state.steps + 1] = self.e end
-							state.customBody, state.customName, state.customIcon = nil, nil, nil
-							NS.Refresh()
-							return
+						-- entra no fim (a mesma pode entrar mais de uma vez)
+						if state.recipe ~= "spell" then
+							state.recipe = "spell"
+							wipe(state.steps)
 						end
-						state.recipe, state.spell = "spell", self.e
+						if #state.steps < MC.MAX_STEPS then state.steps[#state.steps + 1] = self.e end
 						state.customBody, state.customName, state.customIcon = nil, nil, nil
 						NS.Refresh()
 					end)
@@ -393,10 +382,8 @@ NS.AddPage({
 				if e then
 					c.icon:SetTexture(e.icon or ICON)
 					local sel
-					if state.mode == "seq" then
+					if state.recipe == "spell" then
 						for _, x in ipairs(state.steps) do if x.name == e.name then sel = true break end end
-					else
-						sel = state.recipe == "spell" and state.spell and state.spell.name == e.name
 					end
 					UI.Paint(c.edge, sel and C.gold or C.line)
 				end
@@ -412,7 +399,7 @@ NS.AddPage({
 		search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
 		-- passos da sequência (só no modo Sequência): logo abaixo da grade
-		local gridBottom = -92 - ROWS * CELL
+		local gridBottom = -58 - ROWS * CELL
 		local stepsLbl = UI.Label(card, L.MC_SEQ_STEPS, "GameFontHighlightSmall", C.muted)
 		stepsLbl:SetPoint("TOPLEFT", 14, gridBottom - 8)
 		local stepsEmpty = UI.Label(card, L.MC_SEQ_EMPTY, "GameFontDisableSmall", C.muted)
@@ -504,17 +491,16 @@ NS.AddPage({
 		local resetChk = { Chk("rtarget", L.MC_SEQ_R_TARGET), Chk("rcombat", L.MC_SEQ_R_COMBAT), Chk("rshift", L.MC_SEQ_R_SHIFT) }
 		local lEx2 = UI.Label(card, L.MC_SEQ_EXTRAS, "GameFontHighlight", C.gold)
 		local exSeq = { Chk("startattack", L.MC_EX_ATTACK), Chk("stop", L.MC_EX_STOP), Chk("trinkets", L.MC_EX_TRINK) }
-		local seqOnly = { stepsLbl, lReset, idleLbl, lEx2, clearSteps }
+		local seqOnly = { lReset, idleLbl, lEx2 }
 		for _, t in ipairs({ idleRow, resetChk, exSeq }) do for _, w in ipairs(t) do seqOnly[#seqOnly + 1] = w end end
 		local whoChips = {}
 		for _, row in ipairs({ whoRow1, whoRow2 }) do for _, ch in ipairs(row) do whoChips[#whoChips + 1] = ch end end
 		-- arruma tudo conforme o modo (a sequência tem os passos e a volta ao 1º)
 		local function Arrange()
-			local seq = state.mode == "seq"
+			local seq = state.recipe == "spell" and MC.IsSeq()
 			for _, w in ipairs(seqOnly) do w:SetShown(seq) end
 			for _, w in ipairs(exOne) do w:SetShown(not seq) end
-			l1:SetText(seq and L.MC_SEQ_STEP1 or L.MC_STEP1)
-			local yy = seq and (gridBottom - 58) or (gridBottom - 10)
+			local yy = gridBottom - 58
 			l2:ClearAllPoints()
 			l2:SetPoint("TOPLEFT", 14, yy)
 			for k, ch in ipairs(whoChips) do
@@ -706,7 +692,7 @@ NS.AddPage({
 		end
 		mount:SetScript("OnClick", function()
 			state.recipe = "mount"
-			state.mode = "one"
+			wipe(state.steps)
 			state.customBody, state.customName, state.customIcon = nil, nil, nil
 			NS.Refresh()
 		end)
@@ -791,13 +777,14 @@ NS.AddPage({
 				PaintGrid()
 				PaintMine()
 				PaintPresets()
-				local seq = state.mode == "seq"
+				local seq = state.recipe == "spell" and MC.IsSeq()
 				for i, b in ipairs(stepBtns) do
 					local e = state.steps[i]
-					b:SetShown(seq and e ~= nil)
+					b:SetShown(e ~= nil)
 					if e then b.icon:SetTexture(e.icon or ICON) end
 				end
-				stepsEmpty:SetShown(seq and #state.steps == 0)
+				stepsEmpty:SetShown(#state.steps == 0)
+				clearSteps:SetShown(#state.steps > 0)
 				local ex = seq and MC.SeqExplain() or nil
 				explain:SetText(ex or "")
 				explain:SetShown(ex ~= nil)
@@ -806,12 +793,10 @@ NS.AddPage({
 				local name = MC.Name()
 				if state.customIcon then
 					icon:SetTexture(state.customIcon)
-				elseif seq then
-					icon:SetTexture(state.steps[1] and state.steps[1].icon or ICON)
 				elseif state.recipe == "mount" then
 					icon:SetTexture("Interface\\Icons\\Ability_Mount_RidingHorse")
 				else
-					icon:SetTexture(state.spell and state.spell.icon or ICON)
+					icon:SetTexture(state.steps[1] and state.steps[1].icon or ICON)
 				end
 				nm:SetText(name or L.MC_PICK)
 				syncTxt = true

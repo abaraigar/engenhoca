@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.45
+
+- Macros: no more "One ability" / "Sequence" switch. Just click the abilities: one makes the usual macro, two or more make a sequence (one per press) and the "back to step 1" options show up.
+
 ## 1.0.44
 
 - Macros: new "Sequence" mode (/castsequence). Click the abilities in order (the same one can repeat), reorder or remove them, pick on whom, when it goes back to step 1 (idle for 3-30 s, changing target, leaving combat, holding Shift) and extras (auto attack, stop casting, trinkets). The example explains each press. Ready-made sequences for your class (warrior stance dance for Overpower, shaman totems one per press, rogue combo, DoTs...) only show when you know the abilities.
