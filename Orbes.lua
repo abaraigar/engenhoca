@@ -269,9 +269,14 @@ local BAG_NAMES = {
 	"KeyRingButton", "CharacterBag3Slot", "CharacterBag2Slot",
 	"CharacterBag1Slot", "CharacterBag0Slot", "MainMenuBarBackpackButton",
 }
-local STANCE_NAMES = {
-	"StanceBar", "StanceBarFrame", "ShapeshiftBarFrame",
-	"PetActionBar", "PetActionBarFrame", "MultiCastActionBarFrame",
+-- barras pequenas da pilha central, de baixo para cima: a do bicho, a de posturas e a
+-- de totens. Cada grupo tem os nomes que a barra pode ter no jogo (os de um grupo vão
+-- no mesmo lugar); grupos com barra à mostra empilham, um em cima do outro.
+-- "btn": a do bicho e a de posturas vão botão por botão (veja OB.RowButtons)
+local STANCE_GROUPS = {
+	{ "PetActionBar", "PetActionBarFrame", btn = "PetActionButton" },
+	{ "StanceBar", "StanceBarFrame", "ShapeshiftBarFrame", btn = "StanceButton" },
+	{ "MultiCastActionBarFrame" },
 }
 local STANCE_BTN_PROBES = {
 	"StanceButton1", "ShapeshiftButton1", "MultiCastSummonSpellButton",
@@ -849,19 +854,63 @@ function OB.StanceLeftmost()
 	Try(rawget(_G, "MultiCastSummonSpellButton")); Try(rawget(_G, "MultiCastRecallSpellButton"))
 	return best
 end
+-- Ao entrar e sair de combate, o Modo de Edição do jogo devolve a caixa dessas barras ao
+-- canto dele (com código do próprio jogo, que pode mexer em combate; addon nenhum pode).
+-- Mas ele só mexe na caixa, nunca nos botões: então cada botão fica preso direto na tela,
+-- numa fileira centrada só com os que estão à mostra, e a caixa pode ir para onde for.
+function OB.RowButtons(prefix, cx, y)
+	local uiS = (UIParent and UIParent:GetEffectiveScale()) or 1
+	local list, w, h, gap = {}, 0, 0, 4
+	for i = 1, 12 do
+		local b = rawget(_G, prefix .. i)
+		if not b then break end
+		if b.IsShown and b:IsShown() then
+			local k = ((b.GetEffectiveScale and b:GetEffectiveScale()) or uiS) / uiS
+			local bw, bh = (b:GetWidth() or 30) * k, (b:GetHeight() or 30) * k
+			list[#list + 1] = { b, bw }
+			w = w + bw
+			if bh > h then h = bh end
+		end
+	end
+	if #list == 0 then return 0 end
+	local x = cx - (w + gap * (#list - 1)) / 2
+	for _, e in ipairs(list) do
+		PlaceAtUI(e[1], "BOTTOMLEFT", "BOTTOM", x, y, nil)
+		x = x + e[2] + gap
+	end
+	return math.max(20, h)
+end
+
 local function PositionStanceAbove(cx, topY)
 	local maxH = 0
 	local moved = false
 	local uiS = (UIParent and UIParent:GetEffectiveScale()) or 1
-	for _, n in ipairs(STANCE_NAMES) do
-		local f = rawget(_G, n)
-		if f and f.IsVisible and f:IsVisible() then
-			PlaceAtUI(f, "BOTTOM", "BOTTOM", cx, topY, nil)
-			local fS = (f.GetEffectiveScale and f:GetEffectiveScale()) or uiS
-			local h = (f.GetHeight and f:GetHeight() or 0) * (fS / uiS)
-			if h < 28 then h = 36 end
-			if h > maxH then maxH = h end
-			moved = true
+	local y, seen = topY, {}
+	OB.stanceSpots = {}
+	for _, group in ipairs(STANCE_GROUPS) do
+		local gH = 0
+		for _, n in ipairs(group) do
+			local f = rawget(_G, n)
+			if f and not seen[f] and f.IsVisible and f:IsVisible() then
+				seen[f] = true
+				local bh = (group.btn and rawget(_G, group.btn .. "1")) and OB.RowButtons(group.btn, cx, y) or 0
+				if bh > 0 then
+					if bh > gH then gH = bh end
+				else
+					PlaceAtUI(f, "BOTTOM", "BOTTOM", cx, y, nil)
+					OB.stanceSpots[f] = { cx, y }
+					local fS = (f.GetEffectiveScale and f:GetEffectiveScale()) or uiS
+					local h = (f.GetHeight and f:GetHeight() or 0) * (fS / uiS)
+					if h < 28 then h = 36 end
+					if h > gH then gH = h end
+				end
+				moved = true
+			end
+		end
+		if gH > 0 then
+			-- (o próximo grupo sobe; maxH vira a altura da pilha toda)
+			maxH = (y - topY) + gH
+			y = y + gH + 6
 		end
 	end
 	if not moved then
@@ -4269,7 +4318,7 @@ end
 do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-		"UPDATE_SHAPESHIFT_FORM", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_TARGET_CHANGED",
+		"UPDATE_SHAPESHIFT_FORM", "UNIT_PET", "EDIT_MODE_LAYOUTS_UPDATED", "PLAYER_TARGET_CHANGED",
 		"PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "UPDATE_EXHAUSTION", "UPDATE_FACTION",
 		"UPDATE_INVENTORY_DURABILITY", "LFG_COMPLETION_REWARD", "SCENARIO_COMPLETED",
 		"SCENARIO_CRITERIA_UPDATE", "ENCOUNTER_END", "BOSS_KILL", "GAME_PAD_ACTIVE_CHANGED", "CVAR_UPDATE" }) do
@@ -4321,6 +4370,7 @@ do
 		end
 		if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" or event == "EDIT_MODE_LAYOUTS_UPDATED" or event == "GAME_PAD_ACTIVE_CHANGED" then
 			CheckDungeonState()
+			if OB.HookEditMode then OB.HookEditMode() end
 			if NS.PlacePerf then pcall(NS.PlacePerf) end
 			if event ~= "ZONE_CHANGED_NEW_AREA" then OB.Layout() else UpdateCombatStatus(); EnsureCombatTicker() end
 			if event == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
@@ -4354,6 +4404,14 @@ do
 			combatStart = nil
 			meterHoldUntil = (GetTime and GetTime() or 0) + 5
 			if pending then OB.Layout() else UpdateCombatStatus(); EnsureCombatTicker() end
+			return
+		end
+		if event == "UNIT_PET" then
+			-- o bicho veio ou foi embora: a barra dele entra / sai da pilha do meio
+			if unit == "player" and OB.QueueLayout then
+				OB.QueueLayout()
+				if C_Timer and C_Timer.After then C_Timer.After(0.3, OB.QueueLayout) end
+			end
 			return
 		end
 		if event == "UPDATE_SHAPESHIFT_FORM" then
@@ -4431,6 +4489,43 @@ do
 		end
 		if rawget(_G, "MultiActionBar_Update") then
 			hooksecurefunc("MultiActionBar_Update", QueueLayout)
+		end
+	end
+	-- ao entrar e sair de combate o Modo de Edição do jogo devolve as barras de baixo
+	-- (a do bicho, a de posturas) ao canto dele; isso roda um instante antes de o combate
+	-- travar as barras, então elas voltam para a pilha do meio na hora, ali mesmo
+	local function Redock()
+		if Locked() or not ReplaceOn() or not OB.stanceSpots then return end
+		for f, p in pairs(OB.stanceSpots) do
+			if f.IsVisible and f:IsVisible() then PlaceAtUI(f, "BOTTOM", "BOTTOM", p[1], p[2], nil) end
+		end
+	end
+	-- (o Modo de Edição pode carregar depois: tenta de novo ao entrar no mundo)
+	function OB.HookEditMode()
+		local emm = rawget(_G, "EditModeManagerFrame")
+		if OB.emHooked or not (hooksecurefunc and emm and emm.UpdateBottomActionBarPositions) then return end
+		OB.emHooked = pcall(hooksecurefunc, emm, "UpdateBottomActionBarPositions", Redock)
+	end
+	OB.HookEditMode()
+	-- botão do bicho / de postura que aparece ou some (aprendeu, trocou de bicho): a fileira
+	-- se refaz (em combate, quando a luta acabar)
+	for _, pre in ipairs({ "PetActionButton", "StanceButton" }) do
+		for i = 1, 12 do
+			local b = rawget(_G, pre .. i)
+			if not (b and b.HookScript) then break end
+			pcall(b.HookScript, b, "OnShow", QueueLayout)
+			pcall(b.HookScript, b, "OnHide", QueueLayout)
+		end
+	end
+	-- a barra do bicho aparece / some sozinha (chamar, dispensar, morrer): o jogo a põe
+	-- no canto dele, e a pilha do meio tem de abrir / fechar o espaço dela
+	for _, n in ipairs({ "PetActionBar", "PetActionBarFrame" }) do
+		local f = rawget(_G, n)
+		if f and f.HookScript then
+			pcall(f.HookScript, f, "OnShow", QueueLayout)
+			pcall(f.HookScript, f, "OnHide", QueueLayout)
+			-- (e o Modo de Edição do jogo a devolve ao canto quando refaz o arranjo dele)
+			if f.ApplySystemAnchor and hooksecurefunc then pcall(hooksecurefunc, f, "ApplySystemAnchor", QueueLayout) end
 		end
 	end
 end

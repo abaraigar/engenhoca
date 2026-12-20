@@ -40,6 +40,8 @@ NS.DEFAULTS.uf = {
 	auraTopMe = "buff", -- o que fica em cima da sua esfera ("buff" | "debuff"); o outro vai para a esquerda
 	auraTopTg = "buff", -- idem no alvo (e no foco); o outro vai para a direita
 	nameMe = false,  -- seu nome e nível em cima da sua esfera (como o do alvo); só nas esferas
+	aggro = "flash", -- um monstro veio em você: a borda da sua peça fica vermelha. "flash" (pisca e apaga) |
+	                 -- "keep" (pisca e fica fraquinha enquanto ele estiver em você) | "off"
 }
 
 local MEDIA = "Interface\\AddOns\\Engenhoca\\Media\\Orbs\\"
@@ -1421,6 +1423,48 @@ local function LayerTrail(o, trailCh, mainCh)
 	mainCh.clip:SetFrameLevel(lv + 2)
 end
 
+-- aviso de aggro: a borda da sua peça acende em vermelho (nítida, na borda; o de pouca
+-- vida é o brilho macio pulsando atrás). "f" diz se o monstro está em você (o jogo pode
+-- acender por sim/não secreto); "glow" tem a força: pisca 3 vezes ao chegar e depois
+-- fica fraquinha ("keep") ou apaga ("flash")
+local AGGRO = { RED = { 1, 0.14, 0.08 } }
+function AGGRO.Build(S, piece, size, under)
+	local R = AGGRO.RED
+	local f = CreateFrame("Frame", nil, piece.art)
+	-- (abaixo da esferinha do recurso, que fica em cima da borda)
+	f:SetFrameLevel(under and math.max(piece.art:GetFrameLevel() + 1, under:GetFrameLevel() - 1) or (piece.art:GetFrameLevel() + 30))
+	f:SetAlpha(0)
+	local g = CreateFrame("Frame", nil, f)
+	g:SetAllPoints()
+	if size then
+		-- esferas: o anel em vermelho por cima da borda (duas vezes: mais forte)
+		f:SetPoint("CENTER", piece, "CENTER")
+		f:SetSize(size, size)
+		for i = 1, 2 do
+			local ring = g:CreateTexture(nil, "OVERLAY", nil, i)
+			ring:SetTexture(MEDIA .. "orb_ring")
+			ring:SetTexCoord(0.074, 0.926, 0.074, 0.926)
+			ring:SetAllPoints()
+			pcall(ring.SetDesaturated, ring, true)
+			ring:SetBlendMode("ADD")
+			ring:SetVertexColor(R[1], R[2], R[3], 1)
+		end
+	else
+		-- gibi: um contorno vermelho por fora da tinta do quadro
+		f:SetAllPoints(piece.box or piece)
+		for i = 2, 4 do UI.Border(g, { R[1], R[2], R[3], 1 }, i, "OVERLAY") end
+	end
+	local ag = g:CreateAnimationGroup()
+	for i = 1, 3 do
+		local a = ag:CreateAnimation("Alpha")
+		a:SetFromAlpha(0.15); a:SetToAlpha(1); a:SetDuration(0.14); a:SetOrder(i * 2 - 1)
+		local b = ag:CreateAnimation("Alpha")
+		b:SetFromAlpha(1); b:SetToAlpha(0.15); b:SetDuration(0.26); b:SetOrder(i * 2)
+	end
+	f.glow, f.ag = g, ag
+	S.aggro = f
+end
+
 -- esfera cheia (Diablo), com câmara de rastro atrás do líquido
 local function FullOrb(parent, size, bezel, combo, unit)
 	local k = K()
@@ -1473,6 +1517,7 @@ local function BuildOrbs()
 	}
 	S.pieces.hp = hp
 	hp.subOrb = mpW
+	AGGRO.Build(S, hp, 124, mpW)
 	-- sua barra de lançamento: embaixo da esfera (abaixo da esferinha); ou o arco em volta
 	S.barMe = BuildCast(hp, "player", 160, 14)
 	S.barMe:SetPoint("TOP", hp, "BOTTOM", 0, -26)
@@ -1558,6 +1603,7 @@ local function BuildSplit()
 		comboF = o.comboF, combos = o.combos, low = me.halo.core, lowAG = me.haloAG, orb = o,
 	}
 	S.pieces.me = me
+	AGGRO.Build(S, me, 136)
 	S.barMe = BuildCast(me, "player", 170, 14)
 	S.barMe:SetPoint("TOP", me, "BOTTOM", 9, -10)
 	S.ringMe = BuildCastRing(me, "player", 128, "right", true) -- para dentro (a esfera dividida aparece um pouco menor que o quadro)
@@ -1829,6 +1875,7 @@ local function BuildPulse()
 		comboF = cr, combos = dots, pips = true,
 	}
 	S.pieces.me = me
+	AGGRO.Build(S, me)
 	S.castMe = BuildCast(me, "player", BAR_W + 10, 14, true)
 	S.castMe:SetPoint("TOPRIGHT", me, "BOTTOMRIGHT", -2, -10)
 	S.foot = 26
@@ -1964,14 +2011,103 @@ do
 	end
 end
 
+-- o seu bicho (caçador, bruxo...): vida verde grudada embaixo à esquerda da sua peça
+-- (espelho da esferinha do recurso), acima da sua barra de lançamento, com a carinha
+-- dele ao lado. Esquerdo seleciona, direito abre o menu dele, o miolo aceita os seus
+-- "Cliques e Macros" (Curar Bicho). Some sozinho sem bicho, até em combate
+local PET = { GREEN = { 0.22, 0.78, 0.30 } }
+do
+	local function Btn(name, piece, w, h)
+		local b = CreateFrame("Button", name, piece, "SecureUnitButtonTemplate")
+		b:SetSize(w, h)
+		b:SetAttribute("unit", "pet")
+		b:SetAttribute("*type1", "target")
+		b:SetAttribute("*type2", "togglemenu")
+		b:RegisterForClicks("AnyUp")
+		b.unit = "pet"
+		b:SetScript("OnEnter", piece:GetScript("OnEnter"))
+		b:SetScript("OnLeave", piece:GetScript("OnLeave"))
+		b:SetFrameLevel(piece:GetFrameLevel() + 40)
+		b:Hide()
+		return b
+	end
+	local function Face(b, size, point, rel, relPoint, x, y)
+		local f = CreateFrame("Frame", nil, b)
+		f:SetSize(size, size)
+		f:SetPoint(point, rel, relPoint, x, y)
+		f:SetFrameLevel(b:GetFrameLevel() + 12)
+		local bg = f:CreateTexture(nil, "BACKGROUND")
+		bg:SetTexture(MEDIA .. "orb_mask")
+		bg:SetAllPoints()
+		bg:SetVertexColor(0.05, 0.04, 0.05, 1)
+		local t = f:CreateTexture(nil, "ARTWORK")
+		t:SetPoint("TOPLEFT", 2, -2)
+		t:SetPoint("BOTTOMRIGHT", -2, 2)
+		return t
+	end
+	-- esferas: a esferinha verde (só a %, pequena)
+	local function Orb(S, piece, name, size, x, y)
+		local k = K()
+		local b = Btn(name, piece, size, size)
+		b:SetPoint("CENTER", piece, "BOTTOMLEFT", x, y)
+		ClickArea(b, 0.62)
+		local o = FullOrb(b, size, MEDIA .. "orb_ring", false, "pet")
+		local function Text()
+			o.valText:Hide()
+			o.pctText:SetFont(FONT, 10, "OUTLINE")
+			o.pctText:ClearAllPoints()
+			o.pctText:SetPoint("CENTER", 0, 0)
+			o.pctText:SetShown(TextMode() ~= "off")
+		end
+		Text()
+		local port = Face(b, 22, "CENTER", b, "LEFT", 2, 8)
+		S.pe = { {
+			hp = o.bar, trail = o.trailCh.bar, incMask = MEDIA .. "orb_mask", hpText = o.pctText, hpMode = "pct",
+			tintHp = function(r, g, bl) k.TintChamber(o.ch, r, g, bl) end,
+			port = port,
+		} }
+		S.pet = b
+		local r = S.Restyle
+		S.Restyle = function() r(); o.Restyle(); Text() end
+	end
+	function PET.orbs(S) Orb(S, S.pieces.hp, "EngenhocaUFOrbPet", 50, 4, 10) end
+	function PET.split(S) Orb(S, S.pieces.me, "EngenhocaUFSplitPet", 46, 8, 20) end
+	-- gibi: barrinha verde com o nome, embaixo do quadro (abaixo da barra de lançamento)
+	function PET.pulse(S)
+		local me = S.pieces.me
+		local b = Btn("EngenhocaUFPulsePet", me, 150, 18)
+		b:SetPoint("TOPLEFT", me, "BOTTOMLEFT", PORT - 6, -30)
+		ClickArea(b, 0, b)
+		local bar = ComicBar(b, 150, 14)
+		bar:SetPoint("LEFT", 0, 0)
+		local name = bar.top:CreateFontString(nil, "OVERLAY")
+		name:SetFont(FONT, 10, "OUTLINE")
+		name:SetPoint("LEFT", 5, 0)
+		name:SetWidth(100)
+		name:SetJustifyH("LEFT")
+		name:SetWordWrap(false)
+		local pct = bar.top:CreateFontString(nil, "OVERLAY")
+		pct:SetFont(FONT, 10, "OUTLINE")
+		pct:SetPoint("RIGHT", -4, 0)
+		local port = Face(b, 22, "RIGHT", bar, "LEFT", -2, 0)
+		S.pe = { {
+			hp = bar.bar, trail = bar.trail, hpText = pct, hpMode = "pct",
+			tintHp = function(r, g, bl) bar.bar:SetStatusBarColor(r, g, bl) end,
+			name = name, port = port,
+		} }
+		S.pet = b
+	end
+end
+
 ------------------------------------------------------------------------
 -- Atualizar
 ------------------------------------------------------------------------
-local SIDE = { player = "me", target = "tg", focus = "fo" }
+local SIDE = { player = "me", target = "tg", focus = "fo", pet = "pe" }
 local PCT = {
 	player = function(c) return UnitHealthPercent("player", true, c) end,
 	focus = function(c) return UnitHealthPercent("focus", true, c) end,
 	target = function(c) return UnitHealthPercent("target", true, c) end,
+	pet = function(c) return UnitHealthPercent("pet", true, c) end,
 }
 local PPCT = {
 	player = function(c) return UnitPowerPercent("player", nil, true, c) end,
@@ -2003,6 +2139,7 @@ local function UpdateHealth(unit, instant)
 	local okM, max = pcall(UnitHealthMax, unit)
 	local r, g, b
 	if unit == "player" then r, g, b = S.hpColor()
+	elseif unit == "pet" then r, g, b = PET.GREEN[1], PET.GREEN[2], PET.GREEN[3]
 	elseif unit == "focus" and not S.tgColor then r, g, b = FocusColor()
 	else r, g, b = (S.tgColor or k.TargetColor)() end
 	local tm = TextMode()
@@ -2014,7 +2151,7 @@ local function UpdateHealth(unit, instant)
 			-- cura chegando: líquido verde-claro acima da vida (como nos quadros de grupo)
 			if NS.Orbs and NS.Orbs.PaintIncoming then pcall(NS.Orbs.PaintIncoming, w.hp, unit, w.incMask) end
 			if w.hpVal and w.hpPct then k.FormatDualText(w.hpVal, w.hpPct, tm, okH, cur, okM, max, pf)
-			elseif w.hpText then k.FormatSingleText(w.hpText, tm, okH, cur, okM, max, pf) end
+			elseif w.hpText then k.FormatSingleText(w.hpText, (w.hpMode and tm ~= "off") and w.hpMode or tm, okH, cur, okM, max, pf) end
 			if w.low then
 				local at = tonumber(D().lowAt) or LOW_HP
 				GateLow(w.low, unit, w.exec and EXECUTE or math.max(0.05, math.min(0.9, at)), okH, cur, okM, max)
@@ -2168,6 +2305,42 @@ local function UpdateThreat()
 	end
 end
 
+-- você está com a ameaça de algum monstro (2 = puxando, 3 = segurando)? Sem o número
+-- (escondido pelo jogo), vale o "está segurando o SEU alvo?" (sim/não secreto)
+function AGGRO.Update(fight)
+	local S = Cur()
+	local f = S and S.aggro
+	if not f then return end
+	local mode = D().aggro or "flash"
+	if mode == "off" then
+		f.ag:Stop()
+		f:SetAlpha(0)
+		f.on = false
+		return
+	end
+	f.glow:SetAlpha(mode == "keep" and 0.5 or 0)
+	local ok, st = pcall(UnitThreatSituation, "player")
+	if ok and Plain(st) then
+		local on = st >= 2
+		f:SetAlpha(on and 1 or 0)
+		if on and not f.on then f.ag:Stop(); f.ag:Play() end
+		if not on then f.ag:Stop() end
+		f.on = on
+		return
+	end
+	if ok and st ~= nil then
+		local ok2, tanking = pcall(UnitDetailedThreatSituation, "player", "target")
+		if ok2 and tanking ~= nil and f.SetAlphaFromBoolean and pcall(f.SetAlphaFromBoolean, f, tanking, 1, 0) then
+			-- (sem saber a resposta, pisca ao começar a luta: só aparece se ele estiver em você)
+			if fight then f.ag:Stop(); f.ag:Play() end
+			return
+		end
+	end
+	f.ag:Stop()
+	f:SetAlpha(0)
+	f.on = false
+end
+
 local function UpdateRaid()
 	local S = Cur()
 	if not S then return end
@@ -2188,6 +2361,7 @@ local function CastShown(S, unit)
 	if not S then return nil end
 	if unit == "player" then return S.castMe end
 	if unit == "focus" then return S.castFo end
+	if unit == "pet" then return nil end
 	return S.castTg
 end
 
@@ -2252,6 +2426,15 @@ local function UpdateFocus()
 		fo.popAG:Stop()
 		fo.popAG:Play()
 	end
+end
+
+-- o bicho veio, trocou ou mudou: vida, nome e carinha dele
+function PET.Update()
+	local S = Cur()
+	if not (S and S.pe) or not (UnitExists and UnitExists("pet")) then return end
+	UpdateHealth("pet", true)
+	UpdateInfo("pet")
+	UpdatePortrait("pet")
 end
 
 -- animações que ficam rodando: líquido (nas esferas), avisos (só pulsam se acesos)
@@ -2336,6 +2519,8 @@ local function RefreshAll()
 	UpdatePortrait("player")
 	UpdateTarget()
 	UpdateFocus()
+	PET.Update()
+	AGGRO.Update()
 	local cb = CastShown(S, "player")
 	if cb then CastStart(cb) end
 end
@@ -2401,10 +2586,10 @@ local function Place(S)
 	end
 end
 
--- os quadros do jogo saem de cena (vão para um pai escondido; o do bicho e os totens ficam)
+-- os quadros do jogo saem de cena (vão para um pai escondido; os totens ficam)
 local hiddenParent
 local moved = {}
-local KEEP = { "PetFrame", "TotemFrame" }
+local KEEP = { "TotemFrame" } -- (o do bicho sai: a Engenhoca desenha a vida dele grudada na sua peça)
 local function GameFrames(hide)
 	if Locked() then return false end
 	hiddenParent = hiddenParent or CreateFrame("Frame")
@@ -2734,6 +2919,7 @@ local function OnEvent(_, ev, unit, arg2)
 	elseif ev == "PLAYER_FOCUS_CHANGED" then
 		UpdateFocus()
 	elseif ev == "PLAYER_REGEN_DISABLED" or ev == "PLAYER_REGEN_ENABLED" then
+		AGGRO.Update(ev == "PLAYER_REGEN_DISABLED")
 		local S = Cur()
 		if S then Anims(S, true, ev == "PLAYER_REGEN_DISABLED") end
 	elseif ev == "RAID_TARGET_UPDATE" then
@@ -2741,7 +2927,10 @@ local function OnEvent(_, ev, unit, arg2)
 	elseif ev == "UNIT_PORTRAIT_UPDATE" then
 		UpdatePortrait(unit)
 	elseif ev == "UNIT_THREAT_SITUATION_UPDATE" then
+		if unit == "player" then AGGRO.Update() end
 		UpdateThreat()
+	elseif ev == "UNIT_PET" then
+		if unit == "player" then PET.Update() end
 	elseif ev == "PLAYER_ENTERING_WORLD" then
 		RefreshAll()
 	else
@@ -2768,16 +2957,24 @@ local function Events(on)
 			plain = true
 			pcall(driver.RegisterEvent, driver, e)
 		end
-		if not plain then pcall(focusDriver.RegisterUnitEvent, focusDriver, e, "focus") end
+		if not plain then pcall(focusDriver.RegisterUnitEvent, focusDriver, e, "focus", "pet") end
 	end
 	for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "RAID_TARGET_UPDATE", "PLAYER_ENTERING_WORLD",
-		"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
+		"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "UNIT_PET" }) do
 		driver:RegisterEvent(e)
 	end
 end
 
 local function ShowStyle(S, on)
 	if not on then AurasOff(S) end
+	-- (o do bicho: o jogo mostra / esconde sozinho, até em combate)
+	if S.pet then
+		if on and RegisterUnitWatch then RegisterUnitWatch(S.pet)
+		else
+			if UnregisterUnitWatch then UnregisterUnitWatch(S.pet) end
+			S.pet:Hide()
+		end
+	end
 	for key, b in pairs(S.pieces) do
 		if b.unit ~= "player" then
 			if on then
@@ -2820,6 +3017,7 @@ function UF.Apply()
 		if not S then
 			S = BUILD[st]()
 			if FOCUS[st] then FOCUS[st](S) end
+			if PET[st] then PET[st](S) end
 			styles[st] = S
 		end
 		root:SetScale(Scale())
@@ -3167,6 +3365,17 @@ function UF.BuildCard(body)
 				else
 					D()[key] = val
 				end
+				if key == "aggro" then
+					-- (mostra como fica: pisca uma vez agora)
+					local S = Cur()
+					if S and S.aggro and val ~= "off" then
+						S.aggro.on = nil
+						S.aggro:SetAlpha(1)
+						S.aggro.glow:SetAlpha(val == "keep" and 0.5 or 0)
+						S.aggro.ag:Stop(); S.aggro.ag:Play()
+						if C_Timer and C_Timer.After then C_Timer.After(1.4, function() AGGRO.Update() end) end
+					end
+				end
 				if key == "castStyle" then
 					D().cast = nil -- (o antigo "Barra de lançamento nos quadros" vira esta escolha)
 					if NS.ApplyCastbar then pcall(NS.ApplyCastbar) end
@@ -3199,6 +3408,7 @@ function UF.BuildCard(body)
 		return r
 	end
 	local rLow = ChipRow(L.UF_LOW, "lowAt", { { "off", L.UF_LOW_OFF }, { 0.2, "20%" }, { 0.35, "35%" }, { 0.5, "50%" } }, L.UF_LOW_TT)
+	local rAgg = ChipRow(L.UF_AGGRO, "aggro", { { "off", L.UF_LOW_OFF }, { "flash", L.UF_AG_FLASH }, { "keep", L.UF_AG_KEEP } }, L.UF_AGGRO_TT)
 	local rCast = ChipRow(L.UF_CASTST, "castStyle", { { "bar", L.UF_CS_BAR }, { "center", L.UF_CS_MID }, { "ring", L.UF_CS_RING } }, L.UF_CASTST_TT)
 	local rAur = ChipRow(L.UF_AURAS, "auras", { { "game", L.UF_AU_GAME }, { "frame", L.UF_AU_FRAME } }, L.UF_AURAS_TT)
 	local rBuf = ChipRow(L.UF_BUFMAX, "buffMax", { { 8, "8" }, { 12, "12" }, { 20, "20" }, { 40, L.UF_BUFMAX_ALL } }, L.UF_BUFMAX_TT)
@@ -3267,6 +3477,11 @@ function UF.BuildCard(body)
 			rLow:ClearAllPoints()
 			rLow:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rLow.Paint(D().alert == false and "off" or (tonumber(D().lowAt) or 0.35))
+			if not game then y = y - 28 end
+			rAgg:SetShown(not game)
+			rAgg:ClearAllPoints()
+			rAgg:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rAgg.Paint(D().aggro or "flash")
 			if not game then y = y - 28 end
 			rCast:SetShown(not game)
 			rCast:ClearAllPoints()

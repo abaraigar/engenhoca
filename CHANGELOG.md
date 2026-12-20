@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.46
+
+- Pet bar: it now sits in the middle column, where the shaman totems and the warrior stances go, and it moves there again when you call or dismiss the pet (before, it stayed in the bottom-left corner). It also stays there in combat: when a fight starts or ends the game moves these bars back to its own corner, so now each pet and stance button is pinned to the screen on its own (the game only moves the bar box, never the buttons), in one centered row with only the buttons in use. With more than one of these bars, they stack.
+- Your frames (Orbs, Split orb, Comic): new "Aggro" warning. When a monster comes after you, the edge of your piece flashes red. "Flash and keep" leaves it faintly red while the monster is on you (it goes away when your pet takes it back).
+- Your frames (Orbs, Split orb, Comic): your pet health shows next to you. A small green orb under the left side of your orb (a green bar under the Comic frame), with the pet portrait, above your cast bar. Left click targets the pet, right click opens its menu, and your Click casting works on it (Mend Pet). It hides by itself when you have no pet, even in combat.
+
 ## 1.0.45
 
 - Macros: no more "One ability" / "Sequence" switch. Just click the abilities: one makes the usual macro, two or more make a sequence (one per press) and the "back to step 1" options show up.
