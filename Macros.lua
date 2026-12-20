@@ -17,8 +17,12 @@ local MAX_BODY = 255
 
 -- o que está sendo montado
 local state = { spell = nil, who = "mouseover", stop = false, altSelf = false, trinkets = false, recipe = "spell",
-	customBody = nil, customName = nil, customIcon = nil }
+	customBody = nil, customName = nil, customIcon = nil,
+	-- Sequência (/castsequence): cada aperto lança o próximo passo
+	mode = "one", steps = {}, rsecs = 0, rtarget = true, rcombat = true, rshift = false, startattack = false,
+	seqName = nil }
 MC.state = state
+MC.MAX_STEPS = 10
 
 ------------------------------------------------------------------------
 -- O texto da macro
@@ -27,8 +31,41 @@ local WHO_COND = {
 	mouseover = "[@mouseover,exists,nodead]", tot = "[@targettarget,exists,nodead]", focus = "[@focus,exists,nodead]",
 	self = "[@player]", cursor = "[@cursor]",
 }
+-- "reset=4/target/combat/shift" (nil = nunca volta sozinha ao 1º passo)
+function MC.ResetText(st)
+	local parts = {}
+	if (tonumber(st.rsecs) or 0) > 0 then parts[#parts + 1] = tostring(math.floor(st.rsecs)) end
+	if st.rtarget then parts[#parts + 1] = "target" end
+	if st.rcombat then parts[#parts + 1] = "combat" end
+	if st.rshift then parts[#parts + 1] = "shift" end
+	return #parts > 0 and ("reset=" .. table.concat(parts, "/")) or nil
+end
+function MC.SeqBody(st)
+	local steps = st.steps or {}
+	if #steps == 0 then return nil end
+	local lines = { "#showtooltip" }
+	if st.stop then lines[#lines + 1] = "/stopcasting" end
+	if st.startattack then lines[#lines + 1] = "/startattack" end
+	if st.trinkets then
+		lines[#lines + 1] = "/use 13"
+		lines[#lines + 1] = "/use 14"
+	end
+	local who = st.who or "normal"
+	local cond = WHO_COND[who]
+	if cond and (who == "mouseover" or who == "tot" or who == "focus") then cond = cond .. "[]" end
+	local names = {}
+	for i, e in ipairs(steps) do names[i] = e.name end
+	local parts = { "/castsequence" }
+	if cond then parts[#parts + 1] = cond end
+	local rs = MC.ResetText(st)
+	if rs then parts[#parts + 1] = rs end
+	parts[#parts + 1] = table.concat(names, ", ")
+	lines[#lines + 1] = table.concat(parts, " ")
+	return table.concat(lines, "\n")
+end
 function MC.AutoBody(st)
 	st = st or state
+	if st.mode == "seq" then return MC.SeqBody(st) end
 	if st.recipe == "mount" then return "#showtooltip\n/run C_MountJournal.SummonByID(0)" end
 	local sp = st.spell
 	if not (sp and type(sp.name) == "string") then return nil end
@@ -66,6 +103,11 @@ end
 function MC.Name(st)
 	st = st or state
 	if type(st.customName) == "string" and st.customName ~= "" then return Cut16(st.customName) end
+	if st.mode == "seq" then
+		if type(st.seqName) == "string" and st.seqName ~= "" then return Cut16(st.seqName) end
+		local e = st.steps and st.steps[1]
+		return e and Cut16(L.MC_SEQ_NAME:format(e.name)) or nil
+	end
 	if st.recipe == "mount" then return Cut16(L.MC_MOUNT_NAME) end
 	return st.spell and Cut16(st.spell.name) or nil
 end
@@ -153,6 +195,106 @@ function MC.Spells()
 	return list
 end
 
+-- o que cada aperto faz, para mostrar ao lado
+function MC.SeqExplain(st)
+	st = st or state
+	local steps = st.steps or {}
+	if #steps == 0 then return nil end
+	local out = {}
+	for i, e in ipairs(steps) do out[#out + 1] = L.MC_SEQ_PRESS:format(i, e.name) end
+	local back = {}
+	if (tonumber(st.rsecs) or 0) > 0 then back[#back + 1] = L.MC_SEQ_BACK_IDLE:format(st.rsecs) end
+	if st.rtarget then back[#back + 1] = L.MC_SEQ_R_TARGET end
+	if st.rcombat then back[#back + 1] = L.MC_SEQ_R_COMBAT end
+	if st.rshift then back[#back + 1] = L.MC_SEQ_R_SHIFT end
+	out[#out + 1] = L.MC_SEQ_BACK:format(#back > 0 and table.concat(back, ", ") or L.MC_SEQ_NEVER)
+	return table.concat(out, "\n")
+end
+
+-- Prontas por classe: só aparecem com as habilidades que você já conhece
+-- (cada passo: o 1º número que você conhece da lista). Os nomes vêm do jogo.
+MC.PRESETS = {
+	WARRIOR = {
+		{ key = "op", label = "MC_PRE_OP", name = "MC_PRE_OP_N", min = 3, secs = 4, target = true, combat = false,
+			steps = { { 2457 }, { 7384 }, { 2458 } } },
+	},
+	SHAMAN = {
+		{ key = "tot", label = "MC_PRE_TOT", name = "MC_PRE_TOT_N", min = 2, secs = 10, target = false, combat = true,
+			steps = { { 8075, 8071 }, { 3599, 8190, 8227 }, { 5675, 5394 }, { 8512, 8835, 8177 } } },
+	},
+	ROGUE = {
+		{ key = "cb", label = "MC_PRE_CB", name = "MC_PRE_CB_N", min = 4, secs = 0, target = true, combat = true,
+			steps = { { 1752 }, { 1752 }, { 1752 }, { 2098 } } },
+	},
+	WARLOCK = {
+		{ key = "dot", label = "MC_PRE_DOT", name = "MC_PRE_DOT_N", min = 2, secs = 0, target = true, combat = true,
+			steps = { { 172 }, { 980 }, { 348 } } },
+	},
+	DRUID = {
+		{ key = "dot", label = "MC_PRE_DOT", name = "MC_PRE_DOT_N", min = 2, secs = 0, target = true, combat = true,
+			steps = { { 770 }, { 8921 } } },
+	},
+	HUNTER = {
+		{ key = "mk", label = "MC_PRE_MK", name = "MC_PRE_MK_N", min = 2, secs = 0, target = true, combat = true,
+			steps = { { 1130 }, { 1978 } } },
+	},
+	PRIEST = {
+		{ key = "dot", label = "MC_PRE_DOT", name = "MC_PRE_DOT_N", min = 2, secs = 0, target = true, combat = true,
+			steps = { { 589 }, { 14914 } } },
+	},
+}
+local function KnownByName()
+	local t = {}
+	for _, e in ipairs(MC.Spells()) do t[e.name] = e end
+	return t
+end
+local function NameOf(id)
+	if C_Spell and C_Spell.GetSpellName then
+		local ok, n = pcall(C_Spell.GetSpellName, id)
+		if ok and type(n) == "string" then return n end
+	end
+	local fn = rawget(_G, "GetSpellInfo")
+	if fn then
+		local ok, n = pcall(fn, id)
+		if ok and type(n) == "string" then return n end
+	end
+end
+-- as prontas da sua classe que dá para montar agora: { pr, steps = { e... } }
+function MC.Presets()
+	local cls
+	if UnitClass then cls = select(2, UnitClass("player")) end
+	local out = {}
+	local list = cls and MC.PRESETS[cls]
+	if not list then return out end
+	local known = KnownByName()
+	for _, pr in ipairs(list) do
+		local steps = {}
+		for _, alts in ipairs(pr.steps) do
+			for _, id in ipairs(alts) do
+				local e = known[NameOf(id) or ""]
+				if e then
+					steps[#steps + 1] = e
+					break
+				end
+			end
+		end
+		if #steps >= (pr.min or 2) then out[#out + 1] = { pr = pr, steps = steps } end
+	end
+	return out
+end
+function MC.LoadPreset(p)
+	state.mode = "seq"
+	state.steps = {}
+	for i, e in ipairs(p.steps) do state.steps[i] = e end
+	state.rsecs = p.pr.secs or 0
+	state.rtarget = p.pr.target and true or false
+	state.rcombat = p.pr.combat and true or false
+	state.rshift = false
+	state.who = "normal"
+	state.seqName = L[p.pr.name]
+	state.customBody, state.customName, state.customIcon = nil, nil, nil
+end
+
 local REASON = { combat = "MC_ERR_COMBAT", nospell = "MC_ERR_NOSPELL", long = "MC_ERR_LONG", full = "MC_ERR_FULL", fail = "MC_ERR_FAIL" }
 
 ------------------------------------------------------------------------
@@ -164,13 +306,30 @@ NS.AddPage({
 	key = "macros", order = 30.2, title = L.MC_TAB, sub = L.MC_SUB, group = "actions", short = L.MC_TAB,
 	icon = "Interface\\Icons\\INV_Scroll_03", desc = L.MC_DESC,
 	build = function(body)
-		local card = NS.CardAt(body, L.MC_SEC_BUILD, 0, 340)
+		local card = NS.CardAt(body, L.MC_SEC_BUILD, 0, 374)
+		-- modo: uma habilidade ou uma sequência (cada aperto, o próximo passo)
+		local modeRow = UI.Chips(card, 14, -32, 150, { { "one", L.MC_MODE_ONE }, { "seq", L.MC_MODE_SEQ } },
+			function() return state.mode end,
+			function(v)
+				state.mode = v
+				state.customBody, state.customName, state.customIcon = nil, nil, nil
+				NS.Refresh()
+			end)
+		for _, ch in ipairs(modeRow) do
+			ch:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(L.MC_MODE_SEQ, 1, 0.82, 0.2)
+				GameTooltip:AddLine(L.MC_MODE_TT, 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			ch:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		end
 		-- 1) a habilidade: procura + ícones (roda do mouse rola)
 		local l1 = UI.Label(card, L.MC_STEP1, "GameFontHighlight", C.gold)
-		l1:SetPoint("TOPLEFT", 14, -36)
+		l1:SetPoint("TOPLEFT", 14, -70)
 		local sb = CreateFrame("Frame", nil, card)
 		sb:SetSize(150, 20)
-		sb:SetPoint("TOPRIGHT", card, "TOPRIGHT", NS.PREV_R, -32)
+		sb:SetPoint("TOPRIGHT", card, "TOPRIGHT", NS.PREV_R, -66)
 		UI.Box(sb, C.line, C.inset)
 		local search = CreateFrame("EditBox", nil, sb)
 		search:SetPoint("TOPLEFT", 6, 0)
@@ -180,7 +339,7 @@ NS.AddPage({
 		local hint = UI.Label(sb, L.MC_SEARCH, "GameFontDisableSmall", C.muted)
 		hint:SetPoint("LEFT", 6, 0)
 		local grid = CreateFrame("Frame", nil, card)
-		grid:SetPoint("TOPLEFT", 14, -58)
+		grid:SetPoint("TOPLEFT", 14, -92)
 		grid:SetSize(COLS * CELL, ROWS * CELL)
 		grid:EnableMouseWheel(true)
 		local cells, off, shown = {}, 0, {}
@@ -208,6 +367,13 @@ NS.AddPage({
 					c.icon:SetPoint("BOTTOMRIGHT", -1, 1)
 					c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 					c:SetScript("OnClick", function(self)
+						if state.mode == "seq" then
+							-- sequência: entra no fim (a mesma pode entrar mais de uma vez)
+							if #state.steps < MC.MAX_STEPS then state.steps[#state.steps + 1] = self.e end
+							state.customBody, state.customName, state.customIcon = nil, nil, nil
+							NS.Refresh()
+							return
+						end
 						state.recipe, state.spell = "spell", self.e
 						state.customBody, state.customName, state.customIcon = nil, nil, nil
 						NS.Refresh()
@@ -226,7 +392,13 @@ NS.AddPage({
 				c:SetShown(e ~= nil)
 				if e then
 					c.icon:SetTexture(e.icon or ICON)
-					UI.Paint(c.edge, (state.recipe == "spell" and state.spell and state.spell.name == e.name) and C.gold or C.line)
+					local sel
+					if state.mode == "seq" then
+						for _, x in ipairs(state.steps) do if x.name == e.name then sel = true break end end
+					else
+						sel = state.recipe == "spell" and state.spell and state.spell.name == e.name
+					end
+					UI.Paint(c.edge, sel and C.gold or C.line)
 				end
 			end
 		end
@@ -239,8 +411,60 @@ NS.AddPage({
 		search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 		search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
+		-- passos da sequência (só no modo Sequência): logo abaixo da grade
+		local gridBottom = -92 - ROWS * CELL
+		local stepsLbl = UI.Label(card, L.MC_SEQ_STEPS, "GameFontHighlightSmall", C.muted)
+		stepsLbl:SetPoint("TOPLEFT", 14, gridBottom - 8)
+		local stepsEmpty = UI.Label(card, L.MC_SEQ_EMPTY, "GameFontDisableSmall", C.muted)
+		stepsEmpty:SetPoint("TOPLEFT", 14, gridBottom - 30)
+		local stepBtns = {}
+		for i = 1, MC.MAX_STEPS do
+			local b = CreateFrame("Button", nil, card)
+			b:SetSize(26, 26)
+			b:SetPoint("TOPLEFT", 14 + (i - 1) * 32, gridBottom - 24)
+			b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			UI.Box(b, C.line, { 0, 0, 0, 1 })
+			b.icon = b:CreateTexture(nil, "ARTWORK")
+			b.icon:SetPoint("TOPLEFT", 1, -1)
+			b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+			b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			b.num = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+			b.num:SetPoint("BOTTOMRIGHT", -1, 1)
+			b.num:SetText(i)
+			b:SetScript("OnClick", function(self, button)
+				local st = state.steps
+				if button == "RightButton" then
+					table.remove(st, i)
+				elseif i > 1 and st[i] then
+					st[i - 1], st[i] = st[i], st[i - 1]
+				end
+				state.customBody = nil
+				NS.Refresh()
+			end)
+			b:SetScript("OnEnter", function(self)
+				local e = state.steps[i]
+				if not e then return end
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:SetText(L.MC_SEQ_PRESS:format(i, e.name), 1, 1, 1)
+				GameTooltip:AddLine(L.MC_SEQ_STEP_TT, 0.9, 0.9, 0.9, true)
+				GameTooltip:Show()
+			end)
+			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			stepBtns[i] = b
+		end
+		local clearSteps = CreateFrame("Button", nil, card)
+		clearSteps:SetSize(60, 16)
+		clearSteps:SetPoint("TOPLEFT", 14 + MC.MAX_STEPS * 32, gridBottom - 29)
+		clearSteps.t = UI.Label(clearSteps, L.MC_SEQ_CLEAR, "GameFontHighlightSmall", C.gold)
+		clearSteps.t:SetPoint("LEFT", 0, 0)
+		clearSteps:SetScript("OnClick", function()
+			wipe(state.steps)
+			state.seqName, state.customBody = nil, nil
+			NS.Refresh()
+		end)
+
 		-- 2) em quem
-		local y = -58 - ROWS * CELL - 10
+		local y = gridBottom - 10
 		local l2 = UI.Label(card, L.MC_STEP2, "GameFontHighlight", C.gold)
 		l2:SetPoint("TOPLEFT", 14, y)
 		local whoRow1 = UI.Chips(card, 14, y - 20, 132, { { "normal", L.MC_WHO_NORMAL }, { "mouseover", L.MC_WHO_MOUSE }, { "tot", L.MC_WHO_TOT } },
@@ -260,22 +484,76 @@ NS.AddPage({
 			end
 		end
 
-		-- 3) extras
-		y = y - 86
+		-- 3) extras (uma habilidade) / 3) volta ao 1º passo + 4) extras (sequência)
 		local l3 = UI.Label(card, L.MC_STEP3, "GameFontHighlight", C.gold)
-		l3:SetPoint("TOPLEFT", 14, y)
-		local ex = {
-			{ "stop", L.MC_EX_STOP }, { "altSelf", L.MC_EX_ALT }, { "trinkets", L.MC_EX_TRINK },
-		}
-		for i, o in ipairs(ex) do
-			local ck = UI.Check(card, o[2], function() return state[o[1]] end, function(v)
-				state[o[1]] = v and true or false
+		local function Chk(key, text)
+			local ck = UI.Check(card, text, function() return state[key] end, function(v)
+				state[key] = v and true or false
 				state.customBody = nil
 				NS.Refresh()
 			end)
-			ck:SetPoint("TOPLEFT", 14, y - 18 - (i - 1) * 22)
 			ck:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+			return ck
 		end
+		local exOne = { Chk("stop", L.MC_EX_STOP), Chk("altSelf", L.MC_EX_ALT), Chk("trinkets", L.MC_EX_TRINK) }
+		local lReset = UI.Label(card, L.MC_SEQ_RESET, "GameFontHighlight", C.gold)
+		local idleLbl = UI.TipLabel(card, L.MC_SEQ_IDLE, L.MC_SEQ_IDLE_TT)
+		local idleRow = UI.Chips(card, 0, 0, 52, { { 0, L.MC_SEQ_NEVER }, { 3, "3 s" }, { 5, "5 s" }, { 10, "10 s" }, { 30, "30 s" } },
+			function() return tonumber(state.rsecs) or 0 end,
+			function(v) state.rsecs = v; state.customBody = nil; NS.Refresh() end)
+		local resetChk = { Chk("rtarget", L.MC_SEQ_R_TARGET), Chk("rcombat", L.MC_SEQ_R_COMBAT), Chk("rshift", L.MC_SEQ_R_SHIFT) }
+		local lEx2 = UI.Label(card, L.MC_SEQ_EXTRAS, "GameFontHighlight", C.gold)
+		local exSeq = { Chk("startattack", L.MC_EX_ATTACK), Chk("stop", L.MC_EX_STOP), Chk("trinkets", L.MC_EX_TRINK) }
+		local seqOnly = { stepsLbl, lReset, idleLbl, lEx2, clearSteps }
+		for _, t in ipairs({ idleRow, resetChk, exSeq }) do for _, w in ipairs(t) do seqOnly[#seqOnly + 1] = w end end
+		local whoChips = {}
+		for _, row in ipairs({ whoRow1, whoRow2 }) do for _, ch in ipairs(row) do whoChips[#whoChips + 1] = ch end end
+		-- arruma tudo conforme o modo (a sequência tem os passos e a volta ao 1º)
+		local function Arrange()
+			local seq = state.mode == "seq"
+			for _, w in ipairs(seqOnly) do w:SetShown(seq) end
+			for _, w in ipairs(exOne) do w:SetShown(not seq) end
+			l1:SetText(seq and L.MC_SEQ_STEP1 or L.MC_STEP1)
+			local yy = seq and (gridBottom - 58) or (gridBottom - 10)
+			l2:ClearAllPoints()
+			l2:SetPoint("TOPLEFT", 14, yy)
+			for k, ch in ipairs(whoChips) do
+				ch:ClearAllPoints()
+				ch:SetPoint("TOPLEFT", 14 + ((k - 1) % 3) * 140, yy - 20 - math.floor((k - 1) / 3) * 30)
+			end
+			yy = yy - 86
+			local function Col(list, y0)
+				for i, w in ipairs(list) do
+					w:ClearAllPoints()
+					w:SetPoint("TOPLEFT", 14, y0 - (i - 1) * 22)
+					w:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+				end
+				return y0 - #list * 22
+			end
+			local bottom
+			if seq then
+				lReset:ClearAllPoints()
+				lReset:SetPoint("TOPLEFT", 14, yy)
+				idleLbl:ClearAllPoints()
+				idleLbl:SetPoint("TOPLEFT", 14, yy - 26)
+				for k, ch in ipairs(idleRow) do
+					ch:ClearAllPoints()
+					ch:SetPoint("TOPLEFT", 96 + (k - 1) * 58, yy - 20)
+				end
+				local y2 = Col(resetChk, yy - 50)
+				lEx2:ClearAllPoints()
+				lEx2:SetPoint("TOPLEFT", 14, y2 - 8)
+				bottom = Col(exSeq, y2 - 26)
+				l3:Hide()
+			else
+				l3:Show()
+				l3:ClearAllPoints()
+				l3:SetPoint("TOPLEFT", 14, yy)
+				bottom = Col(exOne, yy - 18)
+			end
+			card:SetHeight(math.max(260, -bottom + 14))
+		end
+		MC.Arrange = Arrange
 
 		-- exemplo: a macro como vai ficar (ícone, nome, texto) e os botões
 		local p = UI.Preview(card)
@@ -287,11 +565,25 @@ NS.AddPage({
 		nm:SetPoint("LEFT", icon, "RIGHT", 8, 0)
 		nm:SetPoint("RIGHT", p, "RIGHT", -8, 0)
 		nm:SetWordWrap(false)
+		-- sequência: o que cada aperto faz
+		local explain = UI.Label(p, "", "GameFontHighlightSmall", C.text)
+		explain:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -8)
+		explain:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+		explain:SetJustifyH("LEFT")
+		explain:SetSpacing(2)
 		-- caixa editável do comando (atualiza ao vivo ao montar e permite ajustar na mão)
 		local txtWrap = CreateFrame("Frame", nil, p)
-		txtWrap:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -8)
-		txtWrap:SetPoint("RIGHT", p, "RIGHT", -8, 0)
-		txtWrap:SetPoint("BOTTOM", p, "BOTTOM", 0, 96)
+		local function PlaceTxt(seq)
+			txtWrap:ClearAllPoints()
+			if seq then
+				txtWrap:SetPoint("TOPLEFT", explain, "BOTTOMLEFT", 0, -8)
+			else
+				txtWrap:SetPoint("TOPLEFT", icon, "BOTTOMLEFT", 0, -8)
+			end
+			txtWrap:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+			txtWrap:SetPoint("BOTTOM", p, "BOTTOM", 0, 96)
+		end
+		PlaceTxt(false)
 		UI.Box(txtWrap, C.line, { 0.04, 0.04, 0.04, 0.9 })
 		local txtScroll = CreateFrame("ScrollFrame", nil, txtWrap)
 		txtScroll:SetPoint("TOPLEFT", 6, -6)
@@ -372,11 +664,49 @@ NS.AddPage({
 		drag:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 		-- 2º cartão: prontas + as que a Engenhoca criou
-		local c2 = NS.CardAt(body, L.MC_SEC_MINE, -350, 150)
+		local c2 = NS.CardAt(body, L.MC_SEC_MINE, -384, 150)
+		-- segue a altura do 1º cartão (a sequência é mais alta)
+		c2:ClearAllPoints()
+		c2:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -10)
+		c2:SetPoint("RIGHT", body, "RIGHT", 0, 0)
 		local mount = UI.Button(c2, 170, 24, L.MC_MOUNT)
 		mount:SetPoint("TOPLEFT", 14, -36)
+		-- prontas da sua classe (sequências)
+		local preBtns = {}
+		local function PaintPresets()
+			local list = MC.Presets()
+			for i = 1, math.max(#list, #preBtns) do
+				local b = preBtns[i]
+				if not b and list[i] then
+					b = UI.Button(c2, 190, 24, "")
+					b:SetPoint("TOPLEFT", 14 + i * 198, -36)
+					b:SetScript("OnClick", function(self)
+						if self.p then
+							MC.LoadPreset(self.p)
+							NS.Refresh()
+						end
+					end)
+					b:SetScript("OnEnter", function(self)
+						if not self.p then return end
+						GameTooltip:SetOwner(self, "ANCHOR_TOP")
+						GameTooltip:SetText(L[self.p.pr.label], 1, 0.82, 0.2)
+						GameTooltip:AddLine(L.MC_PRE_TT, 0.9, 0.9, 0.9, true)
+						for k, e in ipairs(self.p.steps) do GameTooltip:AddLine(L.MC_SEQ_PRESS:format(k, e.name), 1, 1, 1) end
+						GameTooltip:Show()
+					end)
+					b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+					preBtns[i] = b
+				end
+				if b then
+					b.p = list[i]
+					b:SetShown(list[i] ~= nil and i <= 2)
+					if list[i] then b.text:SetText(L[list[i].pr.label]) end
+				end
+			end
+		end
 		mount:SetScript("OnClick", function()
 			state.recipe = "mount"
+			state.mode = "one"
 			state.customBody, state.customName, state.customIcon = nil, nil, nil
 			NS.Refresh()
 		end)
@@ -457,12 +787,27 @@ NS.AddPage({
 
 		UI.track[#UI.track + 1] = {
 			Update = function()
+				Arrange()
 				PaintGrid()
 				PaintMine()
+				PaintPresets()
+				local seq = state.mode == "seq"
+				for i, b in ipairs(stepBtns) do
+					local e = state.steps[i]
+					b:SetShown(seq and e ~= nil)
+					if e then b.icon:SetTexture(e.icon or ICON) end
+				end
+				stepsEmpty:SetShown(seq and #state.steps == 0)
+				local ex = seq and MC.SeqExplain() or nil
+				explain:SetText(ex or "")
+				explain:SetShown(ex ~= nil)
+				PlaceTxt(ex ~= nil)
 				local bodyText = MC.Body()
 				local name = MC.Name()
 				if state.customIcon then
 					icon:SetTexture(state.customIcon)
+				elseif seq then
+					icon:SetTexture(state.steps[1] and state.steps[1].icon or ICON)
 				elseif state.recipe == "mount" then
 					icon:SetTexture("Interface\\Icons\\Ability_Mount_RidingHorse")
 				else

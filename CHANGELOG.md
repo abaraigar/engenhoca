@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.44
+
+- Macros: new "Sequence" mode (/castsequence). Click the abilities in order (the same one can repeat), reorder or remove them, pick on whom, when it goes back to step 1 (idle for 3-30 s, changing target, leaving combat, holding Shift) and extras (auto attack, stop casting, trinkets). The example explains each press. Ready-made sequences for your class (warrior stance dance for Overpower, shaman totems one per press, rogue combo, DoTs...) only show when you know the abilities.
+
 ## 1.0.43
 
 - Rotation: "Missing on you" (Battle Shout, seals...) no longer shows all fight long. In combat WoW Forever hides some of your buffs, so the Engenhoca now keeps its own timer: when the buff ends (read out of combat) or, if you cast it mid-fight, its duration (learned out of combat; 2 min until then).
