@@ -4137,10 +4137,11 @@ local function RunLayout()
 				castY = math.max(castY, 396 + oy)
 			end
 		end
-		-- com o Grupo ligado, a Barra de Destaque fica no meio, logo acima dos totens / posturas
-		-- (abaixo do personagem), e a barra de lançamento sobe para cima dela
+		-- a Barra de Destaque fica no meio, logo acima dos totens / posturas (abaixo do
+		-- personagem), e a barra de lançamento sobe para cima dela. Vale com ou sem o Grupo:
+		-- solta no lugar padrão da tela ela caía em cima das posturas (guerreiro)
 		local centerBar
-		if pActive and not isPadCP then
+		if not isPadCP then
 			centerBar = { x = stackX, y = castY, col = true }
 			local hh = NS.Cooldowns and NS.Cooldowns.BarHeight and NS.Cooldowns.BarHeight() or 0
 			if hh > 0 then castY = castY + hh + 8 end
@@ -4190,8 +4191,8 @@ local function RunLayout()
 		-- na borda nem encosta no dragão do Alvo!) e Caixa de Drop logo acima da linha dos retratos!
 		local pfCenterX = anchorSide and (stackX - pfOffX - 110) or (stackX - pfOffX)
 		local zoneTopY  = pfBotY + 96
-		-- Barra de Destaque com o Grupo (Healer) ligado: no meio, acima dos totens (centerBar); no controle
-		-- nativo vai para cima do retrato esquerdo. Sem Grupo, fica no centro padrão da tela
+		-- Barra de Destaque: no meio, acima dos totens / posturas (centerBar); no controle nativo,
+		-- com o Grupo ligado, vai para cima do retrato esquerdo
 		hbarDock = centerBar or (pActive and { x = pfCenterX, y = zoneTopY }) or nil
 		-- Cruz MMO no controle nativo: a barra de lançamento fica logo acima das cruzes (y >= 396), na altura
 		-- dos pés do boneco; a Barra de Destaque (Procs/DoTs) no meio da tela ficava em cima dela ou na frente

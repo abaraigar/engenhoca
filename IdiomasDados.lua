@@ -773,6 +773,7 @@ really appreciate it=agradeço muito;appreciate it=agradeço;much appreciated=mu
 -- servidor e saíam erradas ou sem tradução. Palavras iguais ao português ficam de fora
 -- (atrapalhariam a detecção da língua).
 LD.EN_FIX2 = [[
+doin=fazendo;wat=o que;
 hunter=caçador;hunters=caçadores;paladin=paladino;paladins=paladinos;drood=druida;king=rei;kings=bênção dos reis;
 open=abrir;opened=abriu;opening=abrindo;enter=entrar;key=chave;keys=chaves;talk=falar;talking=falando;speak=falar;switch=trocar;
 weird=estranho;whack=horrível;scuffed=bugado;valuable=valioso;tempted=tentado;probably=provavelmente;wherever=onde;
@@ -792,6 +793,7 @@ LD.EN_GLOSS2 = [[
 los=linha de visão;lfw=procurando trabalho;ig=eu acho;les=vamos;
 ]]
 LD.EN2_FIX2 = [[
+wat up=e aí;what up=e aí;how we doin=como estamos;how we doing=como estamos;how are we doing=como estamos;how u doin=como você está;how you doin=como você está;how u doing=como você está;how you doing=como você está;how r u=como você está;what are you doing=o que você está fazendo;what are you doin=o que você está fazendo;what r u doing=o que você está fazendo;wat r u doing=o que você está fazendo;what u doing=o que você está fazendo;
 first time=primeira vez;my first time=minha primeira vez;not sure=não tenho certeza;im not sure=não tenho certeza;i'm not sure=não tenho certeza;
 pick up=pegar;picked up=pegou;pick it up=pega;finishing up=terminando;a lot=muito;all day=o dia todo;the past two days=os últimos dois dias;
 i got you=deixa comigo;i got you guys=deixa comigo pessoal;thats what she said=foi o que ela disse;that's what she said=foi o que ela disse;

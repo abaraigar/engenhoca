@@ -51,7 +51,7 @@ G.STEPS = {
 	{ icon = "Interface\\Icons\\INV_Misc_Coin_01", title = "GD_S6_TITLE", say = "GD_S6_SAY", items = {
 		{ label = "GD_I_BAGS", desc = "GD_I_BAGS_D", keys = { { "bags.on", false }, { "ah.bags", false } } },
 		{ label = "GD_I_AH", pv = "ah", desc = "GD_I_AH_D", keys = { { "ah.tooltip", false }, { "ah.panel", false } } },
-		{ label = "GD_I_UP", pv = "up", desc = "GD_I_UP_D", keys = { { "up.tab", false }, { "up.questMarks", false }, { "up.huntNotice", false } } },
+		{ label = "GD_I_UP", pv = "up", desc = "GD_I_UP_D", keys = { { "up.tab", false }, { "up.questMarks", false }, { "up.huntNotice", false }, { "up.dgWin", false } } },
 		{ label = "GD_I_PROF", desc = "GD_I_PROF_D", keys = { { "prof.mini", false }, { "prof.helpers", false } } },
 	} },
 	{ icon = "Interface\\Icons\\INV_Gizmo_01", title = "GD_S7_TITLE", say = "GD_S7_SAY", items = {

@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.41
+
+- Dungeon upgrades window: when you enter a dungeon, a small window lists the items there (bosses and quests) that upgrade your character for your current spec, with the %. Only opens if there is an upgrade; minimize, close (back next dungeon) or turn it off in Upgrades options.
+- Party frames (shaman): your totems on each member, one icon per element with a buff. Lit = getting the buff, dim = too far; nothing when that totem is not down. Works in combat. Option in Party frames.
+- Bags: items needed by a quest in your log always go to Quest (even if a profession route also uses them), so you don't sell them by accident.
+- Highlight bar: with the orb layout it always docks in the center stack, above the stance/totem row, instead of overlapping the stance buttons (warrior).
+- Chat translation: "wat up", "how we doin" and similar slang.
+
 ## 1.0.40
 
 - Combat numbers: damage and healing from your totems and guardians now show (e.g. Magma, Searing and Fire Nova Totem, Healing Stream pulses). Before, only you and your pet counted.

@@ -31,6 +31,7 @@ NS.DEFAULTS.up = {
 	badges = false,  -- a % nas peças da janela do personagem (o usuário não gostou: desligada)
 	view = "list",   -- "list" (itens), "stats" (como ficariam os atributos) ou "hunt" (lista para pegar)
 	huntNotice = true, -- ao entrar na masmorra: o que da lista dá para pegar ali
+	dgWin = true,    -- ao entrar na masmorra: janelinha com o que de lá melhora o personagem (com a %)
 	questMarks = true, -- recompensa de missão: moeda na que vale mais ouro, seta e % na que mais melhora
 	maxPrice = 0,    -- filtro Leilão: preço máximo por peça, em ouro (0 = sem limite)
 	rich = false,    -- filtro Leilão: true = maior melhoria (ignora o preço)
@@ -6033,9 +6034,13 @@ do
 			-- depois de /reload dentro da masmorra não repete o aviso
 			local quiet = event == "PLAYER_ENTERING_WORLD" and b == true
 			if C_Timer and C_Timer.After then
-				C_Timer.After(3, function() pcall(M.HuntNotice, quiet) end)
+				C_Timer.After(3, function()
+					pcall(M.HuntNotice, quiet)
+					pcall(M.DungeonWin, quiet)
+				end)
 			else
 				pcall(M.HuntNotice, quiet)
+				pcall(M.DungeonWin, quiet)
 			end
 			return
 		end
@@ -6889,7 +6894,7 @@ NS.AddPage({
 	key = "upgrades", order = 50.3, title = L.UP_TITLE, sub = L.UP_SUB_TAB, group = "items", short = L.UP_TITLE,
 	icon = "Interface\\Icons\\INV_Chest_Chain_05", desc = L.UP_DESC,
 	build = function(body)
-		local card = NS.CardAt(body, L.UP_TITLE, 0, 512)
+		local card = NS.CardAt(body, L.UP_TITLE, 0, 556)
 		local tb = UI.Check(card, L.UP_OPT_TAB, function() return D().tab ~= false end, function(v)
 			D().tab = v and true or false
 			M.UpdateTab()
@@ -6911,28 +6916,35 @@ NS.AddPage({
 		end, L.UP_OPT_NOTICE_DESC)
 		hn:SetPoint("TOPLEFT", 14, -112)
 		hn:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+		local dw = UI.Check(card, L.UP_OPT_DGWIN, function() return D().dgWin ~= false end, function(v)
+			D().dgWin = v and true or false
+			if not v and M.DungeonWinHide then M.DungeonWinHide() end
+			NS.Refresh()
+		end, L.UP_OPT_DGWIN_DESC)
+		dw:SetPoint("TOPLEFT", 14, -156)
+		dw:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local qm = UI.Check(card, L.UP_OPT_QMARK, function() return D().questMarks ~= false end, function(v)
 			D().questMarks = v and true or false
 			pcall(M.PaintRewards)
 			NS.Refresh()
 		end, L.UP_OPT_QMARK_DESC)
-		qm:SetPoint("TOPLEFT", 14, -156)
+		qm:SetPoint("TOPLEFT", 14, -200)
 		qm:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local itip = UI.Check(card, L.UP_OPT_ITEMTIP, function() return D().itemTip ~= false end, function(v)
 			D().itemTip = v and true or false
 			NS.Refresh()
 		end, L.UP_OPT_ITEMTIP_DESC)
-		itip:SetPoint("TOPLEFT", 14, -200)
+		itip:SetPoint("TOPLEFT", 14, -244)
 		itip:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sa = UI.Slider(card, L.UP_OPT_AHEAD, 0, 5, 1, function() return tonumber(D().ahead) or 2 end,
 			function(v) D().ahead = v; ResetCandidates(); dirty = true end,
 			function(v) return string.format(L.UP_OPT_AHEAD_FMT, v) end)
-		sa:SetPoint("TOPLEFT", 14, -256)
+		sa:SetPoint("TOPLEFT", 14, -300)
 		sa:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sp = UI.Slider(card, L.UP_OPT_PER_SLOT, 1, 5, 1, function() return tonumber(D().perSlot) or 3 end,
 			function(v) D().perSlot = v; dirty = true end,
 			function(v) return tostring(v) end)
-		sp:SetPoint("TOPLEFT", 14, -308)
+		sp:SetPoint("TOPLEFT", 14, -352)
 		sp:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local sm = UI.Slider(card, L.UP_OPT_MIN, 0, 30, 1, function() return tonumber(D().minTotal) or 5 end,
 			function(v) D().minTotal = v; dirty = true end,
@@ -6941,10 +6953,10 @@ NS.AddPage({
 				if L.DECIMAL == "," then s = s:gsub("%.", ",") end
 				return s
 			end)
-		sm:SetPoint("TOPLEFT", 14, -360)
+		sm:SetPoint("TOPLEFT", 14, -404)
 		sm:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		local how = UI.Label(card, L.UP_HOW, "GameFontHighlightSmall", C.muted)
-		how:SetPoint("TOPLEFT", 14, -412)
+		how:SetPoint("TOPLEFT", 14, -456)
 		how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
 		how:SetJustifyH("LEFT")
 		local pv = UPPreview(card)
@@ -7022,4 +7034,250 @@ NS.Slash.abas = function()
 		end
 	end
 	pcall(Dump, ref, 0)
+end
+
+------------------------------------------------------------------------
+-- Janelinha "Melhorias aqui": ao entrar numa masmorra, os itens de lá
+-- (chefes e missões) que melhoram o personagem na especialização de agora,
+-- com a % (a mesma conta da aba). Só abre se houver alguma melhoria; é uma
+-- opção (up.dgWin). Fechar = só volta na próxima masmorra; minimizar = só o
+-- título. Arrasta pelo título. Nada roda fora da masmorra.
+------------------------------------------------------------------------
+do
+	local W
+	local rows = {}
+	local MAXR, ROW_H, WIDTH, HEAD_H = 8, 30, 270, 42
+	local tries = 0
+	-- (a lista fica só na memória; no arquivo, só a masmorra, fechada e minimizada)
+	local cur = {}
+	local function St()
+		if type(D().dgState) ~= "table" then D().dgState = {} end
+		return D().dgState
+	end
+	-- os itens desta masmorra que melhoram (o melhor de cada, sem repetir), da maior % para a menor
+	local function DungeonItems(name)
+		local res = M.Compute("all")
+		if type(res) ~= "table" or res.noFDJ then return nil end
+		local minG = (tonumber(D().minTotal) or 5) / 10
+		local best = {}
+		for _, s in pairs(res.bySlot or {}) do
+			if type(s) == "table" and not s.off then
+				for _, it in ipairs(s.list or {}) do
+					local id = it.info and it.info.id
+					if id and (it.src == "boss" or it.src == "quest") and it.gain and it.gain >= minG and it.gain > 0
+						and SameDungeon(it, name) and not (best[id] and best[id].gain >= it.gain) then
+						best[id] = it
+					end
+				end
+			end
+		end
+		local out = {}
+		for _, it in pairs(best) do out[#out + 1] = it end
+		table.sort(out, function(a, b) return a.gain > b.gain end)
+		return out, res
+	end
+	local function Save()
+		local p, _, rp, x, y = W:GetPoint()
+		D().dgPos = { p = p, rp = rp, x = math.floor((x or 0) + 0.5), y = math.floor((y or 0) + 0.5) }
+	end
+	local function Place()
+		W:ClearAllPoints()
+		local ps = D().dgPos
+		if type(ps) == "table" and ps.p then
+			W:SetPoint(ps.p, UIParent, ps.rp or ps.p, ps.x or 0, ps.y or 0)
+		else
+			-- (padrão: lado direito, abaixo do mapinha)
+			W:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -24, -250)
+		end
+	end
+	local function Row(i)
+		local r = rows[i]
+		if r then return r end
+		r = CreateFrame("Button", nil, W.body)
+		r:SetHeight(ROW_H)
+		r:SetPoint("TOPLEFT", 6, -((i - 1) * ROW_H))
+		r:SetPoint("RIGHT", W.body, "RIGHT", -6, 0)
+		local hl = r:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(1, 1, 1, 0.06)
+		r.icon = r:CreateTexture(nil, "ARTWORK")
+		r.icon:SetSize(24, 24)
+		r.icon:SetPoint("LEFT", 2, 0)
+		r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		r.gain = UI.Label(r, "", "GameFontHighlight", C.on)
+		r.gain:SetPoint("RIGHT", -2, 5)
+		r.gain:SetJustifyH("RIGHT")
+		r.name = UI.Label(r, "", "GameFontHighlightSmall")
+		r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, 0)
+		r.name:SetPoint("RIGHT", r.gain, "LEFT", -6, 0)
+		r.name:SetWordWrap(false)
+		r.sub = UI.Label(r, "", "GameFontDisableSmall", C.muted)
+		r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 6, 0)
+		r.sub:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+		r.sub:SetWordWrap(false)
+		r:RegisterForClicks("LeftButtonUp")
+		r:SetScript("OnEnter", function(self)
+			if not self.link then return end
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+			GameTooltip:Show()
+		end)
+		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		-- Shift: o link no chat · Ctrl: provador (o jeito do jogo)
+		r:SetScript("OnClick", function(self)
+			if self.link and HandleModifiedItemClick then pcall(HandleModifiedItemClick, self.link) end
+		end)
+		rows[i] = r
+		return r
+	end
+	local function Build()
+		if W then return W end
+		W = CreateFrame("Frame", "EngenhocaDungeonUpgrades", UIParent)
+		W:SetSize(WIDTH, HEAD_H)
+		W:SetFrameStrata("MEDIUM")
+		W:SetClampedToScreen(true)
+		W:SetMovable(true)
+		W:EnableMouse(true)
+		W:RegisterForDrag("LeftButton")
+		W:SetScript("OnDragStart", function(f) f:StartMoving() end)
+		W:SetScript("OnDragStop", function(f) f:StopMovingOrSizing(); Save() end)
+		UI.Box(W, C.line, C.bg)
+		UI.Shadow(W)
+		W.title = UI.Label(W, "", "GameFontNormal", C.gold)
+		W.title:SetPoint("TOPLEFT", 10, -8)
+		W.title:SetPoint("RIGHT", W, "RIGHT", -50, 0)
+		W.title:SetWordWrap(false)
+		W.sub = UI.Label(W, "", "GameFontHighlightSmall", C.muted)
+		W.sub:SetPoint("TOPLEFT", 10, -24)
+		W.sub:SetPoint("RIGHT", W, "RIGHT", -10, 0)
+		W.sub:SetWordWrap(false)
+		local close = UI.CloseButton(W, 18)
+		close:SetPoint("TOPRIGHT", -5, -5)
+		close:SetScript("OnClick", function()
+			St().closed = true
+			W:Hide()
+		end)
+		close:HookScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(L.UP_DG_CLOSE_TT, 1, 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		close:HookScript("OnLeave", function() GameTooltip:Hide() end)
+		-- minimizar / abrir: um traço (minimizar) ou um "+" (abrir), desenhados
+		local mini = CreateFrame("Button", nil, W)
+		mini:SetSize(18, 18)
+		mini:SetPoint("RIGHT", close, "LEFT", -2, 0)
+		mini.h = UI.Tex(mini, "ARTWORK", C.muted)
+		mini.h:SetSize(9, 2)
+		mini.h:SetPoint("CENTER")
+		mini.v = UI.Tex(mini, "ARTWORK", C.muted)
+		mini.v:SetSize(2, 9)
+		mini.v:SetPoint("CENTER")
+		mini:SetScript("OnClick", function()
+			St().mini = not St().mini
+			M.DungeonWinPaint()
+		end)
+		mini:SetScript("OnEnter", function(self)
+			UI.Paint(self.h, C.white); UI.Paint(self.v, C.white)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(St().mini and L.UP_DG_OPEN or L.UP_DG_MINI, 1, 1, 1)
+			GameTooltip:Show()
+		end)
+		mini:SetScript("OnLeave", function(self)
+			UI.Paint(self.h, C.muted); UI.Paint(self.v, C.muted)
+			GameTooltip:Hide()
+		end)
+		W.mini = mini
+		W.body = CreateFrame("Frame", nil, W)
+		W.body:SetPoint("TOPLEFT", 0, -HEAD_H)
+		W.body:SetPoint("RIGHT", W, "RIGHT", 0, 0)
+		W.foot = UI.Label(W, "", "GameFontDisableSmall", C.muted)
+		W.foot:SetPoint("BOTTOMLEFT", 10, 7)
+		W.foot:SetPoint("RIGHT", W, "RIGHT", -10, 0)
+		W.foot:SetWordWrap(false)
+		Place()
+		W:Hide()
+		return W
+	end
+	function M.DungeonWinPaint()
+		if not W then return end
+		local s = St()
+		local items = cur.items or {}
+		W.title:SetText(string.format(L.UP_DG_TITLE, cur.dshow or s.name or "?"))
+		local roleTxt = L["UP_ROLE_" .. tostring(cur.role)] or tostring(cur.role or "")
+		W.sub:SetText(string.format(L.UP_DG_SUB, #items, roleTxt))
+		W.mini.v:SetShown(s.mini and true or false)
+		local n = math.min(#items, MAXR)
+		for i, r in ipairs(rows) do if i > n then r:Hide() end end
+		if s.mini then
+			W.body:Hide()
+			W.foot:Hide()
+			W:SetHeight(HEAD_H)
+			return
+		end
+		W.body:Show()
+		W.body:SetHeight(n * ROW_H)
+		for i = 1, n do
+			local it, r = items[i], Row(i)
+			local info = it.info
+			r.link = info.link
+			r.icon:SetTexture(info.icon or 134400)
+			r.name:SetText(info.name or ("item " .. tostring(info.id)))
+			local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality or 1]
+			if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(C.text[1], C.text[2], C.text[3]) end
+			r.gain:SetText(GainText(it))
+			local who = it.boss and (it.src == "quest" and string.format(L.UP_H_QUEST_SHORT, it.boss) or it.boss)
+				or (it.src == "quest" and L.UP_TAG_QUEST or L.UP_TAG_BOSS)
+			local slotName = SlotName(it.vs or it.slot)
+			r.sub:SetText(slotName and (who .. "  ·  " .. string.format(L.UP_DG_SWAP, slotName)) or who)
+			r:Show()
+		end
+		local more = #items - n
+		W.foot:SetText(more > 0 and string.format(L.UP_DG_MORE, more) or L.UP_DG_FOOT)
+		W.foot:Show()
+		W:SetHeight(HEAD_H + n * ROW_H + 26)
+	end
+	function M.DungeonWinHide()
+		if W then W:Hide() end
+	end
+	-- ao entrar (ou mudar de zona): abre se for masmorra e tiver melhoria
+	function M.DungeonWin(quiet)
+		local inInst, itype = false, nil
+		if IsInInstance then inInst, itype = IsInInstance() end
+		local name = inInst and GetInstanceInfo and (GetInstanceInfo()) or nil
+		local s = St()
+		if not inInst or (itype ~= "party" and itype ~= "raid") or type(name) ~= "string" or IsSecret(name) then
+			-- saiu: esquece (na próxima entrada abre de novo)
+			D().dgState = nil
+			cur = {}
+			if W then W:Hide() end
+			return
+		end
+		if D().dgWin == false then return end
+		local same = s.name == name
+		-- /reload ou troca de área dentro da mesma masmorra: fechou = continua fechada
+		if same and s.closed then return end
+		if not same then
+			D().dgState = { name = name, mini = false }
+			s = St()
+		end
+		local items, res = DungeonItems(name)
+		-- (o jogo ainda está carregando os itens: tenta de novo daqui a pouco)
+		if res and (res.loading or 0) > 0 and tries < 3 and C_Timer and C_Timer.After then
+			tries = tries + 1
+			C_Timer.After(2, function() pcall(M.DungeonWin, true) end)
+		else
+			tries = 0
+		end
+		if not items or #items == 0 then
+			if W then W:Hide() end
+			return
+		end
+		cur.items = items
+		cur.role = res and res.role
+		cur.dshow = items[1].dshow or name
+		Build()
+		M.DungeonWinPaint()
+		W:Show()
+	end
 end

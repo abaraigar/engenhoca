@@ -78,6 +78,12 @@ end
 function BG.SectionOf(info, questInfo, inSet)
 	if inSet then return "set" end
 	local AH = NS.Leilao
+	-- pedido por uma missão que você tem agora vem antes de tudo (mesmo que a rota
+	-- de profissão também use: vender sem querer faria perder o progresso da missão)
+	if AH and AH.ForActiveQuest then
+		local okQ, q = pcall(AH.ForActiveQuest, info.itemID)
+		if okQ and q then return "quest" end
+	end
 	if AH and AH.Classify then
 		local ok, cat, why = pcall(AH.Classify, info.itemID, info.isBound)
 		if ok and (cat == "ah" or cat == "sell" or cat == "discard") then return cat end

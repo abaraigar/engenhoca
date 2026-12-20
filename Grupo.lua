@@ -33,6 +33,7 @@ NS.DEFAULTS.party = {
 	showLevel = true,   -- nível antes do nome, só quando é diferente do seu
 	debuffIcon = true,  -- ícone do debuff que você tira (canto de baixo da barra)
 	myBuffs = false,    -- seus buffs de cura no membro do grupo (canto inferior direito, ex.: Contracorrente)
+	totems = true,      -- xamã: seus totens em cada um (aceso = está com o buff, apagado = fora do alcance)
 	keepGame = false,   -- mantém os quadros de grupo da Blizzard ativos junto com os da Engenhoca
 	manaH = 5,          -- altura da barra de mana (3 fina, 6 média, 10 grossa)
 	barStyle = "blizz", -- "blizz" | "flat" | "toon"
@@ -225,6 +226,14 @@ local function BuildVisual(b)
 	b.fakeBuff:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	b.fakeBuff:SetTexture("Interface\\Icons\\spell_nature_riptide")
 	b.fakeBuff:Hide()
+	b.fakeTot = {}
+	for k, ic in ipairs({ "spell_nature_earthbindtotem", "spell_nature_manaregentotem", "spell_nature_invisibilitytotem" }) do
+		local tx = dbf:CreateTexture(nil, "OVERLAY")
+		tx:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		tx:SetTexture("Interface\\Icons\\" .. ic)
+		tx:Hide()
+		b.fakeTot[k] = tx
+	end
 	local pw = CreateFrame("StatusBar", nil, c)
 	pw:SetStatusBarTexture(BAR_TEX)
 	pw:SetMinMaxValues(0, 1)
@@ -380,6 +389,8 @@ local function Fonts(b, h)
 	b.classIcon:SetSize(fs + 3, fs + 3)
 	b.roleIcon:SetSize(fs + 3, fs + 3)
 	b.name:SetHeight(fs + 3)
+	b.tfs = fs
+	if G.TotemLayout then G.TotemLayout(b) end
 	if b.fakeDebuff then b.fakeDebuff:SetSize(fs + 4, fs + 4) end
 	if b.debuffBox then b.debuffBox:SetSize(fs + 4, fs + 4) end
 	if b.fakeBuff then b.fakeBuff:SetSize(fs + 4, fs + 4) end
@@ -753,6 +764,175 @@ local function BuffIcons(b)
 	b.buffBox = c
 end
 G.BuffIcons = BuffIcons
+
+-- Xamã: seus totens em cada membro do grupo, um ícone por elemento com buff
+-- (Terra, Água, Ar; o de Fogo não dá buff). Aceso = a pessoa está com o buff
+-- do totem (no alcance); apagado = sem o buff (longe). Quem acende é o próprio
+-- jogo (quadro de efeitos), então vale em combate. Os buffs de cada totem são
+-- os que a Engenhoca aprendeu no seu personagem (NS.db.totemBuffs, da fileira
+-- de totens). Montado fora de combate; em combate só aparece/some.
+local TOTEM_SLOTS = { 2, 3, 4 }
+local function IsShaman()
+	local ok, _, cls = pcall(UnitClass, "player")
+	return ok and cls == "SHAMAN"
+end
+G.IsShaman = IsShaman
+local function TotemSet(slot)
+	local set, ids = {}, {}
+	for sid, sl in pairs(NS.db and NS.db.totemBuffs or {}) do
+		if sl == slot then set[sid] = true; ids[#ids + 1] = sid end
+	end
+	table.sort(ids)
+	return set, table.concat(ids, ",")
+end
+-- canto de baixo à esquerda, colados na borda; o ícone de debuff vem logo depois
+-- (o lugar dele só muda fora de combate: o quadro do jogo não deixa mexer em combate)
+function G.TotemLayout(b)
+	local fs = b.tfs or 11
+	local on = D().totems ~= false and IsShaman()
+	local function Put(list)
+		local k = 0
+		for _, f in ipairs(list) do
+			if f then
+				f:SetSize(fs, fs)
+				f:ClearAllPoints()
+				f:SetPoint("BOTTOMLEFT", b.health, "BOTTOMLEFT", 2 + k * (fs + 2), 2)
+				k = k + 1
+			end
+		end
+		return k
+	end
+	local n = 0
+	if b.totems then
+		local fr = {}
+		for i = 1, #TOTEM_SLOTS do fr[#fr + 1] = b.totems.pips[i] and b.totems.pips[i].f or false end
+		n = Put(fr)
+	end
+	if b.fakeTot then n = math.max(n, Put(b.fakeTot)) end
+	local dx = 2 + ((on and n > 0) and (n * (fs + 2) + 2) or 0)
+	if b.fakeDebuff then
+		b.fakeDebuff:ClearAllPoints()
+		b.fakeDebuff:SetPoint("BOTTOMLEFT", b.health, "BOTTOMLEFT", dx, 2)
+	end
+	if b.debuffBox and not Locked() then
+		pcall(b.debuffBox.ClearAllPoints, b.debuffBox)
+		pcall(b.debuffBox.SetPoint, b.debuffBox, "BOTTOMLEFT", b.health, "BOTTOMLEFT", dx, 2)
+	end
+end
+local function TotemPips(b)
+	if Locked() or not IsShaman() then return end
+	local N = NS.Cooldowns and NS.Cooldowns.Native
+	if not (N and N.NewSafe and b.content) then return end
+	if not b.totems then
+		local h = CreateFrame("Frame", nil, b.content)
+		h:SetAllPoints(b.health)
+		h:SetFrameLevel(b.health:GetFrameLevel() + 6)
+		if h.EnableMouse then h:EnableMouse(false) end
+		b.totems = { holder = h, pips = {} }
+	end
+	local T = b.totems
+	local made = false
+	for i, slot in ipairs(TOTEM_SLOTS) do
+		local set, key = TotemSet(slot)
+		local p = T.pips[i]
+		if key ~= "" then
+			if not p then
+				local f = CreateFrame("Frame", nil, T.holder)
+				f:SetSize(11, 11)
+				if f.EnableMouse then f:EnableMouse(false) end
+				-- apagado por baixo (sem o buff); o aceso vem por cima, mostrado pelo jogo
+				local dim = f:CreateTexture(nil, "ARTWORK")
+				dim:SetAllPoints()
+				dim:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				dim:SetDesaturated(true)
+				dim:SetVertexColor(0.8, 0.45, 0.45)
+				dim:SetAlpha(0.55)
+				local ns = N.NewSafe(f, "ptotem" .. slot, 1, b.unit, "HELPFUL", { includeSpellIDs = set })
+				if ns then
+					local lit = ns.bar:CreateTexture(nil, "OVERLAY")
+					lit:SetAllPoints(ns.bar)
+					lit:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+					T.pips[i] = { f = f, dim = dim, lit = lit, s = ns, key = key, slot = slot }
+					f:SetAlpha(0)
+					made = true
+				else
+					f:Hide()
+				end
+			elseif p.key ~= key and N.SetCand(p.s, { includeSpellIDs = set }) then
+				p.key = key
+			end
+		end
+	end
+	if made then G.TotemLayout(b) end
+end
+-- o totem deste elemento põe buff? (pelo nome: "Força da Terra" em "Totem de Força da Terra")
+local buffNames = {}
+local function TotemGivesBuff(slot, tn)
+	if type(tn) ~= "string" or IsSecret(tn) then return true end -- (nome escondido: mostra)
+	local getName = (C_Spell and C_Spell.GetSpellName) or rawget(_G, "GetSpellInfo")
+	for sid, sl in pairs(NS.db and NS.db.totemBuffs or {}) do
+		if sl == slot then
+			local n = buffNames[sid]
+			if n == nil and getName then
+				local ok, v = pcall(getName, sid)
+				n = (ok and type(v) == "string" and not IsSecret(v)) and v or false
+				buffNames[sid] = n
+			end
+			if n and #n >= 4 and tn:find(n, 1, true) then return true end
+		end
+	end
+	return false
+end
+-- totem no chão (e com buff) = aparece; sem totem = some
+function G.UpdateTotems()
+	if not (NS.db and IsShaman()) then return end
+	local on = D().totems ~= false
+	-- (o jogo diz "tem" até para espaço de totem vazio: o totem de verdade é o que tem
+	-- duração. Em combate a duração vem escondida: pergunta se ela é zero, e o jogo decide)
+	local st = {}
+	for _, slot in ipairs(TOTEM_SLOTS) do
+		local ok, have, tn, _, dur, icon = pcall(GetTotemInfo, slot)
+		local s = { ok = ok, icon = icon }
+		if ok and type(dur) == "number" and not IsSecret(dur) and not IsSecret(have) then
+			s.active = (have and dur > 0) and true or false
+		else
+			local okD, d = pcall(GetTotemDuration, slot)
+			if okD and d == nil then
+				s.active = false
+			elseif okD and d then
+				local okZ, zero = pcall(d.IsZero, d)
+				if okZ and IsSecret(zero) then s.zero = zero
+				elseif okZ and zero ~= nil then s.active = not zero
+				else s.active = true end
+			else
+				s.active = ok and have and not IsSecret(have) and true or false
+			end
+		end
+		s.buff = (s.active ~= false) and TotemGivesBuff(slot, tn)
+		st[slot] = s
+	end
+	for _, b in ipairs(buttons) do
+		if not Locked() then pcall(TotemPips, b) end
+		local T = b.totems
+		if T then
+			T.holder:SetShown(on)
+			for _, p in pairs(T.pips) do
+				local s = st[p.slot]
+				if s.ok and s.icon ~= nil then
+					pcall(p.dim.SetTexture, p.dim, s.icon)
+					pcall(p.lit.SetTexture, p.lit, s.icon)
+				end
+				if not (s.ok and s.buff) or s.active == false then
+					p.f:SetAlpha(0)
+				elseif s.zero ~= nil then
+					if not pcall(p.f.SetAlphaFromBoolean, p.f, s.zero, 0, 1) then p.f:SetAlpha(1) end
+				else
+					p.f:SetAlpha(1)
+				end
+			end
+		end
+	end
+end
 
 -- mana só de quem usa mana (tipo secreto ou desconhecido = mostra)
 local function UpdatePower(b)
@@ -1183,7 +1363,9 @@ function G.Layout()
 			b.buffBox:SetShown(on)
 		end
 		UpdateButton(b)
+		pcall(G.TotemLayout, b)
 	end
+	pcall(G.UpdateTotems)
 	if G.PlaceMover then G.PlaceMover() end
 	if NS.Orbs and NS.Orbs.OnPartyChanged then NS.Orbs.OnPartyChanged() end
 	if NS.UF and NS.UF.Reflow then pcall(NS.UF.Reflow) end
@@ -1199,7 +1381,8 @@ for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT
 	"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_SPECIALIZATION_CHANGED", "UNIT_IN_RANGE_UPDATE",
 	"UNIT_HEAL_PREDICTION", "PLAYER_ROLES_ASSIGNED", "ROLE_CHANGED_INFORM",
 	"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "PLAYER_REGEN_DISABLED",
-	"TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED" }) do
+	"TRAIT_CONFIG_UPDATED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED",
+	"PLAYER_TOTEM_UPDATE" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, unit)
@@ -1214,8 +1397,12 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		if NS.db and event == "PLAYER_REGEN_ENABLED" and pending then G.Layout() end
 		return
 	end
+	if event == "PLAYER_TOTEM_UPDATE" then
+		pcall(G.UpdateTotems)
+		return
+	end
 	if event == "PLAYER_REGEN_ENABLED" then
-		if pending then G.Layout() end
+		if pending then G.Layout() else pcall(G.UpdateTotems) end
 		return
 	end
 	if event == "PLAYER_SPECIALIZATION_CHANGED" then
@@ -1402,6 +1589,18 @@ local function PaintFake(f, fk, i, game)
 	end
 	if f.fakeBuff then
 		f.fakeBuff:SetShown(ours and (fk.role == "TANK" or i == 1) and D().myBuffs == true or false)
+	end
+	if f.fakeTot then
+		-- exemplo: todos com Terra e Água; o 4º longe do totem de Ar (apagado)
+		local tot = ours and IsShaman() and D().totems ~= false
+		for k, tx in ipairs(f.fakeTot) do
+			tx:SetShown(tot and true or false)
+			local far = (i == 4 and k == 3)
+			tx:SetDesaturated(far)
+			if far then tx:SetVertexColor(0.8, 0.45, 0.45) else tx:SetVertexColor(1, 1, 1) end
+			tx:SetAlpha(far and 0.55 or 1)
+		end
+		pcall(G.TotemLayout, f)
 	end
 	local dc = ours and fk.dispel and DISPEL[fk.dispel]
 	if dc then
@@ -1780,7 +1979,7 @@ NS.AddPage({
 		PartyPreview(card)
 
 		-- o que aparece em cada quadro (só nos da Engenhoca)
-		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -336, 304)
+		local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -336, 332)
 		local showIn = CreateFrame("Frame", nil, show)
 		showIn:SetAllPoints()
 		ChipRow(showIn, -36, L.PARTY_NAME, 100, { { "full", L.PARTY_NAME_FULL }, { "short", L.PARTY_NAME_SHORT } }, "nameMode")
@@ -1815,8 +2014,16 @@ NS.AddPage({
 		end)
 		mb:SetPoint("TOPLEFT", 14, -256)
 		mb:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
+		local tt = UI.Check(showIn, L.PARTY_TOTEMS, function() return D().totems ~= false end, function(v)
+			D().totems = v and true or false
+			Changed()
+			pcall(G.UpdateTotems)
+			if DemoShown() then G.ShowDemo() end
+		end)
+		tt:SetPoint("TOPLEFT", 14, -284)
+		tt:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
 		local tip = UI.Label(showIn, L.PARTY_SHOW_TIP, "GameFontHighlightSmall", C.muted)
-		tip:SetPoint("TOPLEFT", 14, -282)
+		tip:SetPoint("TOPLEFT", 14, -310)
 		tip:SetPoint("RIGHT", showIn, "RIGHT", NS.PREV_R, 0)
 		local off = UI.Label(show, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
 		off:SetPoint("TOPLEFT", 14, -40)
@@ -1826,7 +2033,7 @@ NS.AddPage({
 			showIn:SetShown(tio)
 			off:SetShown(not tio)
 		end }
-		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -650, 224)
+		local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -678, 224)
 		local function Dim(label, key, min, max, x)
 			local s = UI.Slider(pos, label, min, max, 2,
 				function() return D()[key] end,
