@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.43
+
+- Rotation: "Missing on you" (Battle Shout, seals...) no longer shows all fight long. In combat WoW Forever hides some of your buffs, so the Engenhoca now keeps its own timer: when the buff ends (read out of combat) or, if you cast it mid-fight, its duration (learned out of combat; 2 min until then).
+- Rotation: no more empty square with just the glow. In combat, when the game hides whether a high-priority ability is ready, the next abilities in your priority now sit underneath it in the same spot: whichever the game shows first (in your order) is what you see. The glow also hides with the icon.
+
 ## 1.0.42
 
 - Dungeon upgrades window: shorter subtitle ("3 items · role: Damage", singular for one item), the Shift+click hint moved into the item tooltip, and the footer only shows when there are more items than fit, so the window is shorter.

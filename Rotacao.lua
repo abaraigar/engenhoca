@@ -259,7 +259,8 @@ end
 local function Usable(id)
 	if C_Spell and C_Spell.IsSpellUsable then
 		local ok, u, noRes = pcall(C_Spell.IsSpellUsable, id)
-		if ok then return Bool(u), Bool(noRes) end
+		-- 3º: o "dá para usar" escondido (combate): o jogo mostra/esconde o ícone por ele
+		if ok then return Bool(u), Bool(noRes), (IsSecret(u) and u or nil) end
 		return nil
 	end
 	local fn = rawget(_G, "IsUsableSpell")
@@ -495,20 +496,40 @@ local function TargetMissing(id, name)
 end
 
 -- você está com o efeito (selo, buff)?
+-- Em combate o WoW Forever esconde alguns buffs seus (Brado de Batalha, selos...):
+-- a pergunta volta "não tem" mesmo com o buff. Aí vale o nosso relógio: a hora
+-- em que ele acaba (lida fora de combate) ou, quando você o lança na luta, a
+-- duração dele (aprendida fora de combate; sem ela, 2 min).
+R.selfUntil = {}  -- [nome] = até quando você tem o buff
+R.selfDur = {}    -- [nome] = duração do buff (segundos)
 local function SelfHas(id, name)
 	if not C_UnitAuras then return false end
-	local ok, has = pcall(function()
+	local ok, a = pcall(function()
 		if C_UnitAuras.GetPlayerAuraBySpellID then
-			local a = C_UnitAuras.GetPlayerAuraBySpellID(id)
-			if a ~= nil then return true end
+			local x = C_UnitAuras.GetPlayerAuraBySpellID(id)
+			if x ~= nil then return x end
 		end
 		if name and C_UnitAuras.GetAuraDataBySpellName then
-			local a = C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL")
-			if a ~= nil then return true end
+			local x = C_UnitAuras.GetAuraDataBySpellName("player", name, "HELPFUL")
+			if x ~= nil then return x end
 		end
 		return false
 	end)
-	return ok and has == true
+	if not ok then a = nil end
+	local now = GetTime()
+	if a then
+		if name and type(a) == "table" then
+			local okE, exp, dur = pcall(function() return a.expirationTime, a.duration end)
+			if okE and Plain(exp) and type(exp) == "number" and exp > now then R.selfUntil[name] = exp end
+			if okE and Plain(dur) and type(dur) == "number" and dur > 0 then R.selfDur[name] = dur end
+		end
+		return true
+	end
+	if name and InCombatLockdown and InCombatLockdown() then
+		return (R.selfUntil[name] or 0) > now
+	end
+	if name then R.selfUntil[name] = nil end
+	return false
 end
 
 -- pontos de combo cheios (5, ou o máximo se for menos). Escondido: conta como cheio.
@@ -536,6 +557,7 @@ local function CondOK(cond, id, name)
 	end
 	return true
 end
+R.CondOK = CondOK
 
 -- Subjugar (guerreiro): o jogo só o libera (e só acende) na Postura de Batalha, logo
 -- depois de o alvo esquivar. Fora dela, nesses segundos, a fila mostra a Postura de
@@ -583,9 +605,28 @@ function R.Pick(steps, max)
 	local skipNoRes = D().noRes == "skip"
 	local skipFar = D().noRange == "skip"
 	local anyReady = false -- alguma de cima já está pronta para usar (o "tapa-buraco" não entra)
+	-- Em combate o jogo pode esconder a recarga / o recurso / o "dá para usar": aí a
+	-- habilidade fica no lugar e o próprio jogo a mostra ou esconde. Para não sobrar
+	-- um quadrado vazio, as seguintes da prioridade ficam EMBAIXO dela, no mesmo
+	-- lugar (e.under): a de cima, quando aparece, cobre as de baixo; escondida, a
+	-- próxima aparece. Uma "certa" (que o addon sabe que está pronta) fecha a pilha.
+	local host
+	local function Push(e, certain)
+		if host then
+			host.under[#host.under + 1] = e
+			if certain then host.closed = true end
+			if certain or #host.under >= 4 then host = nil end
+		else
+			out[#out + 1] = e
+			if not certain then
+				e.under = {}
+				host = e
+			end
+		end
+	end
 	for pass = 1, 2 do
 		for _, st in ipairs(steps) do
-			if #out >= max then break end
+			if #out >= max and not host then break end
 			local isPrio = st.cond == "prio"
 			if (pass == 1) == isPrio then
 				local id = Resolve(st.id)
@@ -594,7 +635,7 @@ function R.Pick(steps, max)
 				if dance then
 					if not (st.cond == "fill" and anyReady) and CdState(id, name) ~= false then
 						used[name] = true
-						out[#out + 1] = { id = dance }
+						Push({ id = dance }, true)
 						anyReady = true
 					end
 				elseif id and name and not used[name] and not (st.cond == "fill" and anyReady) and CondOK(st.cond, id, name) then
@@ -605,7 +646,7 @@ function R.Pick(steps, max)
 							soon = { id = id, rem = rem, name = name }
 						end
 					else
-						local u, noRes = Usable(id)
+						local u, noRes, useGate = Usable(id)
 						-- abaixo do recurso mínimo que você escolheu: conta como "sem recurso"
 						local below = BelowMin(st.minPct)
 						if u ~= false and below == true then u, noRes = false, true end
@@ -622,8 +663,9 @@ function R.Pick(steps, max)
 						else
 							used[name] = true
 							-- rdy == nil: o jogo escondeu a recarga e o nosso relógio não sabe
-							out[#out + 1] = { id = id, noRes = (u == false), gate = gate, cdGate = (rdy == nil) or nil }
-							if u ~= false then anyReady = true end
+							local certain = not (gate or rdy == nil or useGate ~= nil)
+							Push({ id = id, noRes = (u == false), gate = gate, cdGate = (rdy == nil) or nil, useGate = useGate }, certain)
+							if u ~= false and certain then anyReady = true end
 						end
 					end
 				end
@@ -648,6 +690,7 @@ local function OnCast(spellID)
 	local cd = BaseCd(spellID, name)
 	if cd and cd > 1.5 then readyAt[name] = now + cd end
 	if cond == "tmiss" and HostileTarget() then dotUntil[name] = now + (dotDur[name] or 12) end
+	if cond == "smiss" then R.selfUntil[name] = now + (R.selfDur[name] or 120) end
 end
 R.OnCast = OnCast
 
@@ -807,6 +850,15 @@ do
 		return g
 	end
 
+	-- a camada inteira (fundo, ícone, recarga, tecla) num nível, sem se misturar com a vizinha
+	function Lane.Level(s, lv)
+		s:SetFrameLevel(lv)
+		if s.body then s.body:SetFrameLevel(lv + 1) end
+		if s.cd then s.cd:SetFrameLevel(lv + 2) end
+		local top = s.key and s.key:GetParent()
+		if top and top ~= s.body and top.SetFrameLevel then top:SetFrameLevel(lv + 4) end
+	end
+
 	function Lane.New(parent, withKeys)
 		local o = { slots = {}, shown = {}, pos = {}, keys = withKeys }
 		local f = CreateFrame("Frame", nil, parent)
@@ -820,6 +872,7 @@ do
 		-- brilho dourado atrás da da vez (pulsando devagar)
 		local gf = CreateFrame("Frame", nil, f)
 		gf:SetFrameLevel(f:GetFrameLevel() + 1)
+		o.glowF = gf
 		o.glow = gf:CreateTexture(nil, "ARTWORK")
 		o.glow:SetTexture(ALERT_TEX)
 		o.glow:SetTexCoord(0.0078125, 0.5078125, 0.27734375, 0.52734375)
@@ -834,7 +887,8 @@ do
 		o.pulse = pulse
 		for i = 1, 5 do
 			local s = NewSlot(f)
-			s:SetFrameLevel(f:GetFrameLevel() + 3)
+			-- bem acima: as habilidades "de baixo" (e.under) ficam no mesmo lugar, mais embaixo
+			Lane.Level(s, f:GetFrameLevel() + 60)
 			o.slots[i] = s
 		end
 		o.ghost = NewGhost(f)
@@ -947,25 +1001,83 @@ do
 				s.icon:SetDesaturated((e.wait or faint) and true or false)
 				s:SetAlpha((e.wait and 0.6 or 1) * (faint and 0.45 or 1))
 				-- recurso mínimo com o número escondido: o jogo apaga o ícone abaixo dele
-				if e.gate then
-					local a = R.GateAlpha(e.gate, faint and 0.45 or 1)
-					if a ~= nil then pcall(s.SetAlpha, s, a) end
-				end
+				Lane.Gate(s, e, faint)
 				R.CdGate(s, e)
 				s:Show()
+				Lane.Under(o, s, e.under, faint, i)
 			else
 				s:Hide()
 				s.key2, s.id = nil, nil
+				Lane.Under(o, s, nil, false, i)
 			end
 			o.shown[i] = key
 		end
 		o.glow:SetShown(list[1] ~= nil and not list[1].wait)
-		local ga = list[1] and list[1].gate and R.GateAlpha(list[1].gate)
-		if not (ga ~= nil and ga ~= false and pcall(o.glow.SetAlpha, o.glow, ga)) then
-			-- a da vez com a recarga escondida: o brilho some junto com o ícone
-			-- (na recarga global fica como estava)
-			local ca = list[1] and list[1].cdGate and o.slots[1].cdAlpha
-			if ca == nil or not pcall(o.glow.SetAlpha, o.glow, ca) then o.glow:SetAlpha(1) end
+		-- (a transparência vai no quadro do brilho: a do próprio brilho é a da pulsação)
+		local gfr = o.glowF or o.glow
+		local e1 = list[1]
+		if not e1 or e1.closed then
+			-- tem alguém pronto na pilha do 1º lugar: o brilho fica
+			gfr:SetAlpha(1)
+		else
+			local ga = e1.gate and R.GateAlpha(e1.gate)
+			if not (ga ~= nil and ga ~= false and pcall(gfr.SetAlpha, gfr, ga)) then
+				if not (e1.useGate ~= nil and pcall(gfr.SetAlphaFromBoolean, gfr, e1.useGate, 1, 0)) then
+					-- a da vez com a recarga escondida: o brilho some junto com o ícone
+					local ca = e1.cdGate and o.slots[1].cdAlpha
+					if ca == nil or not pcall(gfr.SetAlpha, gfr, ca) then gfr:SetAlpha(1) end
+				end
+			end
+		end
+	end
+
+	-- o mínimo de recurso / o "dá para usar" escondidos: quem mostra ou esconde é o jogo
+	function Lane.Gate(s, e, faint)
+		local top = faint and 0.45 or 1
+		if e.gate then
+			local a = R.GateAlpha(e.gate, top)
+			if a ~= nil then pcall(s.SetAlpha, s, a) end
+		elseif e.useGate ~= nil then
+			pcall(s.SetAlphaFromBoolean, s, e.useGate, top, 0)
+		end
+	end
+
+	-- as de baixo (e.under): no mesmo lugar, cada uma mais embaixo; aparece a
+	-- primeira que o jogo deixa visível
+	function Lane.Under(o, s, list, faint, i)
+		if type(s.uLayers) ~= "table" then s.uLayers = {} end
+		local layers = s.uLayers
+		local n = list and #list or 0
+		for k = 1, math.max(n, #layers) do
+			local L2 = layers[k]
+			local e = list and list[k]
+			if e then
+				if not L2 then
+					L2 = NewSlot(o.f)
+					Lane.Level(L2, s:GetFrameLevel() - 10 * k)
+					L2:SetAllPoints(s)
+					layers[k] = L2
+				end
+				pcall(L2.cd.SetHideCountdownNumbers, L2.cd, i ~= 1)
+				L2.key:SetFontObject(i == 1 and "NumberFontNormal" or "NumberFontNormalSmall")
+				local key = e.id or e.tex
+				if L2.key2 ~= key then
+					L2.key2 = key
+					L2.id = e.id
+					L2.icon:SetTexture((e.id and SpellIcon(e.id)) or e.tex or QMARK)
+					L2.key:SetText(o.keys and e.id and KeyFor(e.id) or "")
+					SetCd(L2)
+				end
+				L2.res:SetShown(e.noRes and true or false)
+				L2.icon:SetDesaturated(faint and true or false)
+				L2:SetAlpha(faint and 0.45 or 1)
+				Lane.Gate(L2, e, faint)
+				R.CdGate(L2, e)
+				L2:Show()
+			elseif L2 then
+				L2:Hide()
+				L2.key2, L2.id = nil, nil
+			end
 		end
 	end
 
@@ -977,6 +1089,12 @@ do
 			if s:IsShown() and s.id then
 				local r = has and InRange(s.id) or nil
 				if r == false then s.icon:SetVertexColor(1, 0.35, 0.35) else s.icon:SetVertexColor(1, 1, 1) end
+			end
+			for _, L2 in ipairs(type(s.uLayers) == "table" and s.uLayers or {}) do
+				if L2:IsShown() and L2.id then
+					local r = has and InRange(L2.id) or nil
+					if r == false then L2.icon:SetVertexColor(1, 0.35, 0.35) else L2.icon:SetVertexColor(1, 1, 1) end
+				end
 			end
 		end
 	end
