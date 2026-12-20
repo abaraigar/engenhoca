@@ -7120,6 +7120,7 @@ do
 			if not self.link then return end
 			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 			pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+			GameTooltip:AddLine(L.UP_DG_FOOT, 0.6, 0.56, 0.48)
 			GameTooltip:Show()
 		end)
 		r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -7205,7 +7206,8 @@ do
 		local items = cur.items or {}
 		W.title:SetText(string.format(L.UP_DG_TITLE, cur.dshow or s.name or "?"))
 		local roleTxt = L["UP_ROLE_" .. tostring(cur.role)] or tostring(cur.role or "")
-		W.sub:SetText(string.format(L.UP_DG_SUB, #items, roleTxt))
+		if #items == 1 then W.sub:SetText(string.format(L.UP_DG_SUB1, roleTxt))
+		else W.sub:SetText(string.format(L.UP_DG_SUB, #items, roleTxt)) end
 		W.mini.v:SetShown(s.mini and true or false)
 		local n = math.min(#items, MAXR)
 		for i, r in ipairs(rows) do if i > n then r:Hide() end end
@@ -7232,10 +7234,16 @@ do
 			r.sub:SetText(slotName and (who .. "  ·  " .. string.format(L.UP_DG_SWAP, slotName)) or who)
 			r:Show()
 		end
+		-- rodapé só quando há mais itens; a dica do Shift+clique fica no tooltip
 		local more = #items - n
-		W.foot:SetText(more > 0 and string.format(L.UP_DG_MORE, more) or L.UP_DG_FOOT)
-		W.foot:Show()
-		W:SetHeight(HEAD_H + n * ROW_H + 26)
+		if more > 0 then
+			W.foot:SetText(string.format(L.UP_DG_MORE, more))
+			W.foot:Show()
+			W:SetHeight(HEAD_H + n * ROW_H + 26)
+		else
+			W.foot:Hide()
+			W:SetHeight(HEAD_H + n * ROW_H + 8)
+		end
 	end
 	function M.DungeonWinHide()
 		if W then W:Hide() end

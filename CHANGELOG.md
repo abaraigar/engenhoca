@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.42
+
+- Dungeon upgrades window: shorter subtitle ("3 items · role: Damage", singular for one item), the Shift+click hint moved into the item tooltip, and the footer only shows when there are more items than fit, so the window is shorter.
+
 ## 1.0.41
 
 - Dungeon upgrades window: when you enter a dungeon, a small window lists the items there (bosses and quests) that upgrade your character for your current spec, with the %. Only opens if there is an upgrade; minimize, close (back next dungeon) or turn it off in Upgrades options.
