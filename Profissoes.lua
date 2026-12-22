@@ -149,6 +149,13 @@ local function Count(id)
 	return (ok and Plain(n) and tonumber(n)) or 0
 end
 PR.Count = Count
+-- só a bolsa (criar não usa o banco)
+function PR.BagCount(id)
+	local fn = (C_Item and C_Item.GetItemCount) or rawget(_G, "GetItemCount")
+	if not fn then return 0 end
+	local ok, n = pcall(fn, id, false)
+	return (ok and Plain(n) and tonumber(n)) or 0
+end
 
 function PR.ItemName(id)
 	local fn = (C_Item and C_Item.GetItemNameByID) or nil
@@ -404,6 +411,64 @@ local function CraftCost(r)
 	return mats, math.min(sell, mats * 0.9), sell
 end
 
+-- primeiro o que você já tem: enquanto uma receita que você sabe ainda está laranja
+-- ou amarela (chance acima de 50%) e os materiais guardados (bolsa + banco) dão,
+-- ela vem antes da rota. Assim o que a rota mandou comprar é usado antes de ela
+-- trocar de receita (comprou para o Elixir até 75 e, passando de 75, a rota nova
+-- mandava comprar outra coisa com os materiais ainda na bolsa)
+function PR.OwnedPrefix(line, from, to)
+	local excl = ExcludeSet(line)
+	local stock, cands = {}, {}
+	for _, r in ipairs(Recipes(line)) do
+		if r.g > from and #r.reag > 0 and r.flags % 2 == 0 and not excl[r.s] and ClassOK(r)
+			and (r.flags % 4 >= 2 or Known(r.s)) then
+			local mine = true
+			for _, rg in ipairs(r.reag) do
+				if stock[rg[1]] == nil then stock[rg[1]] = Count(rg[1]) end
+				if stock[rg[1]] < rg[2] then mine = false end
+			end
+			if mine then cands[#cands + 1] = r end
+		end
+	end
+	if #cands == 0 then return {}, from end
+	local seq, s, cur = {}, from, nil
+	while s < to do
+		local pick, best
+		for _, r in ipairs(cands) do
+			local ch = Chance(r, s)
+			if ch > 0.5 then
+				local k = 1 / (ch * r.u)
+				local ok = true
+				for _, rg in ipairs(r.reag) do
+					if stock[rg[1]] < rg[2] * k then ok = false break end
+				end
+				-- (fica na mesma receita enquanto ela der; senão, a de mais chance)
+				local score = ch + ((r == cur) and 1 or 0)
+				if ok and (not best or score > best) then pick, best = r, score end
+			end
+		end
+		if not pick then break end
+		local k = 1 / (Chance(pick, s) * pick.u)
+		for _, rg in ipairs(pick.reag) do stock[rg[1]] = stock[rg[1]] - rg[2] * k end
+		seq[#seq + 1] = { r = pick, s = s, k = k }
+		cur = pick
+		s = s + 1
+	end
+	local steps = {}
+	for _, e in ipairs(seq) do
+		local last = steps[#steps]
+		if last and last.r == e.r then
+			last.b, last.crafts = e.s + 1, last.crafts + e.k
+		else
+			local mats, resale, sell = CraftCost(e.r)
+			steps[#steps + 1] = { r = e.r, a = e.s, b = e.s + 1, crafts = e.k, mats = mats, resale = resale, sell = sell,
+				how = (e.r.flags % 4 >= 2) and "start" or "known", lcost = 0, lv = 0, est = false, own = true }
+		end
+	end
+	for _, st in ipairs(steps) do st.n = math.ceil(st.crafts - 0.001) end
+	return steps, s
+end
+
 -- passos: { r, a, b, crafts, cost, learn, how, learnItem, learnCost, est } ;
 -- marcos: { rank = RANKS[i] } ; buraco: { gap = nível }
 local function PlanOnce(line, from, to)
@@ -508,8 +573,12 @@ function PR.Plan(line, from, to)
 	Recipes(line)
 	local res = { line = line, from = from, to = to, steps = {} }
 	if from >= to then planCache[key] = res; priceCache = nil return res end
-	-- uma passada só, com tudo pelo preço cheio (ver CraftCost)
-	local steps, gap = PlanOnce(line, from, to)
+	-- primeiro o que você já tem (ver PR.OwnedPrefix); o resto numa passada só,
+	-- com tudo pelo preço cheio (ver CraftCost)
+	local pre, start = PR.OwnedPrefix(line, from, to)
+	local steps, gap = {}, nil
+	if start < to then steps, gap = PlanOnce(line, start, to) end
+	for i = #pre, 1, -1 do table.insert(steps, 1, pre[i]) end
 	res.steps, res.gap = steps, gap
 	-- totais: custo de cada passo = material - o que volta vendendo as peças ao comerciante
 	local learn, buyRecipes, learnCost, back = 0, 0, 0, 0
@@ -527,7 +596,11 @@ function PR.Plan(line, from, to)
 	local need, uses = {}, {}
 	for _, st in ipairs(steps) do
 		local one = {}
-		for _, rg in ipairs(st.r.reag) do AddMats(one, rg[1], rg[2] * st.n) end
+		for _, rg in ipairs(st.r.reag) do
+			-- (o que você já tem entra como está, sem desmontar no que a profissão faz)
+			if st.own then one[rg[1]] = (one[rg[1]] or 0) + rg[2] * st.n
+			else AddMats(one, rg[1], rg[2] * st.n) end
+		end
 		for id, q in pairs(one) do
 			need[id] = (need[id] or 0) + q
 			uses[id] = uses[id] or {}
@@ -1419,7 +1492,8 @@ local function LearnText(st)
 		local r = PD.recipeItems[st.item]
 		local s = PR.Sources(st.item)
 		local where
-		if Count(st.item) > 0 then where = L.PROF_HAVE_SCROLL
+		if PR.BagCount(st.item) > 0 then where = L.PROF_HAVE_SCROLL
+		elseif Count(st.item) > 0 then where = L.PROF_BANK_SCROLL
 		elseif s and #s.vendors > 0 and r and r[3] > 0 then
 			local v = PR.Where(st.item).vendors[1]
 			where = (v and v.map) and string.format(L.PROF_VENDOR_AT, ZName(v.map), Money(r[3])) or string.format(L.PROF_VENDOR_PRICE, Money(r[3]))
@@ -1653,7 +1727,8 @@ local function LayoutView(v)
 			r.range:SetText(st.a .. " > " .. st.b)
 			r.count:SetText(string.format(L.PROF_TIMES, st.n))
 			local sc = st.cost + (st.lcost or 0)
-			r.cost:SetText(sc < 0 and ("|cff6fd36a+|r" .. Money(-sc)) or Money(sc))
+			r.cost:SetText(st.own and ("|cff6fd36a" .. L.PROF_SHOP_OK .. "|r")
+				or sc < 0 and ("|cff6fd36a+|r" .. Money(-sc)) or Money(sc))
 			if row.cur then r.bg:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.10) end
 			local key = rr.s
 			local isOpen = v.open[key]
@@ -1665,6 +1740,7 @@ local function LayoutView(v)
 			Tip(r, function(tt)
 				tt:AddLine(PR.RecipeName(rr), 1, 0.82, 0)
 				tt:AddLine(string.format(L.PROF_TT_RANGE, rr.y, math.floor((rr.y + rr.g) / 2), rr.g), 1, 1, 1, true)
+				if st.own then tt:AddLine(L.PROF_OWN_TT, 0.44, 0.83, 0.42, true) end
 				tt:AddLine(L.PROF_TT_CLICK, 0.6, 0.8, 1, true)
 			end)
 			y = y + ROW_H
@@ -1999,9 +2075,40 @@ local function RouteWindow()
 			sb.thumb:SetHeight(th)
 			sb.thumb:ClearAllPoints()
 			sb.thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
+			sb.th, sb.ty, sb.maxOff = th, ty, maxOff
 		end
 	end
 	route.SetScroll = SetScroll
+	-- a barrinha também se arrasta (e um clique fora do puxador leva até ali);
+	-- a área de pegar é mais larga que o traço fino
+	sb:EnableMouse(true)
+	if sb.SetHitRectInsets then sb:SetHitRectInsets(-6, -6, 0, 0) end
+	local function CursorRel()
+		local _, cy = GetCursorPosition()
+		return (sb:GetTop() or 0) - cy / (sb:GetEffectiveScale() or 1)
+	end
+	local function DragTo(rel)
+		local track, th = sb:GetHeight() or 1, sb.th or 24
+		local room = math.max(1, track - th)
+		SetScroll((rel - (sb.grab or 0)) / room * (sb.maxOff or 0))
+	end
+	sb:SetScript("OnMouseDown", function(self, btn)
+		if btn ~= "LeftButton" or not self.maxOff then return end
+		local rel = CursorRel()
+		local ty, th = self.ty or 0, self.th or 24
+		-- no puxador: segura onde pegou; fora dele: o puxador centra no clique
+		self.grab = (rel >= ty and rel <= ty + th) and (rel - ty) or th / 2
+		DragTo(rel)
+		self:SetScript("OnUpdate", function() DragTo(CursorRel()) end)
+	end)
+	sb:SetScript("OnMouseUp", function(self)
+		self:SetScript("OnUpdate", nil)
+	end)
+	sb:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+	sb:SetScript("OnEnter", function() sb.thumb:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1) end)
+	sb:SetScript("OnLeave", function() sb.thumb:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.7) end)
+	sb:EnableMouseWheel(true)
+	sb:SetScript("OnMouseWheel", function(_, d) SetScroll((route.off or 0) - d * 60) end)
 	sf:EnableMouseWheel(true)
 	sf:SetScript("OnMouseWheel", function(_, d) SetScroll((route.off or 0) - d * 60) end)
 	BuildView(route, body)
@@ -2642,17 +2749,23 @@ function PR.UpdateMini()
 	-- o que falta comprar para terminar ESTE passo, pelo preço que a rota usa
 	-- (o mais barato entre leilão e comerciante)
 	local missing = 0
+	mini.bankMats = false
 	for i, rg in ipairs(r.reag) do
 		local l = MiniLine(i)
-		local need, have = rg[2] * left, Count(rg[1])
+		-- (have conta o banco; criar só usa o que está na bolsa: o que está no banco
+		-- aparece em amarelo, "N no banco", em vez de "você já tem")
+		local need, have, bags = rg[2] * left, Count(rg[1]), PR.BagCount(rg[1])
 		l.icon:SetTexture(PR.ItemIcon(rg[1]))
 		l.text:SetText(PR.ItemName(rg[1]))
 		local ok = have >= need
-		local c = ok and C.on or C.enemy
+		local inBank = ok and bags < need
+		if inBank then mini.bankMats = true end
+		local c = inBank and C.gold or (ok and C.on or C.enemy)
 		l.count:SetText(string.format("%d/%d", have, need))
 		l.count:SetTextColor(c[1], c[2], c[3])
 		local name, id = PR.ItemName(rg[1]), rg[1]
-		l.src:SetText(ok and ("|cff6fd36a" .. L.PROF_SHOP_OK .. "|r") or PR.WhereText(id))
+		l.src:SetText(inBank and ("|cffffd100" .. string.format(L.PROF_IN_BANK, have - bags) .. "|r")
+			or ok and ("|cff6fd36a" .. L.PROF_SHOP_OK .. "|r") or PR.WhereText(id))
 		if ok then
 			l.cost:SetText("")
 		else
@@ -2702,7 +2815,8 @@ function PR.UpdateMini()
 			mini.one:Show(); mini.all:SetShown(n > 1)
 			y = y + 28
 		else
-			mini.learn:SetText(L.PROF_MINI_NOMATS)
+			-- (tudo coberto, mas parte no banco: diz onde está em vez de "faltam")
+			mini.learn:SetText((mini.bankMats and missing < 1) and L.PROF_MINI_BANK or L.PROF_MINI_NOMATS)
 			mini.learn:ClearAllPoints(); mini.learn:SetPoint("TOPLEFT", 12, -y)
 			mini.learn:Show()
 			y = y + (mini.learn:GetStringHeight() or 14) + 8

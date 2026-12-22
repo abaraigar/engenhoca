@@ -896,6 +896,12 @@ local function PositionStanceAbove(cx, topY)
 				local bh = (group.btn and rawget(_G, group.btn .. "1")) and OB.RowButtons(group.btn, cx, y) or 0
 				if bh > 0 then
 					if bh > gH then gH = bh end
+					-- os botões vieram para cá, mas a caixa vazia da barra fica no canto do jogo
+					-- pegando o mouse: invisível, tampava o tooltip dos botões de baixo
+					if f.EnableMouse and f.IsMouseEnabled and f:IsMouseEnabled() then
+						barMouseOff[f] = true
+						pcall(f.EnableMouse, f, false)
+					end
 				else
 					PlaceAtUI(f, "BOTTOM", "BOTTOM", cx, y, nil)
 					OB.stanceSpots[f] = { cx, y }

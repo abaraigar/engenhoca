@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.47
+
+- Action bars: fixed an invisible spot over the bottom-left buttons that blocked their tooltip. Since 1.0.46 the pet and stance buttons sit in the middle column, but the empty box of those bars stayed in the game corner catching the mouse; now it lets the mouse through.
+- Professions (small guide by the craft window): materials kept in your bank no longer show as "you already have". They now show in yellow as "N in the bank: take it out", and the bottom line says the materials are in the bank instead of "missing materials" (crafting only uses what is in your bags).
+- Professions route: it now uses what you already have first. While a recipe you know is still orange or yellow and your materials (bags or bank) cover it, it comes before the rest of the route, marked "you already have". Before, passing a goal (like 75) made the route switch to other recipes and ask you to buy new things while the materials it had told you to buy were still in your bags.
+- Professions route: a recipe scroll kept in your bank now says "it is in your bank" instead of "you have it".
+- Professions route window: the scroll bar on the right now works. Drag it, or click anywhere on it to jump there (before it only showed the position).
+
 ## 1.0.46
 
 - Pet bar: it now sits in the middle column, where the shaman totems and the warrior stances go, and it moves there again when you call or dismiss the pet (before, it stayed in the bottom-left corner). It also stays there in combat: when a fight starts or ends the game moves these bars back to its own corner, so now each pet and stance button is pinned to the screen on its own (the game only moves the bar box, never the buttons), in one centered row with only the buttons in use. With more than one of these bars, they stack.
