@@ -44,6 +44,11 @@ for k, v in pairs(Parse(LD.EN_FIX2)) do DICT.en[k] = v end
 for k, v in pairs(Parse(LD.EN2_FIX2)) do MULTI.en[k] = v end
 for k, v in pairs(Parse(LD.ES_FIX)) do DICT.es[k] = v end
 for k, v in pairs(Parse(LD.ES2_FIX)) do MULTI.es[k] = v end
+-- (segunda revisão do caderno, 23/12/2026)
+for k, v in pairs(Parse(LD.EN_FIX3)) do DICT.en[k] = v end
+for k, v in pairs(Parse(LD.EN2_FIX3)) do MULTI.en[k] = v end
+for k, v in pairs(Parse(LD.ES_FIX3)) do DICT.es[k] = v end
+for k, v in pairs(Parse(LD.ES2_FIX3)) do MULTI.es[k] = v end
 local GLOSS_EN = Parse(LD.EN_GLOSS)
 for k, v in pairs(Parse(LD.EN_GLOSS2)) do GLOSS_EN[k] = v end
 local MARK = { en = Set(LD.MARK_EN), es = Set(LD.MARK_ES), pt = Set(LD.MARK_PT) }
@@ -237,7 +242,17 @@ end
 LG.PluralPT = PluralPT
 
 local BOTH = {}
+-- anúncio de encantamento: número colado no atributo ("16spellpower", "9def", "8%speed")
+local STAT_PT = { str = "força", strg = "força", strength = "força", agi = "agilidade", agil = "agilidade",
+	agility = "agilidade", sta = "vigor", stam = "vigor", stamina = "vigor", int = "intelecto", intel = "intelecto",
+	intellect = "intelecto", spi = "espírito", spirit = "espírito", def = "defesa", defense = "defesa",
+	sp = "poder mágico", spellpower = "poder mágico", ap = "poder de ataque", hp = "vida", mp5 = "mana a cada 5 s",
+	speed = "velocidade", crit = "crítico", hit = "acerto", armor = "armadura", dmg = "dano", healing = "cura",
+	aguante = "vigor", agilidad = "agilidade", fuerza = "força", intelecto = "intelecto", espiritu = "espírito",
+	defensa = "defesa", velocidad = "velocidade" }
 local function Lookup(lang, w)
+	local sn, sk = w:match("^(%d+%%?)(%a+)$")
+	if sn and STAT_PT[sk] then return "+" .. sn .. " " .. STAT_PT[sk] end
 	if lang == "en" and GLOSS_EN[w] then return GLOSS_EN[w] end
 	local hand = DICT[lang]
 	local d = BOTH[lang]
@@ -1228,6 +1243,35 @@ end
 local PT2 = { en = Parse(LD.PT_EN2), es = Parse(LD.PT_ES2) }
 local PT1 = { en = Parse(LD.PT_EN), es = Parse(LD.PT_ES) }
 local PTACC = { en = Parse(LD.PT_EN_ACC), es = Parse(LD.PT_ES_ACC) }
+-- revisão com as frases do caderno (vencem as de cima)
+for k, v in pairs(Parse(LD.PT_EN_FIX)) do PT1.en[k] = v end
+for k, v in pairs(Parse(LD.PT_EN2_FIX)) do PT2.en[k] = v end
+for k, v in pairs(Parse(LD.PT_ES2_FIX)) do PT2.es[k] = v end
+-- começo de pergunta: "você quer?" = "do you want?"
+local PT2Q = Parse(LD.PT_EN2Q)
+-- inglês: depois de "you/we/they/I" o verbo perde o -s ("you wants" -> "you want");
+-- no começo da frase (ordem: "compartilha as quests") também
+local EN_BASE = {}
+for w in ("wants needs knows likes thinks sees plays gets does makes takes pulls kills heals goes comes waits helps uses " ..
+	"invites calls says puts leaves gives follows stays runs tanks buffs loots sells buys opens closes sends brings keeps " ..
+	"looks attacks summons shares tries"):gmatch("%S+") do
+	EN_BASE[w] = w == "does" and "do" or w == "goes" and "go" or w == "tries" and "try" or w:sub(1, -2)
+end
+local EN_IMPER = { does = "do", shares = "share", gets = "get", takes = "take", makes = "make", pulls = "pull", kills = "kill",
+	heals = "heal", goes = "go", comes = "come", waits = "wait", helps = "help", uses = "use", invites = "invite", calls = "call",
+	says = "say", puts = "put", leaves = "leave", gives = "give", follows = "follow", stays = "stay", runs = "run",
+	buffs = "buff", loots = "loot", sends = "send", brings = "bring", keeps = "keep", looks = "look", attacks = "attack",
+	summons = "summon", opens = "open", closes = "close" }
+-- sujeito que não é "ele/ela" (para tirar o -s)
+local SUBJ_NOT3 = { eu = "i", voce = "you", vc = "you", ce = "you", tu = "you", voces = "you", vcs = "you", nos = "we",
+	eles = "they", elas = "they" }
+-- objeto depois do verbo: "invocar ele" = "summon him", "convidar eu" = "invite me"
+local OBJ_EN = { ele = "him", ela = "her", eu = "me" }
+local OBJ_VERB = { mata = 1, puxa = 1, cura = 1, chama = 1, convida = 1, espera = 1, ajuda = 1, deixa = 1, segue = 1,
+	invoca = 1, ressuscita = 1, revive = 1, leva = 1, traz = 1, pega = 1, salva = 1, mate = 1, puxe = 1, chame = 1,
+	quero = 1, quer = 1, vi = 1, conheco = 1, matei = 1, convidei = 1, chamei = 1, puxei = 1, curei = 1, deixei = 1, peguei = 1 }
+-- "vai direto" = "go straight"; nos outros casos "direto" = "o tempo todo"
+local GO_PT = { vai = 1, vou = 1, vamos = 1, va = 1, segue = 1, siga = 1, ir = 1, corre = 1, corram = 1, foi = 1, fui = 1, vem = 1 }
 local DEACC = { ["á"] = "a", ["à"] = "a", ["â"] = "a", ["ã"] = "a", ["é"] = "e", ["ê"] = "e", ["í"] = "i", ["ó"] = "o",
 	["ô"] = "o", ["õ"] = "o", ["ú"] = "u", ["ü"] = "u", ["ç"] = "c", ["ñ"] = "n" }
 local function Norm(s)
@@ -1460,6 +1504,17 @@ local function ContextSensePT(toks, i, nk, lang, g)
 		if pn and PT_DET_N[pn] then return lang == "es" and "paso" or "step" end
 		if pn == "eu" or pn == "nao" then return lang == "es" and "paso" or "pass" end
 	end
+	if lang == "en" and nk == "direto" and i > 1 and pn and not GO_PT[pn] and not PT_DET_N[pn] and pn ~= "em" then
+		return "all the time"
+	end
+	-- "terminamos por aqui então?" = "... then?"
+	if lang == "en" and nk == "entao" and i > 1 and (i == #toks or toks[i].trail:find("[%?!%.]")) then return "then" end
+	-- "deixamos um boss pra trás, não?" = "..., right?"
+	local tk = toks[i]
+	if lang == "en" and nk == "nao" and i == #toks and i > 1 and tk.trail:find("?", 1, true) and pn
+		and not ({ ou = 1, pq = 1, porque = 1, por = 1, que = 1, e = 1, mas = 1, se = 1, ainda = 1, tambem = 1 })[pn] then
+		return "right"
+	end
 	-- "você não puxa" -> "you don't pull" (em inglês, antes de verbo comum)
 	if lang == "en" and nk == "nao" and pn and SUBJ_PT[pn] and nn and not PT_AUX_NO[nn] then
 		return (pn == "ele" or pn == "ela") and "doesn't" or "don't"
@@ -1489,6 +1544,22 @@ function LG.Translate(text, lang)
 		end
 	end
 	local out, prev, known, unknown = {}, {}, 0, {}
+	-- começo de trecho (frase ou depois de vírgula) e se o trecho é pergunta (termina em "?")
+	local cStart, qOf = {}, {}
+	do
+		local startNext = true
+		for j = 1, #toks do
+			cStart[j] = startNext
+			local tr = toks[j].trail or ""
+			startNext = tr:find("[,%.!%?;:]") ~= nil
+		end
+		local cur = false
+		for j = #toks, 1, -1 do
+			local tr = toks[j].trail or ""
+			if tr:find("[%.!%?]") then cur = tr:find("?", 1, true) ~= nil end
+			qOf[j] = cur
+		end
+	end
 	local i = 1
 	-- "Bicho, ..." / "Mano, ...": chamamento (não é o monstro)
 	local voc = LD.VOCATIVE and LD.VOCATIVE[lang]
@@ -1514,7 +1585,9 @@ function LG.Translate(text, lang)
 					if x.link or (k < j + n - 1 and x.trail ~= "") or (k > j and x.lead ~= "") then return nil end
 					parts[#parts + 1] = Norm(x.core)
 				end
-				return PT2[lang][table.concat(parts, " ")]
+				local key = table.concat(parts, " ")
+				if lang == "en" and cStart[j] and qOf[j] and PT2Q[key] then return PT2Q[key] end
+				return PT2[lang][key]
 			end
 			local function Longest(j)
 				for n = 5, 2, -1 do if Match(j, n) then return n end end
@@ -1545,9 +1618,27 @@ function LG.Translate(text, lang)
 			local nk = Norm(tk.core)
 			local g = PTACC[lang][low] or PT1[lang][nk] or PT2[lang][nk] or (LG.IsLaugh(tk.core) and LAUGH[lang]) or nil
 			g = ContextSensePT(toks, i, nk, lang, g)
+			-- pergunta começando assim: "consegue fazer?" = "can you make?"
+			if lang == "en" and cStart[i] and qOf[i] and PT2Q[nk] then g = PT2Q[nk] end
+			-- pedido no começo: "pode puxar" = "you can pull"; "vai lá" = "go there" (não "will")
+			if lang == "en" and cStart[i] and not qOf[i] then
+				local nx1 = toks[i + 1]
+				local nk1 = nx1 and not nx1.link and Norm(nx1.core) or ""
+				if nk == "pode" then g = "you can"
+				elseif nk == "podem" then g = "you guys can"
+				elseif nk == "vai" and not nk1:find("[aei]r$") then g = "go" end
+			end
+			-- "invocar ele" = "summon him"; "convidar eu" = "invite me"
+			if lang == "en" and OBJ_EN[nk] and i > 1 then
+				local p1 = toks[i - 1]
+				if p1 and not p1.link and p1.trail == "" then
+					local k1 = Norm(p1.core)
+					if k1:find("..[aei]r$") or OBJ_VERB[k1] then g = OBJ_EN[nk] end
+				end
+			end
 			-- "para entrar" = "to join" (para + verbo no infinitivo)
 			local nxt = toks[i + 1]
-			if lang == "en" and nk == "para" and tk.trail == "" and nxt and not nxt.link and Norm(nxt.core):find("..[aei]r$") then
+			if lang == "en" and (nk == "para" or nk == "pra") and tk.trail == "" and nxt and not nxt.link and Norm(nxt.core):find("..[aei]r$") then
 				g = "to"
 			end
 			-- depois de "você/tu": o verbo na pessoa de "tú" (tú tomaste, não "tú tomó")
@@ -1603,8 +1694,22 @@ function LG.Translate(text, lang)
 				local gw = g:match("^([^/]+)") or g
 				local pt = toks[i - 1]
 				local pnk = pt and not pt.link and Norm(pt.core) or nil
+				if lang == "en" and not gw:find(" ", 1, true) then
+					-- "você quer" = "you want" (não "you wants"); "a gente tem" = "we have"
+					local subj = pt and pt.trail == "" and pnk and SUBJ_NOT3[pnk]
+					if pnk == "gente" and i > 2 and toks[i - 2] and not toks[i - 2].link and Norm(toks[i - 2].core) == "a" then subj = "we" end
+					if subj then
+						if gw == "is" then gw = subj == "i" and "am" or "are"
+						elseif gw == "was" then gw = subj == "i" and "was" or "were"
+						elseif gw == "has" then gw = "have"
+						elseif EN_BASE[gw] then gw = EN_BASE[gw] end
+					end
+					-- pedido no começo da frase: "compartilha as quests" = "share the quests"
+					if cStart[i] and not qOf[i] and EN_IMPER[gw] then gw = EN_IMPER[gw] end
+				end
 				-- "quer fazer" = "wants to do" (verbo + infinitivo)
-				if lang == "en" and nk:find("..[aei]r$") and #out > 0 and TO_BEFORE[(out[#out]:match("(%a+)%W*$") or ""):lower()] then
+				if lang == "en" and (nk:find("..[aei]r$") or nk == "ir" or nk == "ser" or nk == "ver" or nk == "dar" or nk == "ter")
+					and #out > 0 and TO_BEFORE[(out[#out]:match("(%a+)%W*$") or ""):lower()] then
 					gw = "to " .. gw
 				end
 				-- "vamos jogar" = "vamos a jugar" (ir + infinitivo leva "a" no espanhol)
@@ -1680,6 +1785,20 @@ function LG.Translate(text, lang)
 		end))
 	end
 	res, pv = After(res), After(pv)
+	-- "a item" = "an item"
+	if lang == "en" then
+		local function An(x)
+			return (x:gsub("(%f[%a][Aa]) (%a+)", function(a, w2)
+				local lw = w2:lower()
+				if lw:find("^one") or lw:find("^once") then return nil end
+				if lw:find("^[aeio]") or (lw:find("^u") and not lw:find("^u[ns][aeiou]") and not lw:find("^uni") and not lw:find("^ur")) then
+					return a .. "n " .. w2
+				end
+				return nil
+			end))
+		end
+		res, pv = An(res), An(pv)
+	end
 	LG.lastUnknown = unknown
 	return res, pv, known, false
 end
@@ -1780,6 +1899,7 @@ function LG.UpdatePreview(eb)
 	local res, view, known, fromPhrase
 	if ok and type(text) == "string" then
 		if lang == "pt" then res, view, known = LG.ToPortuguese(text)
+		elseif LG.Detect(text) == lang then res = nil -- (já escreveu em inglês/espanhol: não traduz de novo)
 		else res, view, known, fromPhrase = LG.Translate(text, lang) end
 	end
 	-- nada conhecido (ou já está na outra língua): sem prévia

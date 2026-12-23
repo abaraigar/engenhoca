@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.49
+
+- Chat translation, reviewed with 3,000 real messages from the chat notebook. What you type (Portuguese to English): questions now come out in English order ("você quer?" = "do you want?", "consegue fazer?" = "can you make?", "você é tank?" = "are you a tank?"), verbs agree with "you/we/they" ("you want", not "you wants"), "him/me" after a verb ("vamos invocar ele" = "let's summon him"), "an item", and about 120 everyday group expressions ("falta só 1 tank" = "we just need 1 tank", "já volta" = "will be right back", "pois é" = "yeah"). If you already wrote in English or Spanish, there is no preview translating it again (it used to turn "to share" into "I'm share").
+- Chat translation, what you read: short English and Spanish messages are recognized more often ("he gives another quest", "algun mago me hace portal"), and Portuguese ones like "vamos matar ele" no longer get a Spanish tag. Enchanting ads read better ("+16spellpower" = "+16 poder mágico", "mats" = "materiais"), "we'll" typed as "well" ("well pull" = "vamos puxar"), Spanish city names (Ventormenta = Ventobravo, Forjaz = Altaforja) and words like "susurra", "invi", "hacemos".
+
 ## 1.0.48
 
 - Professions: Engenhoca now takes notes on every vendor you open: what it sells, the price and the stock (unlimited or how many are left). The game data from Questie is incomplete in Forever (Coarse Blasting Powder listed only far-away vendors, while Stormwind has 4). Vendors you visited now show up in "Sold by", with the stock next to the zone, and the arrow can take you to them. When every vendor of an item has limited stock, the route counts on the auction price for it. The notes are kept for the whole account and will be bundled into future versions for everyone.

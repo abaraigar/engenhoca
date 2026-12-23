@@ -848,3 +848,112 @@ a donde=pra onde;tierras del interior=terras agrestes;como se llega=como chega;m
 con razon=por isso;con razón=por isso;no te olvides=não esqueça;tiren el buff=soltem o buff;yo tambien ocupo=eu também preciso;
 subir de nivel=subir de nível;donde se vende=onde vende;esto te sirve=isso te serve;
 ]]
+
+-- Revisão com as frases reais do caderno (23/12/2026): o que você escreve
+-- (português -> inglês). Chaves sem acento, como as de cima; estas vencem.
+LD.PT_EN_FIX = [[
+chato=annoying;chata=annoying;chatos=annoying;chatas=annoying;direto=straight;esses=these;essas=these;
+ficam=stay;ficava=was;ficavam=were;falta=missing;faltam=missing;faltou=missed;consigo=I can;consegue=can;conseguem=can;
+conseguimos=we can;outro=another;outra=another;invocar=summon;invoca=summon;invocou=summoned;mesma=same;agilizar=speed things up;
+acabamos=we're done;terminamos=we're done;terminou=it's done;deixamos=left;embaixo=below;curandeiro=healer;curandeira=healer;
+curador=healer;bebida=drink;bebidas=drinks;pausa=break;tras=behind;reconectar=reconnect;compartilha=share;compartilhar=share;
+compartilhando=sharing;ventobravo=Stormwind;altaforja=Ironforge;
+desse=this;dessa=this;desses=these;dessas=these;deste=this;desta=this;porcaria=piece of junk;
+]]
+LD.PT_EN2_FIX = [[
+so estamos=we're just;so estou=I'm just;nos vamos=we're going;
+esperar o=wait for the;esperar a=wait for the;esperar os=wait for the;esperar as=wait for the;espera o=wait for the;espera a=wait for the;
+esperando o=waiting for the;esperando a=waiting for the;esperando os=waiting for the;esperando as=waiting for the;
+ja volta=will be right back;ja vem=is coming;ja temos=we already have;ja tenho=I already have;
+me deu=gave me;me da=give me;me de=give me;me passa=pass me;me espera=wait for me;me convida=invite me;me chama=invite me;me manda=send me;
+pra que serve=what's the use of;para que serve=what's the use of;
+la dentro=in there;ali dentro=in there;aqui fora=out here;la fora=out there;ali embaixo=down there;la embaixo=down there;
+aqui embaixo=down here;la em cima=up there;pra tras=behind;para tras=behind;dentro da=inside the;dentro do=inside the;
+e uma boa=it's a good idea;na hora de=when it's time to;ate que enfim=finally;pois e=yeah;
+sem condicoes=I can't take it anymore;sem condicao=I can't take it anymore;dar uma pausa=take a break;
+tambem nao sei=I don't know either;eu tambem nao sei=I don't know either;
+amigo nosso=our friend;amiga nossa=our friend;amigo meu=a friend of mine;amiga minha=a friend of mine;
+tem como chamar=can you invite us;trocar pra=switch to;trocar para=switch to;
+spec de healer=healer spec;spec de cura=healer spec;spec de tank=tank spec;spec de dps=dps spec;
+a mesma=the same;o mesmo=the same;os mesmos=the same;as mesmas=the same;
+nao esta conseguindo=can't;nao estou conseguindo=I can't;nao estamos conseguindo=we can't;nao estao conseguindo=can't;
+mais um pouco=a bit longer;um pouco mais=a bit more;
+fazer umas bebidas=make some drinks;fazer uma bebida=make a drink;faz umas bebidas=make some drinks;umas bebidas=some drinks;
+uma bebidas=some drinks;fazer bebida=make drinks;
+como voce fez isso=how did you do that;como vc fez isso=how did you do that;
+falta so=we just need;faltam so=we just need;falta muito=much longer;falta pouco=almost there;ainda falta=still need;
+sem estar=without being;sem esperar=without waiting;
+bicho de pedra=stone mob;bichos de pedra=stone mobs;os bicho de pedra=the stone mobs;
+eu que me confundi=my bad, I got confused;me confundi=I got confused;
+sair e entrar=relog;sair e entrar de novo=relog;sair e entrar no jogo=relog;vou sair e entrar=I'm going to relog;
+agradeco a todos=thanks everyone;ate gostaria=would really like to;confundo direto=I keep confusing;
+sou tank=I'm a tank;eu sou tank=I'm a tank;sou healer=I'm a healer;eu sou healer=I'm a healer;sou curandeiro=I'm a healer;
+eu sou curandeiro=I'm a healer;sou curador=I'm a healer;eu sou curador=I'm a healer;sou dps=I'm dps;eu sou dps=I'm dps;
+voce e tank=you're a tank;vc e tank=you're a tank;voce e healer=you're a healer;vc e healer=you're a healer;
+todas as=all the;todos os=all the;ou nao quer=or not;ou nao=or not;fazer uma bebidas=make some drinks;
+ja estamos=we're already;nos ja estamos=we're already;nao tem la dentro=there's none in there;na hora=right away;
+ir a=go to;ir pra=go to;ir para=go to;de barco=by boat;cidade baixa=Undercity;penhasco do trovao=Thunder Bluff;
+um amigo nosso=a friend of ours;uma amiga nossa=a friend of ours;atras dele=behind him;atras dela=behind her;
+na frente dele=in front of him;na frente dela=in front of her;na frente=ahead;ir na frente=go ahead;pode ir na frente=go ahead;
+pode ir=you can go;pode pegar=you can take it;pode puxar=you can pull;acabou a mana=I'm out of mana;acabou minha mana=I'm out of mana;
+nao sei nao=I don't know;por que nao=why not;pq nao=why not;vamos ou nao=are we going or not;
+vai direto=go straight;direto pro=straight to the;direto para o=straight to the;
+qual a melhor=what's the best;qual o melhor=what's the best;a melhor=the best;o melhor=the best;
+]]
+-- Pergunta (o trecho termina com "?") que começa com estas: em inglês a ordem muda
+-- ("você quer?" = "do you want?", "consegue fazer?" = "can you make?")
+LD.PT_EN2Q = [[
+voce quer=do you want;vc quer=do you want;voces querem=do you guys want;vcs querem=do you guys want;
+voce tem=do you have;vc tem=do you have;voces tem=do you guys have;vcs tem=do you guys have;
+voce e=are you;vc e=are you;voce e tank=are you a tank;vc e tank=are you a tank;voce e healer=are you a healer;
+vc e healer=are you a healer;voce e dps=are you dps;vc e dps=are you dps;
+voce sabe=do you know;vc sabe=do you know;voce precisa=do you need;vc precisa=do you need;voces precisam=do you guys need;
+voce vai=are you going;vc vai=are you going;voces vao=are you guys going;
+voce pode=can you;vc pode=can you;voce consegue=can you;vc consegue=can you;voces podem=can you guys;voces conseguem=can you guys;
+consegue=can you;conseguem=can you guys;pode=can you;podem=can you guys;poderia=could you;poderiam=could you guys;
+tem como=can you;alguem pode=can someone;alguem consegue=can someone;compartilha=can you share;compartilham=can you guys share;
+acabou=is it over;acabamos=are we done;terminamos=are we done;terminou=is it done;terminamos por aqui=are we done here;
+ta chegando=are you almost here;esta chegando=are you almost here;
+voce e de onde=where are you from;vc e de onde=where are you from;tem alguem=is anyone;da pra=can we;
+]]
+LD.PT_ES2_FIX = [[
+na frente=adelante;ventobravo=Ventormenta;altaforja=Forjaz;
+]]
+
+-- O que chega (inglês e espanhol -> português)
+LD.EN_FIX3 = [[
+nw=sem problemas;room=sala;rooms=salas;buf=buff;bracers=braçadeiras;bracer=braçadeira;brcs=braçadeiras;
+offhand=mão secundária;stats=atributos;regen=regeneração;plate=placa;mlee=corpo a corpo;ony=Onyxia;onyxia=Onyxia;
+mauradon=Maraudon;maraudon=Maraudon;strg=força;agis=agilidade;w2h=arma de duas mãos;pst=me chama no sussurro;
+mats=materiais;invi=convite;whisp=sussurro;wisp=sussurro;
+]]
+LD.EN2_FIX3 = [[
+well go=vamos;well go back=vamos voltar;well need=vamos precisar;well pull=vamos puxar;well do=vamos fazer;well wait=vamos esperar;
+well kill=vamos matar;well see=vamos ver;well try=vamos tentar;well get=vamos pegar;well have=vamos ter;well be=vamos estar;
+well take=vamos pegar;well make=vamos fazer;well clear=vamos limpar;well start=vamos começar;well skip=vamos pular;
+well run=vamos correr;well come back=vamos voltar;well rest=vamos descansar;well drink=vamos beber;
+hello there=olá;dog water=lixo;may i=posso;this one=esse;is that a yes=isso é um sim;re roll=rolar de novo;only have=só tenho;
+]]
+LD.ES_FIX3 = [[
+invi=convite;pide=pede;aguante=vigor;pecho=peito;brujos=bruxos;brujo=bruxo;chamanes=xamãs;
+chaman=xamã;chamán=xamã;tíos=caras;buscando=procurando;hacemos=fazemos;niveles=níveis;
+susurra=sussurre;susúrrame=me chama no sussurro;susurrame=me chama no sussurro;wisp=sussurro;whisp=sussurro;
+pst=me chama no sussurro;villadorada=Vila Dourada;forjaz=Altaforja;ventormenta=Ventobravo;monedita=moedinha;
+bagabunda=vagabunda;deberian=deveriam;deberían=deveriam;enfocada=focada;cancelables=canceláveis;prepagos=pré-pagos;
+cerrarnos=nos fechar;onixia=Onyxia;guardia=guarda;buffadita=buffzinho;años=anos;levelear=upar;lumbre=fogo;
+wachin=moleque;denme=me deem;
+]]
+LD.ES2_FIX3 = [[
+donde putas=onde diabos;gran mariscal=Grão-Marechal;roca negra=Rocha Negra;cumbre de roca negra=Pico da Rocha Negra;
+cumbre de roca negra superior=Pico da Rocha Negra Superior;todas las=todas as;todos los=todos os;me mato=me mato;
+pide invi=peça convite;tus mats=seus materiais;sin mats=sem materiais;tengo mats=tenho materiais;los mats=os materiais;mis mats=meus materiais;
+tira whisp=manda sussurro;al toque=rapidinho;el foco=o foco;
+]]
+
+-- palavras que só existem numa das línguas (para reconhecer frases curtas:
+-- "he gives another quest", "algun mago me hace portal")
+LD.MARK_EN = LD.MARK_EN .. [[ he she his him them their nobody someone something another too now doesnt didnt cant can't wont
+won't isnt isn't was were has had does did would could should been being or but if then than only still very really]]
+LD.MARK_ES = LD.MARK_ES .. [[ hace hacer hacen haces algun alguna alguno algunos mejor mucho mucha muchos ustedes tienen uno es
+aun sabes dame dime tanke deseas hermandad pues entonces]]
+LD.MARK_PT = LD.MARK_PT .. [[ ele ela eles elas dele dela vamos só nós lá aí]]
