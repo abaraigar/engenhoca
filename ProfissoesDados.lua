@@ -8872,3 +8872,6 @@ D.skin = {
 [20498]={285,"14475:50 15323:50 15325:33.5 15327:30.5 15320:22.7 14474:22.2 14473:20"},
 }
 D.skinOrder = {2318,2319,4234,8167,4304,8154,15412,8170,15423,8165,15415,15408,15416,15417,15419,15422,15414,20498}
+-- comerciantes do Forever anotados pelos jogadores (o mesmo formato de EngenhocaDB.vendors;
+-- juntado a cada versão a partir das anotações; vazio até a primeira juntada)
+D.vendorSeed = {}

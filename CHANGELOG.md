@@ -1,5 +1,12 @@
 # Engenhoca
 
+## 1.0.48
+
+- Professions: Engenhoca now takes notes on every vendor you open: what it sells, the price and the stock (unlimited or how many are left). The game data from Questie is incomplete in Forever (Coarse Blasting Powder listed only far-away vendors, while Stormwind has 4). Vendors you visited now show up in "Sold by", with the stock next to the zone, and the arrow can take you to them. When every vendor of an item has limited stock, the route counts on the auction price for it. The notes are kept for the whole account and will be bundled into future versions for everyone.
+- Professions: a recipe scroll you still need now comes first in the list (small guide and route window), with its price and the same click as the materials: with the auction house open it searches for the scroll; without it, the arrow takes you to who sells it.
+- Professions (Alchemy): the Discolored Healing Potions are taught by a special trainer in Forever, not the alchemy trainer: Odd Child in Moonbrook, Westfall (Alliance) or Apothecary Renferrel in the Sepulcher, Silverpine Forest (Horde). The route now says so, with the right skill to learn them (85, 135, 175, 230, 250), and "Take me to the trainer" goes to them. Opening that trainer no longer confuses what Engenhoca notes about the regular alchemy trainer.
+- New fishing helper: a small panel shows up when you equip a fishing pole. It suggests the best lure in your bags (click puts it on the pole) or, with none, the best one to buy and the nearest vendor. Standing still with the pole, Space casts and, with the bobber in the water, reels in; moving or in combat, Space jumps again. From the first cast until you move or take the pole off, ambient sound and music are muted so you hear the bobber, then they come back as they were. A button equips again the weapon you had before the pole, and it flashes if you enter combat holding the pole. Options on the panel gear; turn it off in Professions. You can move it with "Move pieces on screen". On a fresh install it starts off, like everything else that changes the game: the first-login guide now asks about it (Money step, "Fishing helper").
+
 ## 1.0.47
 
 - Action bars: fixed an invisible spot over the bottom-left buttons that blocked their tooltip. Since 1.0.46 the pet and stance buttons sit in the middle column, but the empty box of those bars stayed in the game corner catching the mouse; now it lets the mouse through.

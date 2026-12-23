@@ -2725,15 +2725,23 @@ function F.Nearest(kind, profKey)
 	return F.NearestOf(Ids(kind, profKey), kind.object)
 end
 -- o mesmo para uma lista de NPCs (ou objetos) qualquer: ex. quem vende uma receita
-function F.NearestOf(ids, isObject)
+-- (extra = lugares já conhecidos fora do Questie: { id, map, x, y (0-1), name },
+-- ex. os comerciantes que a Engenhoca anotou no próprio Forever)
+function F.NearestOf(ids, isObject, extra)
 	local QDB = Mod("QuestieDB")
-	if not QDB then return nil end
+	if not QDB and not extra then return nil end
 	local pc, px, py = PlayerWorld()
 	if not pc then return nil end
 	local cands = {}
-	local query = isObject and QDB.QueryObjectSingle or QDB.QueryNPCSingle
-	if not query then return nil end
-	for _, id in ipairs(ids or {}) do
+	local query = QDB and (isObject and QDB.QueryObjectSingle or QDB.QueryNPCSingle)
+	if not query and not extra then return nil end
+	for _, e in ipairs(extra or {}) do
+		local c, wx, wy = WorldOf(e.map, e.x, e.y)
+		if c == pc then
+			cands[#cands + 1] = { d = Dist(px, py, wx, wy), id = e.id, map = e.map, x = e.x, y = e.y, wx = wx, wy = wy, name = e.name }
+		end
+	end
+	for _, id in ipairs(query and ids or {}) do
 		local friendly = true
 		if not isObject and QDB.IsFriendlyToPlayer then
 			local okF, fac = pcall(query, id, "friendlyToFaction")
@@ -2775,14 +2783,16 @@ function F.NearestOf(ids, isObject)
 		t = t or (cnd.d / 7) -- (sem plano: a pé, em linha reta)
 		if not bestT or t < bestT then best, bestT = cnd, t end
 	end
-	local okN, name = pcall(query, best.id, "name")
+	if best.name then return best.map, best.x, best.y, best.name, best.d end
+	local okN, name = false, nil
+	if query then okN, name = pcall(query, best.id, "name") end
 	return best.map, best.x, best.y, (okN and type(name) == "string") and name or nil, best.d
 end
 
 -- leva até o mais perto de uma lista de NPCs (Profissões: instrutor, vendedor)
 F.ZoneMap = ZoneMap
-function F.GoIds(ids, label, isObject)
-	local map, x, y, name = F.NearestOf(ids, isObject)
+function F.GoIds(ids, label, isObject, extra)
+	local map, x, y, name = F.NearestOf(ids, isObject, extra)
 	if not map then
 		NS.Print(string.format(LL.FIND_NONE, label or "?"))
 		return false

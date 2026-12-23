@@ -35,6 +35,11 @@ NS.Prof = PR
 NS.DEFAULTS.prof = {
 	mini = true,    -- guia pequeno junto da janela da profissão
 	helpers = true, -- avisos no instrutor e no vendedor
+	fish = true,      -- painel de pesca ao equipar a vara
+	fishSpace = true, -- Espaço lança e puxa a boia (parado, fora de combate)
+	fishMute = true,  -- som do ambiente e música mudos enquanto pesca
+	fishLure = true,  -- sugere a melhor isca (da bolsa ou para comprar)
+	-- fishPos = { x, y } (painel de pesca arrastado); fishPrev[personagem] = { mh, oh }
 	sel = 0,        -- profissão escolhida na aba (linha de habilidade)
 	target = {},    -- [personagem] = { [linha] = até onde }
 	exclude = {},   -- [personagem] = { [linha] = { [receita] = true } }
@@ -218,14 +223,172 @@ local function Mod(name)
 	return ok and m or nil
 end
 local srcCache = {}
+
+------------------------------------------------------------------------
+-- Comerciantes anotados: ao abrir um comerciante, a Engenhoca anota o que ele
+-- vende, o preço e o estoque (o jogo diz se é sem fim ou quantos restam). Os
+-- dados do Questie estão incompletos no Forever (Pó Explosivo Granuloso: só
+-- comerciantes longe, e Ventobravo tem 4). Ficam em EngenhocaDB.vendors, da conta
+-- toda (fora das opções: "restaurar padrão" não apaga). Junto vem a base que
+-- acompanha a Engenhoca (PD.vendorSeed), juntada das anotações dos jogadores.
+-- vendors[npc] = { n = nome, m = mapa, x, y (0-1), f = facção dele (nil = neutro),
+--   t = quando, i = { [item] = { preço por unidade, estoque: -1 sem fim | o maior visto } } }
+------------------------------------------------------------------------
+function PR.VendorDB()
+	local db = rawget(_G, "EngenhocaDB")
+	if type(db) ~= "table" then return {} end
+	db.vendors = type(db.vendors) == "table" and db.vendors or {}
+	return db.vendors
+end
+function PR.VendorRec(npc)
+	local v = PR.VendorDB()[npc]
+	if type(v) == "table" then return v end
+	local seed = PD.vendorSeed
+	v = type(seed) == "table" and seed[npc] or nil
+	return type(v) == "table" and v or nil
+end
+-- [item] = { npc, ... } de todos os anotados (refeito quando anota)
+function PR.VendorIndex()
+	if PR.vendorIdx then return PR.vendorIdx end
+	local idx, seen = {}, {}
+	local function Add(npc, v)
+		if type(npc) ~= "number" or seen[npc] or type(v) ~= "table" or type(v.i) ~= "table" then return end
+		seen[npc] = true
+		for item in pairs(v.i) do
+			local l = idx[item] or {}
+			idx[item] = l
+			l[#l + 1] = npc
+		end
+	end
+	for npc, v in pairs(PR.VendorDB()) do Add(npc, v) end
+	if type(PD.vendorSeed) == "table" then
+		for npc, v in pairs(PD.vendorSeed) do Add(npc, v) end
+	end
+	PR.vendorIdx = idx
+	return idx
+end
+-- os anotados que vendem o item e atendem a sua facção
+function PR.LearnedVendors(id)
+	local out = {}
+	local mine = UnitFactionGroup and UnitFactionGroup("player")
+	for _, npc in ipairs(PR.VendorIndex()[id] or {}) do
+		local v = PR.VendorRec(npc)
+		if v and (not v.f or v.f == mine) and type(v.i[id]) == "table" then out[#out + 1] = npc end
+	end
+	return out
+end
+-- o menor preço anotado (com desconto de reputação, se tiver)
+function PR.VendorPrice(id)
+	local best
+	for _, npc in ipairs(PR.LearnedVendors(id)) do
+		local p = tonumber(PR.VendorRec(npc).i[id][1])
+		if p and p > 0 and (not best or p < best) then best = p end
+	end
+	return best
+end
+-- estoque limitado em TODOS os que vendem (anotados; um do Questie ainda não visitado
+-- pode ser sem fim, então aí não dá para dizer)
+function PR.VendorLimited(id)
+	local s = PR.Sources(id)
+	if not (s and #s.vendors > 0) then return false end
+	for _, npc in ipairs(s.vendors) do
+		local v = PR.VendorRec(npc)
+		local e = v and v.i[id]
+		if type(e) ~= "table" or (tonumber(e[2]) or -1) < 0 then return false end
+	end
+	return true
+end
+-- os lugares dos anotados (para a seta): { id, map, x, y, name }
+function PR.VendorSpots(id)
+	local out = {}
+	for _, npc in ipairs(PR.LearnedVendors(id)) do
+		local v = PR.VendorRec(npc)
+		if type(v.m) == "number" and type(v.x) == "number" and type(v.y) == "number" then
+			out[#out + 1] = { id = npc, map = v.m, x = v.x, y = v.y, name = v.n }
+		end
+	end
+	return out
+end
+
+-- anota o comerciante aberto agora
+function PR.ReadMerchant()
+	if not (GetMerchantNumItems and GetMerchantItemID and UnitGUID) then return end
+	local okG, guid = pcall(UnitGUID, "npc")
+	if not okG or not Plain(guid) or type(guid) ~= "string" then return end
+	local kind, npcS = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+	local npc = tonumber(npcS)
+	if kind ~= "Creature" or not npc then return end
+	local okN, n = pcall(GetMerchantNumItems)
+	n = okN and Plain(n) and tonumber(n) or 0
+	if n <= 0 then return end
+	local db = PR.VendorDB()
+	local prev = type(db[npc]) == "table" and db[npc] or nil
+	local items, got = {}, 0
+	for i = 1, n do
+		local okI, id = pcall(GetMerchantItemID, i)
+		local price, qty, avail, ext
+		if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+			local ok, info = pcall(C_MerchantFrame.GetItemInfo, i)
+			if ok and type(info) == "table" then
+				price, qty, avail, ext = info.price, info.stackCount, info.numAvailable, info.hasExtendedCost
+			end
+		end
+		if price == nil and GetMerchantItemInfo then
+			local ok, _, _, p, q, a, _, _, e = pcall(GetMerchantItemInfo, i)
+			if ok then price, qty, avail, ext = p, q, a, e end
+		end
+		-- (só o que se compra com dinheiro; ficha/medalha/honra fica de fora)
+		if okI and Plain(id) and type(id) == "number" and Plain(price) and type(price) == "number" and price > 0
+			and not (Plain(ext) and ext) then
+			qty = (Plain(qty) and type(qty) == "number" and qty > 0) and qty or 1
+			avail = Plain(avail) and tonumber(avail) or -1
+			local stock = -1
+			if avail >= 0 then
+				-- (o comerciante repõe aos poucos: fica o maior estoque já visto)
+				stock = avail * qty
+				local old = prev and type(prev.i) == "table" and prev.i[id]
+				if type(old) == "table" and (tonumber(old[2]) or -1) > stock then stock = old[2] end
+			end
+			items[id] = { math.floor(price / qty + 0.5), stock }
+			got = got + 1
+		end
+	end
+	if got == 0 then return end
+	local rec = { i = items, t = time and time() or 0 }
+	local okU, name = pcall(UnitName, "npc")
+	rec.n = (okU and Plain(name) and type(name) == "string") and name or (prev and prev.n) or nil
+	local okF, fac = pcall(UnitFactionGroup, "npc")
+	if okF and Plain(fac) and (fac == "Alliance" or fac == "Horde") then rec.f = fac end
+	local map
+	if C_Map and C_Map.GetBestMapForUnit then
+		local okM, m = pcall(C_Map.GetBestMapForUnit, "player")
+		if okM and Plain(m) and type(m) == "number" then map = m end
+	end
+	if map and C_Map.GetPlayerMapPosition then
+		local okP, pos = pcall(C_Map.GetPlayerMapPosition, map, "player")
+		if okP and pos and pos.GetXY then
+			local okX, x, y = pcall(pos.GetXY, pos)
+			if okX and Plain(x) and Plain(y) and type(x) == "number" and type(y) == "number" and (x > 0 or y > 0) then
+				rec.m, rec.x, rec.y = map, math.floor(x * 1000 + 0.5) / 1000, math.floor(y * 1000 + 0.5) / 1000
+			end
+		end
+	end
+	if not rec.m and prev then rec.m, rec.x, rec.y = prev.m, prev.x, prev.y end
+	db[npc] = rec
+	PR.vendorIdx = nil
+	if PR.Invalidate then PR.Invalidate() end
+	if PR.WipeWhere then PR.WipeWhere() end
+end
 -- { vendors = { npc... }, drop = bool, quest = bool } ou nil (sem Questie)
 function PR.Sources(id)
 	local c = srcCache[id]
 	if c ~= nil then return c or nil end
 	local QDB = Mod("QuestieDB")
 	local q = QDB and QDB.QueryItemSingle
-	if not q then srcCache[id] = false return nil end
+	local learned = PR.LearnedVendors(id)
+	if not q and #learned == 0 then srcCache[id] = false return nil end
 	local function Get(k)
+		if not q then return nil end
 		local ok, v = pcall(q, id, k)
 		if ok then return v end
 	end
@@ -243,6 +406,12 @@ function PR.Sources(id)
 			end
 		end
 		if friendly then list[#list + 1] = npc end
+	end
+	-- os que você (ou a base da Engenhoca) já viu vendendo isso, no próprio Forever
+	local has = {}
+	for _, npc in ipairs(list) do has[npc] = true end
+	for _, npc in ipairs(learned) do
+		if not has[npc] then list[#list + 1] = npc; has[npc] = true end
 	end
 	local out = { vendors = list }
 	out.drop = Has(Get("npcDrops")) or Has(Get("objectDrops")) or Has(Get("itemDrops"))
@@ -281,7 +450,12 @@ local function UnitPrice(id, depth)
 	-- barato. O comerciante tem estoque sem fim e preço fixo; o menor anúncio do leilão
 	-- costuma ser uma pilha pequena de revendedor (Fio de Seda: 4s50 no leilão, 5s no
 	-- comerciante, para 68). O Couro Grosso (12s no comerciante, 4s72 no leilão) segue no leilão.
-	if it and it[1] > 0 and PR.VendorSells(id) and (not best or best >= it[1] * VENDOR_PREF) then best, how = it[1], "vendor" end
+	-- (preço anotado no comerciante do Forever, senão o dos dados; estoque limitado em
+	-- todos os que vendem: com preço no leilão, fica o leilão, que dá para comprar muitos)
+	local vp = PR.VendorPrice(id) or (it and it[1] > 0 and it[1]) or nil
+	if vp and PR.VendorSells(id) and (not best or (best >= vp * VENDOR_PREF and not PR.VendorLimited(id))) then
+		best, how = vp, "vendor"
+	end
 	-- feito pela própria profissão (barras, tecidos): fazer sai mais barato?
 	if depth < 2 then
 		for _, r in ipairs(makers[id] or {}) do
@@ -310,9 +484,43 @@ local function TrainerData(line)
 	return type(t) == "table" and type(t[line]) == "table" and t[line] or nil
 end
 
+-- Receitas de instrutor ESPECIAL do Forever (não é o instrutor da profissão):
+-- as Poções Descoloridas de Cura são da Odd Child (Vila da Lua, Cerro Oeste) para a
+-- Aliança e do Boticário Renferrel (Sepulcro, Floresta de Pinhaprata) para a Horda
+-- (warcraft.wiki.gg, "Forever alchemy recipes": Special trainer). [receita] = { nível, instrutor }
+PR.SPECIAL = {
+	[1244645] = { 85, "disc" },  -- Lesser
+	[1244646] = { 135, "disc" }, -- (a do meio: Discolored Healing Potion)
+	[1244647] = { 175, "disc" }, -- Greater
+	[1244648] = { 230, "disc" }, -- Superior
+	[1231583] = { 250, "disc" }, -- Major (também tem pergaminho)
+}
+PR.SPECIAL_NPC = {
+	disc = {
+		Alliance = { id = 249713, map = 1436, x = 0.411, y = 0.791, name = "Odd Child" },
+		Horde = { id = 1937, map = 1421, x = 0.43, y = 0.41, name = "Apothecary Renferrel" },
+	},
+}
+-- o instrutor especial desta receita para a sua facção: { id, map, x, y, name }
+function PR.SpecialSpot(r)
+	local sp = r and PR.SPECIAL[r.s]
+	local set = sp and PR.SPECIAL_NPC[sp[2]]
+	local fac = UnitFactionGroup and UnitFactionGroup("player")
+	local s = set and fac and set[fac]
+	if not s then return nil end
+	local name = s.name
+	local QDB = Mod("QuestieDB")
+	if QDB and QDB.QueryNPCSingle then
+		local ok, n = pcall(QDB.QueryNPCSingle, s.id, "name")
+		if ok and type(n) == "string" and n ~= "" then name = n end
+	end
+	return { id = s.id, map = s.map, x = s.x, y = s.y, name = name }
+end
+
 -- nível para aprender (0 = já sabe), e se é estimado
 local function LearnLevel(r)
 	if Known(r.s) then return 0, false end
+	if PR.SPECIAL[r.s] then return PR.SPECIAL[r.s][1], false end
 	if r.flags % 4 >= 2 then return 1, false end
 	local td = TrainerData(r.line)
 	if td and type(td[r.s]) == "table" then return td[r.s][1] or 1, false end
@@ -330,6 +538,7 @@ local function HowToGet(r)
 	if r.flags % 4 >= 2 then return "start", nil, 0 end
 	local td = TrainerData(r.line)
 	if td and type(td[r.s]) == "table" then return "trainer", nil, td[r.s][2] or 0 end
+	if PR.SPECIAL[r.s] then return "trainer", nil, 0 end
 	-- instrutor pelos números do Classic (a não ser que o instrutor do Forever
 	-- já anotado ensine até esse nível e não tenha essa receita)
 	local ct = PD.train[r.s]
@@ -737,6 +946,11 @@ end
 function PR.GoTrainer(line, r, cap)
 	local T = NS.Travel
 	local F = T and T.Find
+	-- instrutor especial (Poções Descoloridas): direto até ele
+	local sp = r and PR.SpecialSpot(r)
+	if sp and T and T.Go then
+		return T:Go({ map = sp.map, x = sp.x, y = sp.y, label = string.format(L.PROF_TRAINER_OF, PR.Name(line)) .. ": " .. sp.name })
+	end
 	local ids = PR.TrainerIds(line, r, cap)
 	if ids and #ids > 0 and F and F.GoIds then
 		local label = string.format(L.PROF_TRAINER_OF, PR.Name(line))
@@ -755,6 +969,10 @@ end
 function PR.GoVendor(item)
 	local s = PR.Sources(item)
 	if not (s and #s.vendors > 0) then NS.Print(L.PROF_NO_VENDOR) return false end
+	local T = NS.Travel
+	local F = T and T.Find
+	local spots = PR.VendorSpots(item)
+	if #spots > 0 and F and F.GoIds then return F.GoIds(s.vendors, PR.ItemName(item), nil, spots) end
 	return GoIds(s.vendors, PR.ItemName(item))
 end
 function PR.HasQuestie() return Mod("QuestieDB") ~= nil end
@@ -880,7 +1098,9 @@ function PR.ReadTrainer()
 	local mx = t[line]._max or 0
 	for _, m in ipairs(matches) do
 		t[line][m.r.s] = { m.f.req, m.f.cost }
-		if m.f.req > mx then mx = m.f.req end
+		-- (o instrutor especial não conta: ensina poucas receitas até nível alto, e o
+		-- "até onde ele ensina" faria as do instrutor normal parecerem não ser de instrutor)
+		if m.f.req > mx and not PR.SPECIAL[m.r.s] then mx = m.f.req end
 	end
 	t[line]._max = mx
 	t[line]._t = time and time() or 0
@@ -974,6 +1194,7 @@ if #PR.GATHER.skin.list == 0 then
 end
 local RARE = 5 -- drop abaixo disso (%) é "raro"
 local whereCache = {}
+function PR.WipeWhere() wipe(whereCache) end
 
 local function ZoneMapOf(zone)
 	local T = NS.Travel
@@ -1032,20 +1253,34 @@ function PR.Where(id)
 	local count = {}
 	-- comerciantes (da sua facção): nome e zona, os do seu continente primeiro
 	w.vendors = {}
-	if w.vendor and QDB and QDB.QueryNPCSingle then
+	if w.vendor then
 		local here = NS.Map and NS.Map.ContinentOf and C_Map and C_Map.GetBestMapForUnit
 			and NS.Map.ContinentOf(C_Map.GetBestMapForUnit("player"))
 		for i, npc in ipairs(PR.Sources(id).vendors) do
-			if i > 20 then break end
-			local okN, name = pcall(QDB.QueryNPCSingle, npc, "name")
-			local c1 = {}
-			SpawnZones({ npc }, false, c1, 1)
-			local zmap = SortedZones(c1)[1]
-			w.vendors[#w.vendors + 1] = { id = npc, name = okN and type(name) == "string" and name or "?", map = zmap,
+			if i > 30 then break end
+			-- (anotado no Forever: nome, mapa e estoque de verdade; senão, o do Questie)
+			local rec = PR.VendorRec(npc)
+			local e = rec and type(rec.i[id]) == "table" and rec.i[id] or nil
+			local name, zmap
+			if rec then name, zmap = rec.n, rec.m end
+			if (not name or not zmap) and QDB and QDB.QueryNPCSingle then
+				if not name then
+					local okN, n = pcall(QDB.QueryNPCSingle, npc, "name")
+					name = okN and type(n) == "string" and n or nil
+				end
+				if not zmap then
+					local c1 = {}
+					SpawnZones({ npc }, false, c1, 1)
+					zmap = SortedZones(c1)[1]
+				end
+			end
+			w.vendors[#w.vendors + 1] = { id = npc, name = name or "?", map = zmap,
+				stock = e and tonumber(e[2]) or nil, seen = e and 1 or 0,
 				near = (here and zmap and NS.Map.ContinentOf(zmap) == here) and 1 or 0 }
 		end
 		table.sort(w.vendors, function(a, b)
 			if a.near ~= b.near then return a.near > b.near end
+			if a.seen ~= b.seen then return a.seen > b.seen end
 			return a.id < b.id
 		end)
 	end
@@ -1211,13 +1446,21 @@ function PR.WhereTip(tt, id, short)
 		tt:AddLine(L.PROF_W_VENDOR_TT, 0.9, 0.9, 0.9, true)
 		-- (o preço do comerciante, para comparar com o do leilão lá embaixo)
 		local it = Info(id)
-		if it and (it[1] or 0) > 0 then tt:AddLine(string.format(L.PROF_W_VENDOR_EACH, Money(it[1])), 0.9, 0.9, 0.9) end
+		local vp = PR.VendorPrice(id) or (it and (it[1] or 0) > 0 and it[1]) or nil
+		if vp then tt:AddLine(string.format(L.PROF_W_VENDOR_EACH, Money(vp)), 0.9, 0.9, 0.9) end
+		if PR.VendorLimited(id) then tt:AddLine(L.PROF_W_LIMITED_TT, 1, 0.6, 0.25, true) end
 		if #w.vendors > 0 then
 			tt:AddLine(" ")
 			tt:AddLine(L.PROF_W_VENDORS, 1, 0.82, 0)
-			for i = 1, math.min(4, #w.vendors) do
+			for i = 1, math.min(5, #w.vendors) do
 				local v = w.vendors[i]
-				tt:AddDoubleLine("  " .. v.name, v.map and ZName(v.map) or "", 1, 1, 1, 0.6, 0.6, 0.6)
+				-- (estoque: só de quem você já abriu; os outros, sem saber)
+				local st = ""
+				if v.stock then
+					st = v.stock < 0 and (" · |cff6fd36a" .. L.PROF_W_STOCK_INF .. "|r")
+						or (" · |cffff9a40" .. string.format(L.PROF_W_STOCK_LIM, v.stock) .. "|r")
+				end
+				tt:AddDoubleLine("  " .. v.name, (v.map and ZName(v.map) or "") .. st, 1, 1, 1, 0.6, 0.6, 0.6)
 			end
 		end
 	end
@@ -1484,6 +1727,29 @@ local function DButton(d, i, w, text)
 	return b
 end
 
+-- pergaminho da receita: o preço (com de onde) e o clique, como um material
+function PR.ScrollCostText(st)
+	local id = st.item
+	if not id or Count(id) > 0 or (st.lcost or 0) <= 0 then return "" end
+	local p = AHPrice(id)
+	local src = (p and p <= st.lcost) and L.PROF_SRC_ah or L.PROF_SRC_vendor
+	return src .. "  " .. Money(st.lcost)
+end
+function PR.ScrollClick(id)
+	local ahf = rawget(_G, "AuctionHouseFrame")
+	if ahf and ahf:IsShown() then return PR.SearchAH(PR.ItemName(id)) end
+	if PR.BagCount(id) > 0 then return end
+	if Count(id) > 0 then NS.Print(L.PROF_SCROLL_BANK) return end
+	if PR.VendorSells(id) then return PR.GoVendor(id) end
+	NS.Print(L.PROF_SCROLL_AH)
+end
+function PR.ScrollTip(tt, id)
+	tt:AddLine(PR.ItemName(id), 1, 0.82, 0)
+	PR.WhereTip(tt, id)
+	tt:AddLine(" ")
+	tt:AddLine(L.PROF_SCROLL_CLICK, 0.6, 0.6, 0.6, true)
+end
+
 -- texto de "onde aprender" de um passo
 local function LearnText(st)
 	if st.how == "known" then return L.PROF_KNOWN, nil end
@@ -1502,6 +1768,8 @@ local function LearnText(st)
 	end
 	local lv = (st.est and "~" or "") .. tostring(st.lv)
 	local cost = (st.lcost or 0) > 0 and (" · " .. Money(st.lcost)) or ""
+	local sp = PR.SpecialSpot(st.r)
+	if sp then return string.format(L.PROF_LEARN_TRAINER_AT, sp.name, ZName(sp.map), lv) .. cost, "trainer" end
 	local ids = PR.TrainerIds(st.r.line, st.r)
 	local spot = ids and PR.TrainerSpot(ids)
 	if spot then
@@ -1753,6 +2021,30 @@ local function LayoutView(v)
 				local dy, li = 6, 0
 				for _, l in ipairs(det.lines) do l:Hide() end
 				for _, b in ipairs(det.buttons) do b:Hide() end
+				-- onde aprender: primeiro, porque é o primeiro passo (e, sendo por pergaminho,
+				-- a primeira compra: com o preço e o clique de procurar, como os materiais)
+				do
+					li = li + 1
+					local l = DLine(det, li)
+					l:ClearAllPoints()
+					l:SetPoint("TOPLEFT", 44, -dy)
+					l:SetPoint("RIGHT", det, "RIGHT", -12, 0)
+					local txt, kind = LearnText(st)
+					l.icon:SetTexture(kind == "item" and PR.ItemIcon(st.item) or "Interface\\Icons\\INV_Misc_Book_09")
+					l.text:SetText(txt)
+					l.right:SetText("")
+					l:SetScript("OnClick", nil)
+					l:SetScript("OnEnter", nil)
+					l:SetScript("OnLeave", nil)
+					if kind == "item" and st.item then
+						local id = st.item
+						l.right:SetText(PR.ScrollCostText(st))
+						l:SetScript("OnClick", function() PR.ScrollClick(id) end)
+						Tip(l, function(tt) PR.ScrollTip(tt, id) end)
+					end
+					l:Show()
+					dy = dy + 22
+				end
 				-- materiais
 				for _, rg in ipairs(rr.reag) do
 					li = li + 1
@@ -1780,19 +2072,6 @@ local function LayoutView(v)
 					l:Show()
 					dy = dy + 18
 				end
-				-- onde aprender
-				li = li + 1
-				local l = DLine(det, li)
-				l:ClearAllPoints()
-				l:SetPoint("TOPLEFT", 44, -(dy + 4))
-				l:SetPoint("RIGHT", det, "RIGHT", -12, 0)
-				local txt, kind = LearnText(st)
-				l.icon:SetTexture(kind == "item" and PR.ItemIcon(st.item) or "Interface\\Icons\\INV_Misc_Book_09")
-				l.text:SetText(txt)
-				l.right:SetText("")
-				l:SetScript("OnClick", nil)
-				l:Show()
-				dy = dy + 24
 				local tools = ToolsText(rr)
 				if tools then
 					li = li + 1
@@ -1907,6 +2186,10 @@ local function LayoutView(v)
 		v.optMini:ClearAllPoints(); v.optMini:SetPoint("TOPLEFT", 0, -y)
 		v.optHelp:ClearAllPoints(); v.optHelp:SetPoint("TOPLEFT", 330, -y)
 		y = y + 30
+		if v.optFish then
+			v.optFish:ClearAllPoints(); v.optFish:SetPoint("TOPLEFT", 0, -y)
+			y = y + 44
+		end
 	end
 	v.endMark:ClearAllPoints()
 	v.endMark:SetPoint("TOPLEFT", 0, -(y + 10))
@@ -1971,6 +2254,11 @@ NS.AddPage({
 			if not v and helper then helper:Hide() end
 			NS.Refresh()
 		end)
+		page.optFish = UI.Check(body, L.FISH_O_SHOW, function() return D().fish ~= false end, function(v)
+			D().fish = v and true or false
+			if PR.Fish then PR.Fish.Sync() end
+		end, L.FISH_O_SHOW_D)
+		page.optFish:SetWidth(640)
 		-- a mesma rota numa janela à parte (para deixar aberta ao lado)
 		page.winBtn = UI.Button(body, 150, 26, L.PROF_WIN_OPEN)
 		Tip(page.winBtn, function(tt)
@@ -2750,8 +3038,39 @@ function PR.UpdateMini()
 	-- (o mais barato entre leilão e comerciante)
 	local missing = 0
 	mini.bankMats = false
+	-- o pergaminho (ainda não sabe e não está na bolsa): o 1º da lista, com o preço
+	-- e o clique de procurar no leilão, como os materiais
+	local mi = 0
+	if not Known(r.s) and st.how == "item" and st.item and PR.BagCount(st.item) == 0 then
+		mi = 1
+		local l = MiniLine(1)
+		local id = st.item
+		local inBank = Count(id) > 0
+		l.icon:SetTexture(PR.ItemIcon(id))
+		l.text:SetText(PR.ItemName(id))
+		local c = inBank and C.gold or C.enemy
+		l.count:SetText(inBank and "1/1" or "0/1")
+		l.count:SetTextColor(c[1], c[2], c[3])
+		if inBank then
+			mini.bankMats = true
+			l.src:SetText("|cffffd100" .. L.PROF_BANK_SCROLL .. "|r")
+			l.cost:SetText("")
+		else
+			l.src:SetText(PR.VendorSells(id) and PR.WhereText(id) or L.PROF_SCROLL_SRC)
+			l.cost:SetText(PR.ScrollCostText(st))
+			missing = missing + (st.lcost or 0)
+		end
+		ItemLine(l, id, PR.ItemName(id))
+		l:SetScript("OnClick", function() PR.ScrollClick(id) end)
+		l.go:SetScript("OnClick", function() PR.ScrollClick(id) end)
+		Tip(l, function(tt) PR.ScrollTip(tt, id) end)
+		l:ClearAllPoints()
+		l:SetPoint("TOPLEFT", 12, -y)
+		l:Show()
+		y = y + 32
+	end
 	for i, rg in ipairs(r.reag) do
-		local l = MiniLine(i)
+		local l = MiniLine(i + mi)
 		-- (have conta o banco; criar só usa o que está na bolsa: o que está no banco
 		-- aparece em amarelo, "N no banco", em vez de "você já tem")
 		local need, have, bags = rg[2] * left, Count(rg[1]), PR.BagCount(rg[1])
@@ -2789,6 +3108,7 @@ function PR.UpdateMini()
 	-- o que fazer agora
 	if not Known(r.s) then
 		local txt, kind = LearnText(st)
+		if mi == 1 then txt = string.format(L.PROF_MINI_SCROLL_LEARN, st.lv or 1) end
 		mini.learn:SetText(txt)
 		mini.learn:ClearAllPoints(); mini.learn:SetPoint("TOPLEFT", 12, -y)
 		mini.learn:Show()
@@ -3561,7 +3881,8 @@ do
 			return
 		end
 		if event == "MERCHANT_SHOW" then
-			if C_Timer and C_Timer.After then C_Timer.After(0.3, function() pcall(PR.OnMerchant) end) else pcall(PR.OnMerchant) end
+			local function Go() pcall(PR.ReadMerchant); pcall(PR.OnMerchant) end
+			if C_Timer and C_Timer.After then C_Timer.After(0.3, Go) else Go() end
 			return
 		end
 		if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_LIST_UPDATE" then
@@ -3595,4 +3916,575 @@ do
 		end
 		Soon(true)
 	end)
+end
+
+------------------------------------------------------------------------
+-- Pesca: um painel pequeno que aparece quando você equipa a vara.
+--  * Isca: a melhor que você tem na bolsa (clique põe na vara); sem nenhuma,
+--    a melhor que dá para comprar e quem vende mais perto (clique: a seta leva).
+--  * Espaço: enquanto você está parado com a vara, lança; com a boia na água,
+--    puxa (a tecla "interagir" do jogo). Andando ou em combate, volta a pular.
+--  * Som: do primeiro lançamento até parar de pescar, o som do ambiente e a
+--    música ficam mudos (o "tchibum" da boia aparece); depois voltam como eram.
+--  * Voltar: equipa de novo a arma (e a da outra mão) de antes da vara. Entrou
+--    em combate com a vara: o botão pisca para não esquecer.
+-- Tudo só fora de combate (atalho, som e botões seguros não mudam em luta).
+-- Ideias estudadas no Mastercraft e em addons de pesca do Forever; código próprio.
+------------------------------------------------------------------------
+do
+	local FI = {}
+	PR.Fish = FI
+	-- iscas: { item, bônus, perícia mínima } (as do Classic e seguintes)
+	FI.LURES = {
+		{ 6529, 25, 0 }, { 6530, 50, 50 }, { 6811, 50, 50 }, { 6532, 75, 100 }, { 7307, 75, 100 }, { 6533, 100, 100 },
+		{ 34861, 100, 100 }, { 46006, 100, 100 }, { 62673, 100, 100 }, { 68049, 150, 100 },
+	}
+	local W = 270
+
+	local function O() return NS.db and D() or {} end
+	local function Locked() return InCombatLockdown and InCombatLockdown() or false end
+
+	-- sua perícia em pesca e o nome do feitiço de pescar
+	function FI.Skill()
+		if not GetProfessions then return nil end
+		local ok, _, _, _, fishing = pcall(GetProfessions)
+		if not (ok and fishing) then return nil end
+		local okI, name, _, rank, maxRank = pcall(GetProfessionInfo, fishing)
+		if not okI then return nil end
+		return rank, maxRank, name
+	end
+
+	local function IsPole(id)
+		if type(id) ~= "number" then return false end
+		local fn = C_Item and C_Item.GetItemInfoInstant or rawget(_G, "GetItemInfoInstant")
+		if not fn then return false end
+		local ok, _, _, _, _, _, cls, sub = pcall(fn, id)
+		return ok and cls == 2 and sub == 20
+	end
+	local function Slot(s)
+		local ok, id = pcall(GetInventoryItemID, "player", s)
+		return ok and Plain(id) and id or nil
+	end
+	function FI.HasPole() return IsPole(Slot(16)) end
+
+	-- a isca que está na vara (encantamento temporário da mão principal): segundos que faltam
+	local function LureLeft()
+		if not GetWeaponEnchantInfo then return nil end
+		local ok, has, ms = pcall(GetWeaponEnchantInfo)
+		if ok and has and Plain(ms) and type(ms) == "number" then return ms / 1000 end
+	end
+	-- a sua perícia já usa? (na bolsa, o jogo diz; senão, pela perícia mínima)
+	local function Usable(e, owned)
+		local rank = FI.Skill() or 0
+		if rank < (e[3] or 0) then return false end
+		if not owned then return true end
+		local fn = C_Item and C_Item.IsUsableItem or rawget(_G, "IsUsableItem")
+		if not fn then return true end
+		local ok, u = pcall(fn, e[1])
+		return not ok or u and true or false
+	end
+	-- a melhor isca da bolsa que a sua perícia já usa
+	function FI.BestOwned()
+		local best
+		for _, e in ipairs(FI.LURES) do
+			if PR.BagCount(e[1]) > 0 and Usable(e, true) and (not best or e[2] > best[2]) then best = e end
+		end
+		return best
+	end
+	-- sem isca na bolsa: a melhor que dá para comprar, e quem vende mais perto
+	function FI.BestToBuy()
+		local T = NS.Travel
+		local F = T and T.Find
+		if not (F and F.NearestOf) then return nil end
+		local best
+		for _, e in ipairs(FI.LURES) do
+			if PR.VendorSells(e[1]) and Usable(e, false) and (not best or e[2] > best.bonus) then
+				local s = PR.Sources(e[1])
+				local ok, map, x, y, name, d = pcall(F.NearestOf, s.vendors, nil, PR.VendorSpots(e[1]))
+				if ok and map then best = { id = e[1], bonus = e[2], map = map, name = name, d = d } end
+			end
+		end
+		return best
+	end
+
+	------------------------------------------------------------------
+	-- O painel
+	------------------------------------------------------------------
+	local p
+	local function Pos()
+		local q = O().fishPos
+		if type(q) == "table" and type(q.x) == "number" and type(q.y) == "number" then return q.x, q.y end
+		return -430, -60
+	end
+	function FI.Place()
+		if not p or Locked() then return end
+		local x, y = Pos()
+		p:ClearAllPoints()
+		p:SetPoint("CENTER", UIParent, "CENTER", x, y)
+	end
+
+	local function Row(parent, h)
+		local r = CreateFrame("Frame", nil, parent)
+		r:SetSize(W - 16, h)
+		r.icon = r:CreateTexture(nil, "ARTWORK")
+		r.icon:SetSize(h - 6, h - 6)
+		r.icon:SetPoint("LEFT", 0, 0)
+		r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		r.t1 = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+		r.t1:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, -1)
+		r.t1:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+		r.t1:SetJustifyH("LEFT")
+		r.t1:SetWordWrap(false)
+		r.t2 = UI.Label(r, "", "GameFontHighlightSmall", C.muted)
+		r.t2:SetPoint("TOPLEFT", r.t1, "BOTTOMLEFT", 0, -2)
+		r.t2:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+		r.t2:SetJustifyH("LEFT")
+		r.t2:SetWordWrap(false)
+		local hl = r:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(1, 1, 1, 0.07)
+		return r
+	end
+	-- botão seguro por cima de uma linha (macro: funciona mesmo em combate)
+	local function SecureOver(row, name)
+		local b = CreateFrame("Button", name, row, "SecureActionButtonTemplate")
+		b:SetAllPoints(row)
+		b:RegisterForClicks("AnyUp")
+		b:SetAttribute("type", "macro")
+		local hl = b:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		hl:SetColorTexture(1, 1, 1, 0.08)
+		return b
+	end
+
+	local function Build()
+		if p then return p end
+		p = CreateFrame("Frame", "EngenhocaFishPanel", UIParent)
+		p:SetSize(W, 150)
+		p:SetFrameStrata("MEDIUM")
+		p:SetClampedToScreen(true)
+		UI.Box(p, C.line, { 0.035, 0.03, 0.025, 0.92 })
+		p:Hide()
+		p.title = UI.Label(p, L.FISH_TITLE, "GameFontNormal", C.gold)
+		p.title:SetPoint("TOPLEFT", 10, -8)
+		p.skill = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+		p.skill:SetPoint("LEFT", p.title, "RIGHT", 8, 0)
+		-- engrenagem: as opções da pesca ali mesmo
+		local gear = CreateFrame("Button", nil, p)
+		gear:SetSize(16, 16)
+		gear:SetPoint("TOPRIGHT", -8, -7)
+		gear.tex = gear:CreateTexture(nil, "ARTWORK")
+		gear.tex:SetAllPoints()
+		gear.tex:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+		gear:SetScript("OnClick", function() FI.ToggleOptions() end)
+		gear:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine(L.FISH_OPTS, 1, 0.82, 0)
+			GameTooltip:Show()
+		end)
+		gear:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		p.gear = gear
+		-- isca: na bolsa (clique põe) ou para comprar (clique: a seta leva)
+		p.lure = Row(p, 34)
+		p.lure:SetPoint("TOPLEFT", 8, -28)
+		p.lureUse = SecureOver(p.lure, "EngenhocaFishLure")
+		p.lureUse:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			if FI.lureId and GameTooltip.SetItemByID then GameTooltip:SetItemByID(FI.lureId) end
+			GameTooltip:AddLine(" ")
+			GameTooltip:AddLine(L.FISH_LURE_TT, 0.6, 0.8, 1, true)
+			GameTooltip:Show()
+		end)
+		p.lureUse:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		p.lureBuy = CreateFrame("Button", nil, p.lure)
+		p.lureBuy:SetAllPoints(p.lure)
+		p.lureBuy:SetScript("OnClick", function() if FI.buy then PR.GoVendor(FI.buy.id) end end)
+		p.lureBuy:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			if FI.buy then
+				GameTooltip:AddLine(PR.ItemName(FI.buy.id), 1, 0.82, 0)
+				PR.WhereTip(GameTooltip, FI.buy.id)
+				GameTooltip:AddLine(" ")
+				GameTooltip:AddLine(L.FISH_BUY_TT, 0.6, 0.8, 1, true)
+			end
+			GameTooltip:Show()
+		end)
+		p.lureBuy:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		-- espaço
+		p.space = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+		p.space:SetPoint("TOPLEFT", 10, -68)
+		p.space:SetPoint("RIGHT", p, "RIGHT", -10, 0)
+		p.space:SetJustifyH("LEFT")
+		-- voltar a arma
+		p.back = Row(p, 34)
+		p.back:SetPoint("TOPLEFT", 8, -90)
+		p.backBtn = SecureOver(p.back, "EngenhocaFishBack")
+		p.backBtn:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine(L.FISH_BACK_T, 1, 0.82, 0)
+			GameTooltip:AddLine(L.FISH_BACK_TT, 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		p.backBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		-- pisca o "voltar" (entrou em combate com a vara)
+		p.flash = p.back:CreateTexture(nil, "OVERLAY")
+		p.flash:SetAllPoints()
+		p.flash:SetColorTexture(1, 0.25, 0.15, 0.35)
+		p.flash:Hide()
+		local ag = p.flash:CreateAnimationGroup()
+		ag:SetLooping("BOUNCE")
+		local a = ag:CreateAnimation("Alpha")
+		a:SetFromAlpha(1); a:SetToAlpha(0.15); a:SetDuration(0.45)
+		p.flashAG = ag
+		-- botão que o Espaço aperta (escondido): lançar
+		local cast = CreateFrame("Button", "EngenhocaFishCast", UIParent, "SecureActionButtonTemplate")
+		cast:SetAttribute("type", "spell")
+		cast:RegisterForClicks("AnyUp", "AnyDown")
+		cast:Hide()
+		cast:SetScript("PostClick", function() FI.castAt = GetTime() end)
+		FI.cast = cast
+		FI.Place()
+		return p
+	end
+
+	------------------------------------------------------------------
+	-- Opções (na engrenagem do painel)
+	------------------------------------------------------------------
+	local opts
+	function FI.ToggleOptions()
+		if not opts then
+			opts = CreateFrame("Frame", nil, p)
+			opts:SetFrameStrata("DIALOG")
+			UI.Box(opts, C.line, { 0.05, 0.045, 0.04, 0.97 })
+			opts:SetPoint("TOPLEFT", p, "TOPRIGHT", 4, 0)
+			local list = {
+				{ "fishSpace", L.FISH_O_SPACE, L.FISH_O_SPACE_D },
+				{ "fishMute", L.FISH_O_MUTE, L.FISH_O_MUTE_D },
+				{ "fishLure", L.FISH_O_LURE, L.FISH_O_LURE_D },
+				{ "fish", L.FISH_O_SHOW, L.FISH_O_SHOW_D },
+			}
+			local y = 10
+			for _, e in ipairs(list) do
+				local k = e[1]
+				local c = UI.Check(opts, e[2], function() return O()[k] ~= false end, function(v)
+					O()[k] = v and true or false
+					FI.Sync()
+				end, e[3])
+				c:SetWidth(300)
+				c:SetPoint("TOPLEFT", 10, -y)
+				c.Update()
+				y = y + 44
+			end
+			opts:SetSize(322, y + 4)
+			opts:Hide()
+		end
+		opts:SetShown(not opts:IsShown())
+	end
+
+	------------------------------------------------------------------
+	-- Espaço e som
+	------------------------------------------------------------------
+	local bound -- "cast" | "reel" | nil
+	local saved -- CVars de antes (também no salvo, para voltar mesmo se o jogo fechar)
+	local function SetBind(kind)
+		if bound == kind or Locked() or not p then return end
+		ClearOverrideBindings(p)
+		bound = nil
+		if kind == "cast" and FI.spell then
+			SetOverrideBindingClick(p, true, "SPACE", "EngenhocaFishCast")
+			bound = kind
+		elseif kind == "reel" then
+			SetOverrideBinding(p, true, "SPACE", "INTERACTTARGET")
+			bound = kind
+		end
+	end
+	local function CV(k)
+		local ok, v = pcall(GetCVar, k)
+		return ok and v or nil
+	end
+	local function SetCV(k, v) if v ~= nil then pcall(SetCVar, k, v) end end
+	-- o jogo só acha a boia com a tecla "interagir" se o alvo suave de interação estiver ligado
+	local function SaveCVars()
+		if saved then return end
+		saved = { int = CV("SoftTargetInteract") }
+		O().fishSaved = saved
+		if tonumber(saved.int or 0) ~= 3 then SetCV("SoftTargetInteract", "3") end
+	end
+	local function Mute()
+		if not saved or saved.amb or O().fishMute == false then return end
+		saved.amb, saved.mus = CV("Sound_EnableAmbience"), CV("Sound_EnableMusic")
+		SetCV("Sound_EnableAmbience", "0")
+		SetCV("Sound_EnableMusic", "0")
+	end
+	local function Restore()
+		local s = saved or O().fishSaved
+		if type(s) ~= "table" then return end
+		SetCV("SoftTargetInteract", s.int)
+		SetCV("Sound_EnableAmbience", s.amb)
+		SetCV("Sound_EnableMusic", s.mus)
+		saved = nil
+		O().fishSaved = nil
+	end
+	FI.Restore = Restore
+
+	------------------------------------------------------------------
+	-- Estado
+	------------------------------------------------------------------
+	local moving, channel = false, false
+	local function Prev() return CharTable("fishPrev") end
+
+	-- a arma de antes da vara (anota quando a vara entra no lugar dela)
+	local lastNonPole
+	local function SnapGear()
+		local mh, oh = Slot(16), Slot(17)
+		if IsPole(mh) then
+			if lastNonPole and lastNonPole.mh then
+				local pv = Prev()
+				pv.mh, pv.oh = lastNonPole.mh, lastNonPole.oh
+			end
+		elseif mh then
+			lastNonPole = { mh = mh, oh = oh }
+		end
+	end
+
+	local function BackMacro()
+		local pv = Prev()
+		if not pv.mh then return nil end
+		local m = "/equipslot 16 item:" .. pv.mh
+		if pv.oh then m = m .. "\n/equipslot 17 item:" .. pv.oh end
+		return m
+	end
+
+	local function SpaceText()
+		if O().fishSpace == false then
+			p.space:SetText(L.FISH_SPACE_OFF); p.space:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		elseif Locked() then
+			p.space:SetText(L.FISH_SPACE_COMBAT); p.space:SetTextColor(C.warn[1], C.warn[2], C.warn[3])
+		elseif moving then
+			p.space:SetText(L.FISH_SPACE_MOVE); p.space:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		else
+			p.space:SetText(channel and L.FISH_SPACE_REEL or L.FISH_SPACE_CAST)
+			p.space:SetTextColor(C.on[1], C.on[2], C.on[3])
+		end
+	end
+
+	function FI.Paint()
+		if not p then return end
+		local rank, maxRank = FI.Skill()
+		p.skill:SetText(rank and (maxRank and (rank .. " / " .. maxRank) or tostring(rank)) or "")
+		-- (em combate os botões seguros não mudam, nem de lugar nem de visível: só o texto)
+		if Locked() then SpaceText() return end
+		-- isca
+		local y = 28
+		local showLure = O().fishLure ~= false
+		local left = LureLeft()
+		local own = showLure and FI.BestOwned() or nil
+		FI.lureId, FI.buy = nil, nil
+		p.lureUse:Hide(); p.lureBuy:Hide()
+		if showLure and left and left > 0 then
+			p.lure.icon:SetTexture(own and PR.ItemIcon(own[1]) or "Interface\\Icons\\INV_Misc_Orb_03")
+			p.lure.t1:SetText("|cff6fd36a" .. L.FISH_LURE_ON .. "|r")
+			p.lure.t2:SetText(string.format(L.FISH_LURE_LEFT, math.ceil(left / 60)))
+			p.lure:Show()
+			y = y + 40
+		elseif own then
+			FI.lureId = own[1]
+			p.lure.icon:SetTexture(PR.ItemIcon(own[1]))
+			p.lure.t1:SetText(string.format(L.FISH_LURE_HAVE, PR.ItemName(own[1]), own[2]))
+			p.lure.t2:SetText(L.FISH_LURE_CLICK)
+			p.lureUse:SetAttribute("macrotext", "/use item:" .. own[1] .. "\n/use 16")
+			p.lureUse:Show()
+			p.lure:Show()
+			y = y + 40
+		elseif showLure then
+			FI.buy = FI.buyCache
+			if FI.buy then
+				p.lure.icon:SetTexture(PR.ItemIcon(FI.buy.id))
+				p.lure.t1:SetText(string.format(L.FISH_LURE_BUY, PR.ItemName(FI.buy.id), FI.buy.bonus))
+				local where = (FI.buy.name or "?") .. (FI.buy.map and (" · " .. ZName(FI.buy.map)) or "")
+				if FI.buy.d then where = where .. string.format(" · ~%d m", math.floor(FI.buy.d + 0.5)) end
+				p.lure.t2:SetText(where)
+				p.lureBuy:Show()
+			else
+				p.lure.icon:SetTexture("Interface\\Icons\\INV_Misc_Orb_03")
+				p.lure.t1:SetText(L.FISH_LURE_NONE)
+				p.lure.t2:SetText("")
+			end
+			p.lure:Show()
+			y = y + 40
+		else
+			p.lure:Hide()
+		end
+		-- espaço
+		p.space:ClearAllPoints(); p.space:SetPoint("TOPLEFT", 10, -y); p.space:SetPoint("RIGHT", p, "RIGHT", -10, 0)
+		SpaceText()
+		y = y + 20
+		-- voltar a arma
+		local pv = Prev()
+		if pv.mh then
+			p.back:ClearAllPoints(); p.back:SetPoint("TOPLEFT", 8, -y)
+			p.back.icon:SetTexture(PR.ItemIcon(pv.mh))
+			p.back.t1:SetText(string.format(L.FISH_BACK, PR.ItemName(pv.mh)))
+			p.back.t2:SetText(pv.oh and string.format(L.FISH_BACK_OH, PR.ItemName(pv.oh)) or L.FISH_BACK_SUB)
+			local m = BackMacro()
+			if m then p.backBtn:SetAttribute("macrotext", m) end
+			p.back:Show()
+			y = y + 40
+		else
+			p.back:Hide()
+		end
+		p:SetHeight(y + 4)
+	end
+
+	-- liga/desliga tudo conforme a vara, o movimento e o combate
+	local pending = false
+	function FI.Sync()
+		if not NS.db then return end
+		if Locked() then pending = true; if p and p:IsShown() then FI.Paint() end return end
+		pending = false
+		local on = FI.HasPole() and O().fish ~= false
+		if on then
+			Build()
+			local _, _, name = FI.Skill()
+			FI.spell = name
+			if name then FI.cast:SetAttribute("spell", name) end
+			if not p:IsShown() then
+				FI.buyCache = (O().fishLure ~= false and not FI.BestOwned()) and FI.BestToBuy() or nil
+				p:Show()
+			end
+			if O().fishSpace ~= false then
+				SaveCVars()
+				SetBind(moving and nil or (channel and "reel" or "cast"))
+			else
+				SetBind(nil)
+			end
+			FI.Paint()
+		else
+			if p then
+				SetBind(nil)
+				if opts then opts:Hide() end
+				p.flashAG:Stop(); p.flash:Hide()
+				p:Hide()
+			end
+			Restore()
+		end
+	end
+
+	local function IsFishCast(unit, spellID)
+		if unit ~= "player" then return false end
+		if Plain(spellID) and FI.spellID and spellID == FI.spellID then return true end
+		-- (o Espaço acabou de lançar: é a pesca, seja qual for o nome do feitiço no Forever)
+		if FI.castAt and GetTime() - FI.castAt < 1.5 then
+			if Plain(spellID) then FI.spellID = spellID end
+			return true
+		end
+		if not FI.spell or not Plain(spellID) then return false end
+		local n
+		if C_Spell and C_Spell.GetSpellName then
+			local ok, v = pcall(C_Spell.GetSpellName, spellID)
+			n = ok and v or nil
+		elseif GetSpellInfo then
+			local ok, v = pcall(GetSpellInfo, spellID)
+			n = ok and v or nil
+		end
+		return Plain(n) and n == FI.spell
+	end
+
+	local ev = CreateFrame("Frame")
+	for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_STARTED_MOVING",
+		"PLAYER_STOPPED_MOVING", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_INVENTORY_CHANGED",
+		"BAG_UPDATE_DELAYED", "PLAYER_LOGOUT", "ZONE_CHANGED_NEW_AREA" }) do
+		pcall(ev.RegisterEvent, ev, e)
+	end
+	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_CHANNEL_START", "player")
+	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_CHANNEL_STOP", "player")
+	local gearSoon = false
+	ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
+		if not NS.db then return end
+		if event == "PLAYER_LOGIN" then
+			-- (o jogo fechou no meio da pesca: o som e o "interagir" voltam ao que eram)
+			Restore()
+			lastNonPole = nil
+			SnapGear()
+			return FI.Sync()
+		end
+		if event == "PLAYER_LOGOUT" then
+			if bound and p and not Locked() then ClearOverrideBindings(p) end
+			return Restore()
+		end
+		if event == "PLAYER_EQUIPMENT_CHANGED" then
+			if a1 ~= 16 and a1 ~= 17 then return end
+			-- (trocar para a vara mexe nas duas mãos: espera as duas trocas)
+			if gearSoon then return end
+			gearSoon = true
+			C_Timer.After(0.15, function()
+				gearSoon = false
+				SnapGear()
+				FI.Sync()
+			end)
+			return
+		end
+		if not (p and p:IsShown()) then return end
+		if event == "UNIT_SPELLCAST_CHANNEL_START" then
+			if IsFishCast(a1, a3) then
+				channel = true
+				Mute()
+				if O().fishSpace ~= false then SetBind("reel") end
+				FI.Paint()
+			end
+		elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+			if channel then
+				channel = false
+				if O().fishSpace ~= false and not moving then SetBind("cast") end
+				FI.Paint()
+			end
+		elseif event == "PLAYER_STARTED_MOVING" then
+			moving = true
+			-- (andando: o Espaço pula de novo; o som volta, porque você parou de pescar)
+			SetBind(nil)
+			if saved and saved.amb then
+				SetCV("Sound_EnableAmbience", saved.amb); SetCV("Sound_EnableMusic", saved.mus)
+				saved.amb, saved.mus = nil, nil
+			end
+			FI.Paint()
+		elseif event == "PLAYER_STOPPED_MOVING" then
+			moving = false
+			FI.Sync()
+		elseif event == "PLAYER_REGEN_DISABLED" then
+			-- (este evento vem um instante antes do bloqueio de combate: ainda dá para
+			-- tirar o atalho, e em combate o Espaço volta a pular)
+			if bound then pcall(ClearOverrideBindings, p); bound = nil end
+			if FI.HasPole() and p.back:IsShown() then p.flash:Show(); p.flashAG:Play() end
+			FI.Paint()
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			p.flashAG:Stop(); p.flash:Hide()
+			FI.Sync()
+		elseif event == "ZONE_CHANGED_NEW_AREA" then
+			FI.buyCache = (O().fishLure ~= false and not FI.BestOwned()) and FI.BestToBuy() or nil
+			FI.Paint()
+		else
+			FI.Paint()
+		end
+	end)
+	-- (saiu de combate com algo pendente: aplica)
+	local ev2 = CreateFrame("Frame")
+	ev2:RegisterEvent("PLAYER_REGEN_ENABLED")
+	ev2:SetScript("OnEvent", function() if pending then FI.Sync() end end)
+
+	-- arrastar no modo de edição da Engenhoca
+	if NS.Movers then
+		NS.Movers.Register({
+			key = "fish", name = L.MV_FISH, order = 72,
+			active = function() return O().fish ~= false end,
+			frame = function() return Build() end,
+			set = function(x, y)
+				O().fishPos = { x = x, y = y }
+				FI.Place()
+			end,
+			reset = function()
+				O().fishPos = nil
+				FI.Place()
+			end,
+		})
+	end
 end

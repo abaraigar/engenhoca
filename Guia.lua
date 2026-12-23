@@ -53,6 +53,8 @@ G.STEPS = {
 		{ label = "GD_I_AH", pv = "ah", desc = "GD_I_AH_D", keys = { { "ah.tooltip", false }, { "ah.panel", false } } },
 		{ label = "GD_I_UP", pv = "up", desc = "GD_I_UP_D", keys = { { "up.tab", false }, { "up.questMarks", false }, { "up.huntNotice", false }, { "up.dgWin", false } } },
 		{ label = "GD_I_PROF", desc = "GD_I_PROF_D", keys = { { "prof.mini", false }, { "prof.helpers", false } } },
+		-- pesca: muda a tecla Espaço e o som enquanto a vara está na mão, então só com o "sim" do jogador
+		{ label = "GD_I_FISH", desc = "GD_I_FISH_D", keys = { { "prof.fish", false } } },
 	} },
 	{ icon = "Interface\\Icons\\INV_Gizmo_01", title = "GD_S7_TITLE", say = "GD_S7_SAY", items = {
 		{ label = "GD_I_AUTOQ", pv = "autoq", desc = "GD_I_AUTOQ_D", keys = { { "auto.quests", false }, { "auto.gossip", false } } },
