@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.51
+
+- Fixed a script error popup on every cast (e.g. Frostbolt) when the dispel button was shown: its cooldown check tested a secret value.
+
 ## 1.0.50
 
 - Dungeon history and records now show only the character you are logged in with (the dungeons of your alts no longer mix in). "New record" alerts also compare only with that character's records at the same level. The texts now say the account keeps the last 40 dungeons (they said 100).

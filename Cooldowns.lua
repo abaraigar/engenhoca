@@ -4053,9 +4053,9 @@ function CD.CleanseLayout()
 	CD.CleansePaint()
 end
 local function GateAlpha(f, v)
-	if v == nil then f:SetAlpha(1)
-	elseif IsSecret(v) then
+	if IsSecret(v) then
 		if not pcall(f.SetAlphaFromBoolean, f, v, 1, 0.35) then f:SetAlpha(1) end
+	elseif v == nil then f:SetAlpha(1)
 	else f:SetAlpha(v and 1 or 0.35) end
 end
 function CD.CleansePaint()
@@ -4068,7 +4068,8 @@ function CD.CleansePaint()
 				local okD, dur = pcall(C_Spell.GetSpellCooldownDuration, b.spell)
 				local okZ, zero = false, nil
 				if okD and dur then okZ, zero = pcall(dur.IsZero, dur) end
-				GateAlpha(b.cd, okZ and zero or nil)
+				-- (zero pode vir secreto: não testar com "or", só repassar)
+				if okZ then GateAlpha(b.cd, zero) else GateAlpha(b.cd, nil) end
 			end
 		end
 	end
