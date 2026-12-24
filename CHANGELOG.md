@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.50
+
+- Dungeon history and records now show only the character you are logged in with (the dungeons of your alts no longer mix in). "New record" alerts also compare only with that character's records at the same level. The texts now say the account keeps the last 40 dungeons (they said 100).
+- Buff reminders cast the highest rank you know, even when an old rank is on your action bars (Arcane Intellect rank 1 gave only +2 Intellect). Ranks are linked by spell number, because in Portuguese WoW Forever some ranks have different names ("Inteligência Arcana" for rank 1, "Intelecto Arcano" from rank 2), and a buff of any rank now counts as having it.
+
 ## 1.0.49
 
 - Chat translation, reviewed with 3,000 real messages from the chat notebook. What you type (Portuguese to English): questions now come out in English order ("você quer?" = "do you want?", "consegue fazer?" = "can you make?", "você é tank?" = "are you a tank?"), verbs agree with "you/we/they" ("you want", not "you wants"), "him/me" after a verb ("vamos invocar ele" = "let's summon him"), "an item", and about 120 everyday group expressions ("falta só 1 tank" = "we just need 1 tank", "já volta" = "will be right back", "pois é" = "yeah"). If you already wrote in English or Spanish, there is no preview translating it again (it used to turn "to share" into "I'm share").

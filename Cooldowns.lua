@@ -1635,6 +1635,66 @@ do
 	end)
 end
 
+-- Patentes do mesmo feitiço (números clássicos, da 1 à mais alta). No WoW
+-- Forever em português algumas patentes têm outro nome: a 1 é "Inteligência
+-- Arcana" e da 2 em diante "Intelecto Arcano". Pelo nome não dá para juntar.
+local RANKS = {
+	-- mago: Intelecto Arcano, Armadura de Gelo, de Gelo (Ice), Arcana (Mage), Amortecer e Ampliar Magia,
+	-- Barreira de Gelo, Escudo de Mana, Proteção contra Fogo e contra Gelo
+	{ 1459, 1460, 1461, 10156, 10157 }, { 168, 7300, 7301 }, { 7302, 7320, 10219, 10220 },
+	{ 6117, 22782, 22783 }, { 604, 8450, 8451, 10173, 10174 }, { 1008, 8455, 10169, 10170 },
+	{ 11426, 13031, 13032, 13033 }, { 1463, 8494, 8495, 10191, 10192, 10193 },
+	{ 543, 8457, 8458, 10223, 10225 }, { 6143, 8461, 8462, 10177, 28609 },
+	-- sacerdote: Palavra de Poder: Fortitude e Escudo, Fogo Interior, Proteção contra Sombra, Espírito Divino, as Preces
+	{ 1243, 1244, 1245, 2791, 10937, 10938 }, { 17, 592, 600, 3747, 6065, 6066, 10898, 10899, 10900, 10901 },
+	{ 588, 7128, 602, 1006, 10951, 10952 }, { 976, 10957, 10958 }, { 14752, 14818, 14819, 27841 },
+	{ 21562, 21564 },
+	-- druida: Marca do Selvagem, Espinhos, Dádiva do Selvagem
+	{ 1126, 5232, 6756, 5234, 8907, 9884, 9885 }, { 467, 782, 1075, 8914, 9756, 9910 }, { 21849, 21850 },
+	-- paladino: Bênçãos (Poder, Sabedoria, Luz, Santuário) e Selos (Retidão, Cruzado, Luz, Sabedoria, Comando)
+	{ 19740, 19834, 19835, 19836, 19837, 19838, 25291 }, { 19742, 19850, 19852, 19853, 19854, 25290 },
+	{ 19977, 19978, 19979 }, { 20911, 20912, 20913, 20914 }, { 25782, 25916 }, { 25894, 25918 },
+	{ 20154, 20287, 20288, 20289, 20290, 20291, 20292, 20293 }, { 21082, 20162, 20305, 20306, 20307, 20308 },
+	{ 20165, 20347, 20348, 20349 }, { 20166, 20356, 20357 }, { 20375, 20915, 20918, 20919, 20920 },
+	-- bruxo: Pele e Armadura Demoníaca, Proteção Sombria
+	{ 687, 696 }, { 706, 1086, 11733, 11734, 11735 }, { 6229, 11739, 11740, 28610 },
+	-- guerreiro: Brado de Batalha
+	{ 6673, 5242, 6192, 11549, 11550, 11551, 25289 },
+	-- xamã: Escudo de Raios e as armas (Rocha, Língua de Fogo, Marca Gélida, Fúria dos Ventos)
+	{ 324, 325, 905, 945, 8134, 10431, 10432 }, { 8017, 8018, 8019, 10399, 16314, 16315, 16316 },
+	{ 8024, 8027, 8030, 16339, 16341, 16342 }, { 8033, 8038, 10456, 16355, 16356 }, { 8232, 8235, 10486, 16362 },
+	-- caçador: Aspecto do Falcão, do Selvagem, Aura de Tiro Certeiro
+	{ 13165, 14318, 14319, 14320, 14321, 14322, 25296 }, { 20043, 20190 }, { 19506, 20905, 20906 },
+}
+local RANK_OF = {}
+for _, ch in ipairs(RANKS) do
+	for _, rid in ipairs(ch) do RANK_OF[rid] = ch end
+end
+-- os nomes do buff em todas as patentes (o desta primeiro)
+local buffNames = {}
+local function BuffNames(id)
+	local c = buffNames[id]
+	if c then return c end
+	local n = SpellName(id)
+	local out, seen = {}, {}
+	if n then out[1], seen[n] = n, true end
+	local whole = n ~= nil
+	for _, rid in ipairs(RANK_OF[id] or {}) do
+		local rn = SpellName(rid)
+		if rn and not seen[rn] then seen[rn] = true; out[#out + 1] = rn end
+	end
+	if whole then buffNames[id] = out end
+	return out
+end
+CD.BuffNames = BuffNames
+-- o mesmo feitiço? (o mesmo número, a mesma lista de patentes ou o mesmo nome)
+local function SameSpell(a, b)
+	if a == b then return true end
+	if RANK_OF[a] and RANK_OF[a] == RANK_OF[b] then return true end
+	local na = SpellName(a)
+	return na ~= nil and na == SpellName(b)
+end
+
 -- o buff que esta habilidade põe em você (o que foi guardado ao escolher,
 -- ou um buff com o mesmo nome que você já teve)
 local function RemindInfo(id)
@@ -1642,9 +1702,10 @@ local function RemindInfo(id)
 	-- 1º o buff com o mesmo nome que você já teve (o número da patente que você usa
 	-- de verdade); senão o guardado ao escolher (pode ser o da patente 1)
 	local aura
-	local n = SpellName(id)
+	local want = {}
+	for _, bn in ipairs(BuffNames(id)) do want[bn] = true end
 	for _, s in ipairs(Seen()) do
-		if n and s.name == n then aura = s.id break end
+		if s.name and want[s.name] then aura = s.id break end
 	end
 	if not aura and type(v) == "number" then aura = v end
 	return aura, (aura == nil and IsImbue(id))
@@ -1847,10 +1908,15 @@ local function IsMountSpell(id)
 	return ok and v ~= nil and not IsSecret(v)
 end
 -- subiu de patente: a marca guardada na patente antiga passa para a nova
+-- (e as marcas de outras patentes do mesmo feitiço saem: viravam lembrete repetido)
 local function MoveMarkToRank(rem, id, n)
-	if rem[id] then return end
-	for k, v in pairs(rem) do
-		if k ~= id and SpellName(k) == n then rem[id] = v; rem[k] = nil break end
+	local old
+	for k in pairs(rem) do
+		if k ~= id and SameSpell(k, id) then old = old or {}; old[#old + 1] = k end
+	end
+	for _, k in ipairs(old or {}) do
+		if rem[id] == nil then rem[id] = rem[k] end
+		rem[k] = nil
 	end
 end
 function CD.RemindCandidates()
@@ -1863,28 +1929,37 @@ function CD.RemindCandidates()
 	local knownNames = KNOWN_BUFF_NAMES[class or ""]
 	local totemBy = TotemNames()
 	local rem = Reminders()
-	local out = {}
+	local out, outSeen = {}, {}
 	for _, id in ipairs(CD.BarSpells()) do
 		local n = SpellName(id)
 		local low = n and n:lower()
 		local byName = low and knownNames and knownNames[low] or false
 		local isTotem = totemBy and n and totemBy[n] ~= nil
 		if n and (seenBy[n] or knownBy[n] or byName or isTotem or IsImbue(id) or rem[id] or CD.IsRacial(id)) then
-			out[#out + 1] = {
-				id = id,
-				aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (byName and id) or nil,
-				group = CD.RemindGroupOf(id),
-			}
+			-- na barra pode estar uma patente velha (Inteligência Arcana 1 = +2):
+			-- o lembrete lança a mais alta que você conhece
+			-- (a marca feita em outra patente passa para esta)
+			local best = CD.BestRank(n, id) or id
+			MoveMarkToRank(rem, best, n)
+			if not outSeen[best] then
+				outSeen[best] = true
+				out[#out + 1] = {
+					id = best,
+					aura = seenBy[n] or (type(rem[best]) == "number" and rem[best]) or knownBy[n] or (byName and best) or nil,
+					group = CD.RemindGroupOf(best),
+				}
+			end
 		end
 	end
 	-- buffs da classe que você conhece, mesmo fora das barras (ex.: Escudo de
 	-- Raios/Água do xamã): é justamente o que se esquece de renovar. Os de luta
 	-- (Fúria do Xamã, Heroísmo...) só aparecem se estiverem na barra.
 	local have = {}
-	for _, o in ipairs(out) do
-		local n = SpellName(o.id)
-		if n then have[n] = true end
+	-- (todas as patentes: "Inteligência Arcana" na barra já cobre "Intelecto Arcano")
+	local function Have(id)
+		for _, bn in ipairs(BuffNames(id)) do have[bn] = true end
 	end
+	for _, o in ipairs(out) do Have(o.id) end
 	-- e a sua racial (se põe buff), mesmo fora das barras
 	local extra = {}
 	for _, sid in ipairs(KNOWN_BUFFS[class or ""] or {}) do extra[#extra + 1] = sid end
@@ -1894,8 +1969,9 @@ function CD.RemindCandidates()
 		local g = n and not have[n] and CD.RemindGroupOf(sid)
 		if g == "buff" or g == "racial" then
 			local id = CD.BestRank(n, sid)
-			if id then
+			if id and not have[SpellName(id) or n] then
 				have[n] = true
+				Have(id)
 				MoveMarkToRank(rem, id, n)
 				out[#out + 1] = { id = id, aura = seenBy[n] or (type(rem[id]) == "number" and rem[id]) or knownBy[n] or (g == "racial" and sid) or nil, group = g }
 			end
@@ -1913,8 +1989,10 @@ function CD.RemindCandidates()
 			forms = forms or FormNames()
 			local id = not forms[n] and CD.BestRank(n, nil)
 			if id and not IsPassive(id) and not IsMountSpell(id) and not IsTotemSpell(id)
-				and not CD.IsRacial(id) and CD.TrackingOn(id) == nil and CD.RemindGroupOf(id) == "buff" then
+				and not CD.IsRacial(id) and CD.TrackingOn(id) == nil and CD.RemindGroupOf(id) == "buff"
+				and not have[SpellName(id) or n] then
 				have[n] = true
+				Have(id)
 				MoveMarkToRank(rem, id, n)
 				out[#out + 1] = { id = id, aura = s.id, group = "buff" }
 			end
@@ -1924,7 +2002,7 @@ function CD.RemindCandidates()
 end
 -- a patente mais alta que você conhece (o botão lança pelo número: o número
 -- base seria a patente 1); nil = não conhece
-function CD.BestRank(name, base)
+local function BestByName(name)
 	local get = C_Spell and C_Spell.GetSpellInfo
 	if get and name then
 		local ok, info = pcall(get, name)
@@ -1936,6 +2014,17 @@ function CD.BestRank(name, base)
 		local ok, _, _, _, _, _, _, id = pcall(old, name)
 		if ok and type(id) == "number" and not IsSecret(id) and KnowsSpell(id) then return id end
 	end
+end
+function CD.BestRank(name, base)
+	local byName = BestByName(name)
+	-- (patentes com outro nome: a lista de números decide)
+	local ch = RANK_OF[base or 0] or RANK_OF[byName or 0]
+	if ch and (IsPlayerSpell or IsSpellKnown or (C_SpellBook and C_SpellBook.IsSpellKnown)) then
+		for i = #ch, 1, -1 do
+			if KnowsSpell(ch[i]) then return ch[i] end
+		end
+	end
+	if byName then return byName end
 	if KnowsSpell(base) and (IsPlayerSpell or IsSpellKnown or (C_SpellBook and C_SpellBook.IsSpellKnown)) then return base end
 end
 
@@ -2040,7 +2129,12 @@ function CD.HasBuff(id)
 	local unit = CD.RemindUnit(id)
 	local name = SpellName(id)
 	if name and C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
-		local ok, a = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, name, "HELPFUL")
+		-- (qualquer patente: a 1 e as outras podem ter nomes diferentes)
+		local ok, a = true, nil
+		for _, bn in ipairs(BuffNames(id)) do
+			local ok1, a1 = pcall(C_UnitAuras.GetAuraDataBySpellName, unit, bn, "HELPFUL")
+			if not ok1 then ok = false elseif a1 ~= nil then ok, a = true, a1 break end
+		end
 		if ok and a ~= nil then
 			if unit == "player" then
 				RecordRemindAura(name, a)
@@ -3467,14 +3561,8 @@ function CD.BarList()
 	-- buffs para lembrar: limite próprio (até REM_MAX), sem disputar espaço com a fileira principal
 	local rem = Reminders()
 	local remList = {}
-	-- primeiro na ordem das suas barras; os marcados que não estão na barra vão para a direita
-	for _, id in ipairs(CD.BarSpells()) do
-		if #remList >= REM_MAX then break end
-		if rem[id] and not have[id] then
-			have[id] = true
-			remList[#remList + 1] = id
-		end
-	end
+	-- na ordem das suas barras; os marcados que não estão na barra vão para a direita
+	-- (a lista já troca a patente da barra pela mais alta que você conhece)
 	if next(rem) then
 		for _, e in ipairs(CD.RemindCandidates()) do
 			if #remList >= REM_MAX then break end

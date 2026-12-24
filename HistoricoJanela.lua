@@ -694,7 +694,7 @@ end
 -- o que reportar: a luta aberta na aba Lutas; senão, a masmorra toda (com o filtro)
 function HW.ReportRows(metric)
 	local state = HW.state
-	local runs = HI() and HI().Runs() or {}
+	local runs = HI() and HI().MyRuns() or {}
 	local run = runs[state.sel]
 	if not run then return nil, L.RP_EMPTY end
 	local key = metric == "heal" and "heal" or "dmg"
@@ -973,7 +973,7 @@ end
 
 function HW.PaintList()
 	local list = win.list
-	local runs = HI() and HI().Runs() or {}
+	local runs = HI() and HI().MyRuns() or {}
 	local fit = math.max(1, math.floor(((list:GetHeight() or 400) - 8) / ROW_H))
 	state.offset = math.max(0, math.min(state.offset, math.max(0, #runs - fit)))
 	list.empty:SetShown(#runs == 0)
@@ -2067,7 +2067,7 @@ end
 
 function HW.PaintDetail()
 	local det = win.det
-	local runs = HI() and HI().Runs() or {}
+	local runs = HI() and HI().MyRuns() or {}
 	local run = runs[state.sel]
 	if run and HI().MergeNames then pcall(HI().MergeNames, run) end
 	HideBody(det.body)
@@ -2258,7 +2258,7 @@ function HW.Ranking(metric, who, kind, mode, tankBy)
 	if not (h and h.FightValue) then return {} end
 	mode = mode == "run" and "run" or "fight"
 	tankBy = (metric == "tank") and (tankBy or "aggro") or ""
-	local runs = h.Runs()
+	local runs = h.MyRuns()
 	local nf = 0
 	for _, r in ipairs(runs) do nf = nf + #(r.fights or {}) end
 	local key = table.concat({ metric, who, kind, mode, tankBy, #runs, nf, tostring(runs[1] and runs[1].start or 0) }, "|")
@@ -2612,9 +2612,9 @@ end
 -- Abrir / pintar
 ------------------------------------------------------------------------
 function HW.Paint()
-	local runs = HI() and HI().Runs() or {}
+	local runs = HI() and HI().MyRuns() or {}
 	if win.runs and win.runs:IsVisible() then
-		win.count:SetText(string.format(L.HW_SUB, #runs))
+		win.count:SetText(string.format(L.HW_SUB, #runs, (HI().MyKey and HI().MyKey()) or "?"))
 		HW.PaintList()
 		HW.PaintDetail()
 	end

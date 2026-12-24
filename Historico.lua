@@ -93,6 +93,45 @@ local function UnitKey(u)
 	return ok and Short(Plain(name, "string")) or nil
 end
 
+-- De qual personagem é a masmorra: quem gravou (o "você" daquela vez). A
+-- lista fica na conta toda; a janela mostra só as do personagem logado.
+function HI.MyKey() return UnitKey("player") end
+function HI.OwnerOf(r)
+	for k, p in pairs(r and r.players or {}) do
+		if p.me then return k, p.class end
+	end
+end
+function HI.IsMine(r, me, myClass)
+	me = me or UnitKey("player")
+	if not me then return true end
+	local k, cls = HI.OwnerOf(r)
+	if not k then return false end
+	if k == me then return true end
+	-- (gravada antes com o nome curto, "Tio": vale o 1º nome e a classe)
+	if not myClass then
+		local ok, _, c = pcall(UnitClass, "player")
+		myClass = ok and Plain(c, "string") or nil
+	end
+	return k == me:match("^(%S+)") and cls ~= nil and cls == myClass
+end
+local mine = {}
+function HI.MyRuns()
+	local all = HI.Runs()
+	local me = UnitKey("player")
+	if not me then return all end
+	local key = me .. "|" .. #all .. "|" .. tostring(all[1]) .. "|" .. tostring(all[#all])
+	if mine.key ~= key then
+		local ok, _, c = pcall(UnitClass, "player")
+		local myClass = ok and Plain(c, "string") or nil
+		local out = {}
+		for _, r in ipairs(all) do
+			if HI.IsMine(r, me, myClass) then out[#out + 1] = r end
+		end
+		mine.key, mine.list = key, out
+	end
+	return mine.list
+end
+
 -- junta as duas metades da mesma pessoa: "Wormy" (com itens, da inspeção)
 -- e "Wormy Foot" (com as lutas). Masmorras gravadas antes guardaram assim.
 function HI.MergeNames(r)
@@ -598,6 +637,25 @@ local function Recs()
 		r.me[m] = r.me[m] or {}
 		r.group[m] = r.group[m] or {}
 	end
+	-- os seus recordes eram só por nível (um personagem tapava o outro do
+	-- mesmo nível): agora por personagem e nível, "Tio Ed@20"
+	if not r.perChar then
+		for _, m in ipairs(HI.REC_METRICS) do
+			local t, moved = r.me[m], {}
+			for k, list in pairs(t) do
+				if type(k) == "number" then
+					for _, e in ipairs(type(list) == "table" and list or {}) do
+						local nk = tostring(e.who or "?") .. "@" .. k
+						moved[nk] = moved[nk] or {}
+						table.insert(moved[nk], e)
+					end
+					t[k] = nil
+				end
+			end
+			for k, l in pairs(moved) do t[k] = l end
+		end
+		r.perChar = true
+	end
 	return r
 end
 HI.Records = Recs
@@ -737,9 +795,9 @@ function HI.CheckRecords(r, fight, snap)
 					diff = r.diff, boss = fight.boss, who = key, class = p.class or rp.class, spec = p.spec or rp.spec,
 					level = rp.level, my = lvl }
 				if rp.me then
-					local byLvl = recs.me[m]
-					byLvl[lvl] = byLvl[lvl] or {}
-					local pos = Insert(byLvl[lvl], e)
+					local byLvl, mk = recs.me[m], tostring(key) .. "@" .. lvl
+					byLvl[mk] = byLvl[mk] or {}
+					local pos = Insert(byLvl[mk], e)
 					if pos then
 						if snap then mySnap = mySnap or MySnap(); e.snap = mySnap end
 						news[#news + 1] = { m = m, pos = pos, e = e }
