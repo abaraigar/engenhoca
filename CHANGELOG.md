@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.52
+
+- Clicks: new "+ New shortcut" row records any click on the example frame, including the side mouse buttons (4 and 5) and combinations like Ctrl + Shift. Works for Allies and Enemies; recorded rows have an X to remove them.
+- Clicks: a warning icon shows when the same button is also used in the game's Key Bindings.
+- Clicks: importing the game's click bindings now also brings buttons 4/5 and key combinations.
+
 ## 1.0.51
 
 - Fixed a script error popup on every cast (e.g. Frostbolt) when the dispel button was shown: its cooldown check tested a secret value.

@@ -24,6 +24,49 @@ NS.Clicks = Clicks
 Clicks.CLICKS = { "1", "2", "3", "shift-1", "shift-2", "ctrl-1", "ctrl-2", "alt-1", "alt-2" }
 local CLICKS = Clicks.CLICKS
 
+-- botões do mouse que o jogo entende nos botões seguros (1 a 5)
+local BUTTONS = { LeftButton = "1", RightButton = "2", MiddleButton = "3", Button4 = "4", Button5 = "5" }
+Clicks.BUTTONS = BUTTONS
+-- ordem dos modificadores igual à do jogo ("alt-ctrl-shift-"), senão o
+-- atributo não é achado
+local MOD_ORDER = { "alt", "ctrl", "shift" }
+local MOD_LABEL = { shift = "Shift", ctrl = "Ctrl", alt = "Alt" }
+
+-- "shift-ctrl-4" -> "ctrl-shift-4"; nil se não é um clique válido
+local function Canon(click)
+	if type(click) ~= "string" or not click:match("^[%a%-]*[1-5]$") then return nil end
+	local has = {}
+	for m in click:lower():gmatch("(%a+)%-") do
+		if not MOD_LABEL[m] then return nil end
+		has[m] = true
+	end
+	local s = ""
+	for _, m in ipairs(MOD_ORDER) do
+		if has[m] then s = s .. m .. "-" end
+	end
+	return s .. click:sub(-1)
+end
+Clicks.Canon = Canon
+
+local function IsBase(click)
+	for _, k in ipairs(CLICKS) do
+		if k == click then return true end
+	end
+	return false
+end
+Clicks.IsBase = IsBase
+
+-- o clique que está sendo feito agora (botão + Shift/Ctrl/Alt seguros)
+function Clicks.FromMouse(mouse)
+	local n = BUTTONS[mouse]
+	if not n then return nil end
+	local s = ""
+	if IsAltKeyDown() then s = s .. "alt-" end
+	if IsControlKeyDown() then s = s .. "ctrl-" end
+	if IsShiftKeyDown() then s = s .. "shift-" end
+	return s .. n
+end
+
 local ICON_TARGET = "Interface\\Icons\\Ability_Hunter_SniperShot"
 local ICON_MENU = "Interface\\Icons\\INV_Misc_Note_01"
 local ICON_CLEAR = "Interface\\Buttons\\UI-GroupLoot-Pass-Up"
@@ -196,12 +239,78 @@ function Clicks.Char()
 	end
 	if type(c.help) ~= "table" then c.help = {} end
 	if type(c.harm) ~= "table" then c.harm = {} end
+	-- atalhos que você gravou além das 9 linhas de sempre (Botão 4, Ctrl + Shift...)
+	if type(c.extra) ~= "table" then c.extra = {} end
+	if type(c.extra.help) ~= "table" then c.extra.help = {} end
+	if type(c.extra.harm) ~= "table" then c.extra.harm = {} end
 	c.name = UnitName("player")
 	return c
 end
 
 function Clicks.Get(side, click)
 	return Clicks.Char()[side][click]
+end
+
+-- linhas da aba: as 9 de sempre e depois os atalhos gravados (na ordem)
+function Clicks.Keys(side)
+	local c = Clicks.Char()
+	local out, seen = {}, {}
+	for _, k in ipairs(CLICKS) do
+		out[#out + 1] = k
+		seen[k] = true
+	end
+	for _, k in ipairs(c.extra[side]) do
+		if Canon(k) == k and not seen[k] then
+			out[#out + 1] = k
+			seen[k] = true
+		end
+	end
+	-- (algum clique configurado sem linha: aparece também, para dar para tirar)
+	local rest = {}
+	for k in pairs(c[side]) do
+		if Canon(k) == k and not seen[k] then rest[#rest + 1] = k end
+	end
+	table.sort(rest)
+	for _, k in ipairs(rest) do out[#out + 1] = k end
+	return out
+end
+
+-- grava um atalho novo; devolve (é novo?, clique normalizado)
+function Clicks.AddKey(side, click)
+	click = Canon(click)
+	if not click then return false, nil end
+	for _, k in ipairs(Clicks.Keys(side)) do
+		if k == click then return false, click end
+	end
+	local e = Clicks.Char().extra[side]
+	e[#e + 1] = click
+	return true, click
+end
+
+-- tira a linha gravada (e o que ela fazia)
+function Clicks.RemoveKey(side, click)
+	local c = Clicks.Char()
+	local e = c.extra[side]
+	for i = #e, 1, -1 do
+		if e[i] == click then table.remove(e, i) end
+	end
+	c[side][click] = nil
+	Clicks.Changed()
+end
+
+-- o que esse botão faz nas Teclas de Atalho do jogo (nil = nada)
+function Clicks.GameBinding(click)
+	local mod, n = (click or ""):match("^(.-)(%d)$")
+	if not n or n == "1" or n == "2" then return nil end
+	if not GetBindingAction then return nil end
+	local ok, action = pcall(GetBindingAction, mod:upper() .. "BUTTON" .. n, true)
+	if not ok or type(action) ~= "string" or action == "" or IsSecret(action) then return nil end
+	local name = _G["BINDING_NAME_" .. action]
+	if not name and GetBindingName then
+		local okN, nn = pcall(GetBindingName, action)
+		if okN and type(nn) == "string" and nn ~= "" then name = nn end
+	end
+	return name or action
 end
 
 -- Atributos de clique para uma configuração.
@@ -231,11 +340,11 @@ local function Attrs(c, macroUnit, overlay)
 	-- hora ("se morto, ressuscita; senão, a sua magia") — igual ao TioUI
 	local res = ResName()
 	local function Fill(set, harm)
-		for _, click in ipairs(CLICKS) do
-			local mod, n = click:match("^(.-)(%d)$")
-			local suf = harm and ("-h" .. n) or n
-			local b = set[click]
-			if type(b) == "table" then
+		for click, b in pairs(set) do
+			local mod, n = "", nil
+			if Canon(click) == click then mod, n = click:match("^(.-)(%d)$") end
+			local suf = n and (harm and ("-h" .. n) or n)
+			if n and type(b) == "table" then
 				local T = mod .. "type" .. suf
 				if b.kind == "spell" and type(b.spell) == "string" and b.spell ~= "" then
 					if res and not harm and b.spell ~= res then
@@ -736,7 +845,9 @@ function Clicks.Suggest(side)
 end
 
 function Clicks.ClearSide(side)
-	Clicks.Char()[side] = {}
+	local c = Clicks.Char()
+	c[side] = {}
+	c.extra[side] = {}
 	Clicks.Changed()
 end
 
@@ -758,23 +869,17 @@ local function NativeList()
 end
 Clicks.NativeList = NativeList
 
-local NATIVE_BUTTON = { LeftButton = "1", RightButton = "2", MiddleButton = "3" }
-
 local function NativeClick(e)
-	local n = NATIVE_BUTTON[e.button]
+	local n = BUTTONS[e.button]
 	if not n then return nil end
 	local mods = ""
 	local cb = C_ClickBindings
 	if cb.GetStringFromModifiers and type(e.modifiers) == "number" and e.modifiers ~= 0 then
 		local ok, s = pcall(cb.GetStringFromModifiers, e.modifiers)
 		if not ok or type(s) ~= "string" then return nil end
-		mods = s:lower():gsub("%-$", "")
+		mods = s:lower():gsub("%s", ""):gsub("%-?$", "-")
 	end
-	if mods:find("[^%a]") then return nil end -- combinação (Shift + Ctrl...): fica de fora
-	local click = (mods ~= "" and (mods .. "-") or "") .. n
-	for _, k in ipairs(CLICKS) do
-		if k == click then return click end
-	end
+	return Canon(mods .. n)
 end
 
 function Clicks.ImportNative()
@@ -788,6 +893,7 @@ function Clicks.ImportNative()
 		local name = (e.type == SPELL) and SpellName(e.actionID) or nil
 		if click and name then
 			c.help[click] = { kind = "spell", spell = name, id = e.actionID }
+			if not IsBase(click) then Clicks.AddKey("help", click) end
 			n = n + 1
 		else
 			skipped = skipped + 1
@@ -806,11 +912,12 @@ end
 -- Textos de cada clique / ação
 ------------------------------------------------------------------------
 function Clicks.ClickLabel(click)
-	local mod, n = click:match("^(.-)(%d)$")
-	local btn = L["CLICK_" .. n]
-	if mod == "" then return btn end
-	local m = mod:gsub("%-$", "")
-	return m:sub(1, 1):upper() .. m:sub(2) .. " + " .. btn
+	local mod, n = (click or ""):match("^(.-)(%d)$")
+	if not n then return tostring(click) end
+	local parts = {}
+	for m in mod:gmatch("(%a+)%-") do parts[#parts + 1] = MOD_LABEL[m] or m end
+	parts[#parts + 1] = L["CLICK_" .. n]
+	return table.concat(parts, " + ")
 end
 
 -- ícone, texto, é ícone de magia (para recortar a borda)
@@ -1035,12 +1142,12 @@ end
 
 NS.OnMenuHide = function()
 	if picker then picker:Hide() end
+	if Clicks.StopCapture then Clicks.StopCapture() end
 end
 
 ------------------------------------------------------------------------
 -- Aba "Cliques"
 ------------------------------------------------------------------------
-local MOD_LABEL = { shift = "Shift", ctrl = "Ctrl", alt = "Alt" }
 local ROW_H = 30
 
 local function CountSide(side)
@@ -1059,6 +1166,7 @@ NS.AddPage({
 	build = function(body, f)
 		local db = NS.db
 		local side = "help"
+		local scroll, capturing, flashT = 0, false, 0
 		local track = UI.track
 
 		NS.HeaderSwitch(f, function() return db.clicks.enabled end, function(v)
@@ -1085,6 +1193,8 @@ NS.AddPage({
 			b.count:SetPoint("RIGHT", -14, 0)
 			b:SetScript("OnClick", function()
 				side = key
+				scroll = 0
+				if Clicks.StopCapture then Clicks.StopCapture() end
 				if picker then picker:Hide() end
 				NS.Refresh()
 			end)
@@ -1120,17 +1230,21 @@ NS.AddPage({
 		hint:SetPoint("RIGHT", body, "RIGHT", 0, 0)
 		hint:SetWordWrap(false)
 
-		-- lista de cliques num cartão, linhas alternadas
+		-- lista de cliques num cartão, linhas alternadas. As 9 de sempre, os
+		-- atalhos gravados e, no fim, "+ Novo atalho". Rola com a rodinha.
+		local FOOT = 76 -- rodapé: botões e o aviso dos cliques do jogo
 		local list = UI.Card(body)
 		list:SetPoint("TOPLEFT", 0, -68)
 		list:SetPoint("RIGHT", body, "RIGHT", -(NS.PREV_W + 12), 0)
-		list:SetHeight(#CLICKS * ROW_H + 8)
+		list:SetHeight(10 * ROW_H + 8)
+		list:EnableMouseWheel(true)
 
 		-- Exemplo: um quadro de grupo de mentira. Clicar nele (com Shift, Ctrl ou
-		-- Alt também) mostra o que aquele clique faria, sem lançar nada.
+		-- Alt também) mostra o que aquele clique faria, sem lançar nada. Ao gravar
+		-- um atalho novo, o clique nele é o que vira a linha nova.
 		local pv = UI.Preview(body, true)
 		pv:SetPoint("TOPRIGHT", 0, -68)
-		pv:SetHeight(#CLICKS * ROW_H + 8)
+		pv:SetHeight(10 * ROW_H + 8)
 		local unit = CreateFrame("Button", nil, pv)
 		unit:SetSize(NS.PREV_W - 30, 38)
 		unit:SetPoint("TOP", 0, -26)
@@ -1155,32 +1269,76 @@ NS.AddPage({
 		combo:SetJustifyH("CENTER")
 		local actIcon = pv:CreateTexture(nil, "ARTWORK")
 		actIcon:SetSize(26, 26)
-		actIcon:SetPoint("TOP", combo, "BOTTOM", 0, -8)
+		actIcon:SetPoint("TOP", combo, "BOTTOM", 0, -6)
 		local act = UI.Label(pv, "", "GameFontHighlight", C.text)
 		act:SetPoint("TOP", actIcon, "BOTTOM", 0, -6)
 		act:SetPoint("LEFT", pv, "LEFT", 8, 0)
 		act:SetPoint("RIGHT", pv, "RIGHT", -8, 0)
 		act:SetJustifyH("CENTER")
-		local flashT = 0
+
+		local rows, addRow, Layout = {}, nil, nil
+		local flashKey, flashRow = nil, 0
+		local function InList(click)
+			for _, k in ipairs(Clicks.Keys(side)) do
+				if k == click then return true end
+			end
+			return false
+		end
+		local function SetCapture(on)
+			capturing = on and true or false
+			UI.Paint(unit.edge, capturing and C.gold or C.line)
+			try:SetText(capturing and L.PV_CLICK_REC or L.PV_CLICK_TRY)
+			try:SetTextColor(unpack(capturing and C.gold or C.muted))
+			if capturing then
+				combo:SetText("")
+				act:SetText("")
+				actIcon:Hide()
+			end
+		end
+		Clicks.StopCapture = function() if capturing then SetCapture(false) end end
+
+		-- mostra a linha do atalho (rola até ela e pisca); nova: já abre a lista
+		local function ShowKey(k, isNew)
+			local keys = Clicks.Keys(side)
+			local idx
+			for i, x in ipairs(keys) do if x == k then idx = i end end
+			if not idx then return end
+			flashKey, flashRow = k, 1
+			scroll = math.max(0, idx - 4)
+			NS.Refresh()
+			if isNew then
+				for _, r in ipairs(rows) do
+					if r:IsShown() and r.click == k then Clicks.OpenPicker(r.slot, side, k) end
+				end
+			end
+		end
+
+		local animT = 0
 		unit:SetScript("OnUpdate", function(_, e)
 			if flashT > 0 then
 				flashT = math.max(0, flashT - e)
 				flash:SetVertexColor(1, 1, 1, flashT * 0.5)
 			end
+			if capturing then
+				animT = animT + e
+				UI.Paint(unit.edge, C.gold, 0.55 + 0.45 * math.abs(math.sin(animT * 3)))
+			end
 		end)
 		unit:SetScript("OnClick", function(_, mouse)
-			local n = mouse == "LeftButton" and "1" or mouse == "RightButton" and "2" or mouse == "MiddleButton" and "3"
-			if not n then return end
-			local mod = IsShiftKeyDown() and "shift-" or IsControlKeyDown() and "ctrl-" or IsAltKeyDown() and "alt-" or ""
-			local click = mod .. n
+			local click = Clicks.FromMouse(mouse)
+			if not click then return end
 			flashT = 0.5
+			if capturing then
+				SetCapture(false)
+				local isNew, k = Clicks.AddKey(side, click)
+				if k then ShowKey(k, isNew) end
+				return
+			end
 			combo:SetText(Clicks.ClickLabel(click))
-			local used = false
-			for _, c in ipairs(CLICKS) do if c == click then used = true end end
 			local icon, text, crop
 			if not db.clicks.enabled then
 				text = L.CLICKS_OFF
-			elseif not used then
+			elseif not InList(click) then
 				text = L.PV_CLICK_UNUSED
 			else
 				icon, text, crop = Clicks.Describe(Clicks.Get(side, click))
@@ -1202,33 +1360,42 @@ NS.AddPage({
 				local col = SideColor(side)
 				hp:SetVertexColor(col[1] * 0.7, col[2] * 0.7, col[3] * 0.7, 1)
 				who:SetText(side == "harm" and L.PV_FOE or L.PV_FRIEND)
-				combo:SetText("")
-				act:SetText("")
-				actIcon:Hide()
+				if not capturing then
+					combo:SetText("")
+					act:SetText("")
+					actIcon:Hide()
+				end
 			end,
 		}
 
-		for i, click in ipairs(CLICKS) do
+		-- uma linha da lista (reaproveitada ao rolar)
+		local function MakeRow()
 			local row = CreateFrame("Frame", nil, list)
-			row:SetPoint("TOPLEFT", 1, -4 - (i - 1) * ROW_H)
-			row:SetPoint("RIGHT", list, "RIGHT", -1, 0)
 			row:SetHeight(ROW_H)
-			if i % 2 == 0 then
-				local stripe = UI.Tex(row, "BACKGROUND", { 1, 1, 1, 0.025 })
-				stripe:SetAllPoints()
-			end
+			row:SetPoint("RIGHT", list, "RIGHT", -1, 0)
+			row.stripe = UI.Tex(row, "BACKGROUND", { 1, 1, 1, 0.025 })
+			row.stripe:SetAllPoints()
+			row.flash = UI.Tex(row, "BORDER", { C.gold[1], C.gold[2], C.gold[3], 0 })
+			row.flash:SetAllPoints()
+			row.caps, row.plus = {}, {}
+			row.btnName = UI.Label(row, "", "GameFontHighlight")
+			row.btnName:SetWordWrap(false)
 
-			local mod, n = click:match("^(.-)(%d)$")
-			local btnName = UI.Label(row, L["CLICK_" .. n], "GameFontHighlight")
-			if mod ~= "" then
-				local key = UI.KeyCap(row, MOD_LABEL[mod:gsub("%-$", "")] or mod)
-				key:SetPoint("LEFT", 14, 0)
-				local plus = UI.Label(row, "+", "GameFontHighlightSmall", C.muted)
-				plus:SetPoint("LEFT", key, "RIGHT", 6, 0)
-				btnName:SetPoint("LEFT", plus, "RIGHT", 6, 0)
-			else
-				btnName:SetPoint("LEFT", 14, 0)
-			end
+			-- aviso: o jogo também usa esse botão nas Teclas de Atalho
+			row.warn = CreateFrame("Frame", nil, row)
+			row.warn:SetSize(16, 16)
+			row.warn:SetPoint("LEFT", 164, 0)
+			local wt = row.warn:CreateTexture(nil, "ARTWORK")
+			wt:SetAllPoints()
+			wt:SetTexture("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew")
+			row.warn:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(Clicks.ClickLabel(row.click), C.gold[1], C.gold[2], C.gold[3])
+				GameTooltip:AddLine(string.format(L.KEY_GAME, self.what or "?"), 1, 1, 1, true)
+				GameTooltip:AddLine(L.KEY_GAME2, C.muted[1], C.muted[2], C.muted[3], true)
+				GameTooltip:Show()
+			end)
+			row.warn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 			local slot = UI.Button(row, 10, 24, "", "flat")
 			slot:SetPoint("LEFT", 186, 0)
@@ -1247,34 +1414,95 @@ NS.AddPage({
 			slot.text:SetWordWrap(false)
 			local x = UI.CloseButton(slot, 18)
 			x:SetPoint("RIGHT", -3, 0)
-			x:SetScript("OnClick", function() Clicks.Set(side, click, nil) end)
+			-- ✕: nas 9 de sempre volta ao padrão; num atalho gravado, tira a linha
+			x:SetScript("OnClick", function()
+				if IsBase(row.click) then Clicks.Set(side, row.click, nil) else Clicks.RemoveKey(side, row.click) end
+			end)
+			x:HookScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine(IsBase(row.click) and L.KEY_RESET or L.KEY_REMOVE, 1, 1, 1)
+				GameTooltip:Show()
+			end)
+			x:HookScript("OnLeave", function() GameTooltip:Hide() end)
 			slot.clear = x
 
 			local function Drop()
 				local name, id = CursorSpell()
-				if name then Clicks.Set(side, click, { kind = "spell", spell = name, id = id }) end
+				if name then Clicks.Set(side, row.click, { kind = "spell", spell = name, id = id }) end
 			end
 			slot:SetScript("OnReceiveDrag", Drop)
 			slot:SetScript("OnClick", function(self, mouse)
 				if GetCursorInfo() == "spell" then
 					Drop()
 				elseif mouse == "RightButton" then
-					Clicks.Set(side, click, nil)
+					Clicks.Set(side, row.click, nil)
 				else
-					Clicks.OpenPicker(self, side, click)
+					Clicks.OpenPicker(self, side, row.click)
 				end
 			end)
 			slot:SetScript("OnEnter", function(self)
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:AddLine(Clicks.ClickLabel(click), C.gold[1], C.gold[2], C.gold[3])
+				GameTooltip:AddLine(Clicks.ClickLabel(row.click), C.gold[1], C.gold[2], C.gold[3])
 				GameTooltip:AddLine(L.SLOT_TT1, 1, 1, 1)
 				GameTooltip:AddLine(L.SLOT_TT2, C.muted[1], C.muted[2], C.muted[3])
 				GameTooltip:AddLine(L.SLOT_TT3, C.muted[1], C.muted[2], C.muted[3])
 				GameTooltip:Show()
 			end)
 			slot:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			row.slot = slot
 
-			slot.Update = function()
+			function row.Set(click)
+				row.click = click
+				local mod, n = click:match("^(.-)(%d)$")
+				for _, c in pairs(row.caps) do c:Hide() end
+				for _, p in ipairs(row.plus) do p:Hide() end
+				local prev, np = nil, 0
+				for m in mod:gmatch("(%a+)%-") do
+					local cap = row.caps[m]
+					if not cap then
+						cap = UI.KeyCap(row, MOD_LABEL[m] or m)
+						row.caps[m] = cap
+					end
+					cap:ClearAllPoints()
+					if prev then
+						np = np + 1
+						local p = row.plus[np]
+						if not p then
+							p = UI.Label(row, "+", "GameFontHighlightSmall", C.muted)
+							row.plus[np] = p
+						end
+						p:ClearAllPoints()
+						p:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+						p:Show()
+						cap:SetPoint("LEFT", p, "RIGHT", 4, 0)
+					else
+						cap:SetPoint("LEFT", 14, 0)
+					end
+					cap:Show()
+					prev = cap
+				end
+				row.btnName:ClearAllPoints()
+				if prev then
+					np = np + 1
+					local p = row.plus[np]
+					if not p then
+						p = UI.Label(row, "+", "GameFontHighlightSmall", C.muted)
+						row.plus[np] = p
+					end
+					p:ClearAllPoints()
+					p:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+					p:Show()
+					row.btnName:SetPoint("LEFT", p, "RIGHT", 6, 0)
+				else
+					row.btnName:SetPoint("LEFT", 14, 0)
+				end
+				row.btnName:SetText(L["CLICK_" .. n])
+
+				local what = Clicks.GameBinding(click)
+				row.warn.what = what
+				row.warn:SetShown(what ~= nil)
+				row.btnName:SetPoint("RIGHT", row, "LEFT", what and 160 or 182, 0)
+
 				local b = Clicks.Get(side, click)
 				local icon, text, crop = Clicks.Describe(b)
 				local col = SideColor(side)
@@ -1287,7 +1515,6 @@ NS.AddPage({
 					slot.text:SetTextColor(C.text[1], C.text[2], C.text[3])
 					UI.Paint(slot.edge, col, 0.55)
 					slot.fill:SetVertexColor(col[1] * 0.12, col[2] * 0.12, col[3] * 0.12, 1)
-					slot.clear:Show()
 				else
 					slot.icon:Hide()
 					slot.iconBg:Hide()
@@ -1295,11 +1522,101 @@ NS.AddPage({
 					slot.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
 					UI.Paint(slot.edge, C.line)
 					UI.Paint(slot.fill, C.inset)
-					slot.clear:Hide()
+				end
+				slot.clear:SetShown(icon ~= nil or not IsBase(click))
+				row.flash:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], click == flashKey and flashRow * 0.3 or 0)
+			end
+			return row
+		end
+
+		-- última linha: gravar um atalho novo
+		addRow = UI.Button(list, 10, ROW_H - 6, "", "flat")
+		addRow:SetPoint("RIGHT", list, "RIGHT", -10, 0)
+		addRow.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+		addRow:SetScript("OnClick", function()
+			SetCapture(not capturing)
+			if picker then picker:Hide() end
+			NS.Refresh()
+		end)
+		addRow:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:AddLine(L.ADD_TT, 1, 1, 1, true)
+			GameTooltip:Show()
+		end)
+		addRow:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+		-- barrinha de rolagem (só aparece quando não cabe tudo)
+		local sTrack = UI.Tex(list, "ARTWORK", C.inset)
+		sTrack:SetWidth(3)
+		sTrack:SetPoint("TOPRIGHT", -3, -6)
+		sTrack:SetPoint("BOTTOMRIGHT", -3, 6)
+		local sThumb = UI.Tex(list, "OVERLAY", C.dim)
+		sThumb:SetWidth(3)
+
+		Layout = function()
+			local keys = Clicks.Keys(side)
+			local total = #keys + 1
+			local bh = body:GetHeight() or 0
+			local fit = bh > 0 and math.floor((bh - 68 - FOOT - 8) / ROW_H) or 10
+			local vis = math.min(total, math.max(6, fit))
+			scroll = math.max(0, math.min(scroll, total - vis))
+			local h = vis * ROW_H + 8
+			list:SetHeight(h)
+			pv:SetHeight(h)
+			addRow:Hide()
+			local used = 0
+			for i = 1, vis do
+				local idx = scroll + i
+				local y = -4 - (i - 1) * ROW_H
+				if idx <= #keys then
+					used = used + 1
+					local r = rows[used]
+					if not r then
+						r = MakeRow()
+						rows[used] = r
+					end
+					r:ClearAllPoints()
+					r:SetPoint("TOPLEFT", 1, y)
+					r:SetPoint("RIGHT", list, "RIGHT", total > vis and -8 or -1, 0)
+					r.stripe:SetShown(idx % 2 == 0)
+					r.Set(keys[idx])
+					r:Show()
+				else
+					addRow:ClearAllPoints()
+					addRow:SetPoint("TOPLEFT", 14, y - 3)
+					addRow:SetPoint("RIGHT", list, "RIGHT", total > vis and -17 or -10, 0)
+					addRow.text:SetText(capturing and L.BTN_ADD_CANCEL or L.BTN_ADD_KEY)
+					addRow:Show()
 				end
 			end
-			track[#track + 1] = slot
+			for i = used + 1, #rows do rows[i]:Hide() end
+			local more = total > vis
+			sTrack:SetShown(more)
+			sThumb:SetShown(more)
+			if more then
+				local th = h - 12
+				local tl = math.max(16, th * vis / total)
+				sThumb:SetHeight(tl)
+				sThumb:ClearAllPoints()
+				sThumb:SetPoint("TOPRIGHT", list, "TOPRIGHT", -3, -6 - (th - tl) * scroll / (total - vis))
+			end
 		end
+		list:SetScript("OnMouseWheel", function(_, delta)
+			scroll = math.max(0, scroll - delta)
+			Layout()
+		end)
+		list:SetScript("OnUpdate", function(_, e)
+			if flashRow > 0 then
+				flashRow = math.max(0, flashRow - e * 0.8)
+				for _, r in ipairs(rows) do
+					if r:IsShown() and r.click == flashKey then
+						r.flash:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], flashRow * 0.3)
+					end
+				end
+				if flashRow == 0 then flashKey = nil end
+			end
+		end)
+		track[#track + 1] = { Update = function() Layout() end }
 
 		-- rodapé (preso embaixo): sugestão, limpar, aviso
 		local sug = UI.Button(body, 200, 28, L.BTN_SUGGEST, "primary")
@@ -1328,7 +1645,10 @@ NS.AddPage({
 
 		track[#track + 1] = {
 			Update = function()
-				hint:SetText(side == "harm" and L.HINT_HARM or L.HINT_HELP)
+				-- gravando: a instrução também em cima, onde o olho está
+				hint:SetText(capturing and L.PV_CLICK_REC or (side == "harm" and L.HINT_HARM or L.HINT_HELP))
+				local hc = capturing and C.gold or C.muted
+				hint:SetTextColor(hc[1], hc[2], hc[3])
 				sug:SetShown(Clicks.HasSuggest(side))
 				status:SetText(pending and L.PENDING or (not db.clicks.enabled and L.CLICKS_OFF or ""))
 				local nn = #NativeList()
