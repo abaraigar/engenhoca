@@ -162,7 +162,40 @@ local function Before(a, b)
 	return a.slot < b.slot
 end
 
+-- Bolsa especial (só aceita um tipo de item): "ammo" (aljava/munição),
+-- "soul", "keys", "prof" (profissão) ou "reagent". nil = bolsa comum.
+-- (o jogo diz "inventário cheio" mesmo com espaço livre nelas)
+local FAMILY = { { 3, "ammo" }, { 4, "soul" }, { 256, "keys" } }
+function BG.SpecialBag(bag)
+	if bag == 0 or bag == BACKPACK_CONTAINER then return nil end
+	if REAGENT_BAG and bag == REAGENT_BAG then return "reagent" end
+	local CC = C_Container
+	if CC and CC.GetContainerNumFreeSlots then
+		local ok, _, fam = pcall(CC.GetContainerNumFreeSlots, bag)
+		if ok and type(fam) == "number" and not IsSecret(fam) and fam ~= 0 then
+			local band = bit and bit.band
+			if band then
+				for _, f in ipairs(FAMILY) do
+					if band(fam, f[1]) ~= 0 then return f[2] end
+				end
+			end
+			return "prof"
+		end
+	end
+	-- (sem a família: pela classe da bolsa equipada; 11 = aljava/munição)
+	if CC and CC.ContainerIDToInventoryID and GetInventoryItemID then
+		local okI, inv = pcall(CC.ContainerIDToInventoryID, bag)
+		local id = okI and inv and GetInventoryItemID("player", inv)
+		if id then
+			local cid, sid = Instant(id)
+			if cid == 11 then return "ammo" end
+			if cid == 1 and sid and sid ~= 0 then return "prof" end
+		end
+	end
+end
+
 -- lista: { bag, slot, info, sec, name } (itens) e os espaços livres
+-- (espaço livre de bolsa especial vem com .special)
 function BG.Scan(list)
 	list = list or BAGS
 	local CC = C_Container
@@ -170,6 +203,7 @@ function BG.Scan(list)
 	if not (CC and CC.GetContainerNumSlots and CC.GetContainerItemInfo) then return items, free end
 	for _, bag in ipairs(list) do
 		local okN, n = pcall(CC.GetContainerNumSlots, bag)
+		local special = (okN and tonumber(n) or 0) > 0 and BG.SpecialBag(bag) or nil
 		for slot = 1, (okN and tonumber(n) or 0) do
 			local ok, info = pcall(CC.GetContainerItemInfo, bag, slot)
 			if ok and type(info) == "table" and info.itemID then
@@ -185,7 +219,7 @@ function BG.Scan(list)
 					cid = tonumber(cid) or 99, sid = tonumber(sid) or 99, first = IsFirst(info.itemID),
 					setName = okS and inSet == true and type(setList) == "string" and setList:match("^%s*(.-)%s*$") or nil }
 			else
-				free[#free + 1] = { bag = bag, slot = slot }
+				free[#free + 1] = { bag = bag, slot = slot, special = special }
 			end
 		end
 	end
@@ -427,8 +461,30 @@ local function Layout(p)
 			y = y + math.ceil(#list / cols) * step + 6
 		end
 	end
-	-- espaço livre: um botão (o 1º espaço vazio) para soltar itens, com quantos sobram
-	Header(L.BAG_S_FREE, #free, C.muted)
+	-- espaço livre: um botão (o 1º espaço vazio) para soltar itens, com quantos
+	-- sobram. Só conta bolsa comum; o das especiais (aljava, reagentes...) vai
+	-- à parte, porque o jogo diz "inventário cheio" mesmo com ele sobrando.
+	local general, extra, order = {}, {}, {}
+	for _, fr in ipairs(free) do
+		if fr.special then
+			if not extra[fr.special] then order[#order + 1] = fr.special end
+			extra[fr.special] = (extra[fr.special] or 0) + 1
+		else
+			general[#general + 1] = fr
+		end
+	end
+	local countText, tip = tostring(#general), nil
+	if #order > 0 then
+		local parts, lines = {}, { L.BAG_FREE_TIP }
+		for _, k in ipairs(order) do
+			parts[#parts + 1] = string.format("+%d %s", extra[k], L["BAG_SP_" .. k])
+			lines[#lines + 1] = string.format("%s: %d", L["BAG_SPL_" .. k], extra[k])
+		end
+		countText = countText .. "   (" .. table.concat(parts, " · ") .. ")"
+		tip = table.concat(lines, "\n")
+	end
+	Header(L.BAG_S_FREE, countText, #general == 0 and C.warn or C.muted, tip)
+	free = (#general > 0) and general or free
 	if free[1] then
 		local b = GetButton(p, bi + 1)
 		if b then
@@ -437,7 +493,7 @@ local function Layout(p)
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", win.content, "TOPLEFT", 0, -y)
 			Fill(b, { bag = free[1].bag, slot = free[1].slot, info = nil, sec = "free" })
-			if SetItemButtonCount then SetItemButtonCount(b, #free) end
+			if SetItemButtonCount then SetItemButtonCount(b, #general > 0 and #general or #free) end
 			b.bugMatch = true
 			y = y + step
 		else

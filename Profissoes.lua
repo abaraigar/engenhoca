@@ -4049,7 +4049,11 @@ do
 	local function SecureOver(row, name)
 		local b = CreateFrame("Button", name, row, "SecureActionButtonTemplate")
 		b:SetAllPoints(row)
-		b:RegisterForClicks("AnyUp")
+		-- (o jogo, com "agir ao apertar" ligado, ignora o clique de botão que só
+		-- escuta o soltar: escuta os dois, como os outros botões da Engenhoca que
+		-- funcionam, e age só no soltar)
+		b:RegisterForClicks("AnyUp", "AnyDown")
+		b:SetAttribute("useOnKeyDown", false)
 		b:SetAttribute("type", "macro")
 		local hl = b:CreateTexture(nil, "HIGHLIGHT")
 		hl:SetAllPoints()
@@ -4115,6 +4119,10 @@ do
 		p.space:SetPoint("TOPLEFT", 10, -68)
 		p.space:SetPoint("RIGHT", p, "RIGHT", -10, 0)
 		p.space:SetJustifyH("LEFT")
+		-- peixes desta pescaria
+		p.catch = UI.Label(p, "", "GameFontHighlightSmall", C.text)
+		p.catch:SetJustifyH("LEFT")
+		p.catch:SetWordWrap(false)
 		-- voltar a arma
 		p.back = Row(p, 34)
 		p.back:SetPoint("TOPLEFT", 8, -90)
@@ -4268,6 +4276,101 @@ do
 		end
 	end
 
+	------------------------------------------------------------------
+	-- Pescaria: conta o que você pesca e, ao guardar a vara, quanto rendeu
+	------------------------------------------------------------------
+	local GAP = 15 * 60 -- parado mais que isso: a pescaria acabou
+	function FI.Money(c)
+		local AH = NS.Leilao
+		if AH and AH.Money then return AH.Money(math.floor(c or 0)) end
+		return GetCoinTextureString and GetCoinTextureString(math.floor(c or 0)) or tostring(c)
+	end
+	-- valor de um peixe: o leilão quando a Engenhoca já viu o preço; senão, o vendedor
+	local function UnitValue(id)
+		local AH = NS.Leilao
+		local m = AH and AH.Market and AH.Market(id)
+		if type(m) == "number" and m > 0 then return m, true end
+		local fn = C_Item and C_Item.GetItemInfo or rawget(_G, "GetItemInfo")
+		if fn then
+			local ok, _, _, _, _, _, _, _, _, _, _, sell = pcall(fn, id)
+			if ok and Plain(sell) and type(sell) == "number" then return sell, false end
+		end
+		return 0, false
+	end
+	-- a pescaria (salva: sobrevive ao /reload). start=true começa uma se não há
+	function FI.Session(start)
+		local st = CharTable("fishSess")
+		local now = time()
+		if st.start and st.last and now - st.last > GAP and start then
+			FI.EndSession(true)
+			st = CharTable("fishSess")
+		end
+		if not st.start then
+			if not start then return nil end
+			st.start, st.last, st.n, st.items = now, now, 0, {}
+		end
+		return st
+	end
+	-- valor total e minutos (do primeiro lançamento até agora, ou até o último
+	-- peixe se ficou parado muito tempo)
+	function FI.Totals(st)
+		local value, ah = 0, true
+		for id, n in pairs(st.items or {}) do
+			local v, isAH = UnitValue(tonumber(id))
+			value = value + v * n
+			if v > 0 and not isAH then ah = false end
+		end
+		local now = time()
+		local stop = (now - (st.last or now) > GAP) and st.last or now
+		local secs = math.max(60, stop - (st.start or stop))
+		return value, math.floor(secs / 60 + 0.5), secs, ah
+	end
+	-- fim da pescaria: o resumo no chat
+	function FI.EndSession(quiet)
+		local d = D()
+		local st = type(d.fishSess) == "table" and d.fishSess[CharKey()]
+		if type(st) ~= "table" or not st.start then return end
+		if (st.n or 0) > 0 then
+			local value, mins, secs = FI.Totals(st)
+			local msg = string.format(L.FISH_DONE, st.n, mins, FI.Money(value))
+			if secs >= 5 * 60 then msg = msg .. string.format(L.FISH_DONE_H, FI.Money(value * 3600 / secs)) end
+			-- o que mais veio
+			local top, topN = nil, 0
+			for id, n in pairs(st.items or {}) do if n > topN then top, topN = tonumber(id), n end end
+			if top then msg = msg .. string.format(L.FISH_DONE_TOP, PR.ItemName(top), topN) end
+			NS.Print(msg)
+		end
+		d.fishSess[CharKey()] = nil
+	end
+	-- o saque que acabou de abrir é da pesca? anota cada item
+	local lootDone = false
+	local function CountLoot()
+		if lootDone then return end
+		local fishing = false
+		if IsFishingLoot then
+			local ok, v = pcall(IsFishingLoot)
+			fishing = ok and v == true
+		end
+		if not fishing and FI.reelAt and GetTime() - FI.reelAt < 3 then fishing = true end
+		if not fishing then return end
+		lootDone = true
+		local st = FI.Session(true)
+		local okN, n = pcall(GetNumLootItems)
+		for slot = 1, (okN and Plain(n) and n or 0) do
+			local okL, link = pcall(GetLootSlotLink, slot)
+			local id = okL and Plain(link) and type(link) == "string" and tonumber(link:match("item:(%d+)"))
+			if id then
+				local okI, _, _, qty = pcall(GetLootSlotInfo, slot)
+				qty = okI and Plain(qty) and tonumber(qty) or 1
+				st.items[id] = (st.items[id] or 0) + qty
+				st.n = (st.n or 0) + qty
+			end
+		end
+		st.last = time()
+	end
+	FI.CountLoot = CountLoot
+	function FI.LootClosed() lootDone = false end
+
 	function FI.Paint()
 		if not p then return end
 		local rank, maxRank = FI.Skill()
@@ -4319,6 +4422,17 @@ do
 		p.space:ClearAllPoints(); p.space:SetPoint("TOPLEFT", 10, -y); p.space:SetPoint("RIGHT", p, "RIGHT", -10, 0)
 		SpaceText()
 		y = y + 20
+		-- peixes desta pescaria: quantos, quanto valem, há quanto tempo
+		local ss = FI.Session(false)
+		if ss and (ss.n or 0) > 0 then
+			p.catch:ClearAllPoints(); p.catch:SetPoint("TOPLEFT", 10, -y); p.catch:SetPoint("RIGHT", p, "RIGHT", -10, 0)
+			local value, mins = FI.Totals(ss)
+			p.catch:SetText(string.format(L.FISH_CATCH, ss.n, FI.Money(value), mins))
+			p.catch:Show()
+			y = y + 18
+		else
+			p.catch:Hide()
+		end
 		-- voltar a arma
 		local pv = Prev()
 		if pv.mh then
@@ -4364,6 +4478,8 @@ do
 				SetBind(nil)
 				if opts then opts:Hide() end
 				p.flashAG:Stop(); p.flash:Hide()
+				-- (guardou a vara: o resumo da pescaria)
+				if p:IsShown() then FI.EndSession() end
 				p:Hide()
 			end
 			Restore()
@@ -4393,7 +4509,7 @@ do
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_STARTED_MOVING",
 		"PLAYER_STOPPED_MOVING", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_INVENTORY_CHANGED",
-		"BAG_UPDATE_DELAYED", "PLAYER_LOGOUT", "ZONE_CHANGED_NEW_AREA" }) do
+		"BAG_UPDATE_DELAYED", "PLAYER_LOGOUT", "ZONE_CHANGED_NEW_AREA", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_CHANNEL_START", "player")
@@ -4425,8 +4541,16 @@ do
 			return
 		end
 		if not (p and p:IsShown()) then return end
+		if event == "LOOT_READY" or event == "LOOT_OPENED" then
+			CountLoot()
+			return FI.Paint()
+		elseif event == "LOOT_CLOSED" then
+			FI.LootClosed()
+			return
+		end
 		if event == "UNIT_SPELLCAST_CHANNEL_START" then
 			if IsFishCast(a1, a3) then
+				FI.Session(true).last = time()
 				channel = true
 				Mute()
 				if O().fishSpace ~= false then SetBind("reel") end
@@ -4435,6 +4559,7 @@ do
 		elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
 			if channel then
 				channel = false
+				FI.reelAt = GetTime()
 				if O().fishSpace ~= false and not moving then SetBind("cast") end
 				FI.Paint()
 			end

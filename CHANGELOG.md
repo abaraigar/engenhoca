@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.53
+
+- Fishing: the panel counts what you catch (and its value) and, when you put the pole away, prints a summary in chat with the total, time spent and value per hour.
+- Fishing: fixed the "Back to your weapon" and "put lure on the pole" buttons doing nothing when the game acts on key down.
+- Bags: "Free space" now counts only regular bags. Free slots in special bags (quiver, ammo pouch, reagent or profession bags) are shown apart, with a tooltip, since the game says the inventory is full even with room left in them.
+
 ## 1.0.52
 
 - Clicks: new "+ New shortcut" row records any click on the example frame, including the side mouse buttons (4 and 5) and combinations like Ctrl + Shift. Works for Allies and Enemies; recorded rows have an X to remove them.
