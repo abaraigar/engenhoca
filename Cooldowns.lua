@@ -1695,6 +1695,63 @@ local function SameSpell(a, b)
 	return na ~= nil and na == SpellName(b)
 end
 
+-- buffs que não somam entre si: a versão de grupo e o pergaminho ocupam o mesmo
+-- lugar (o jogo não deixa pôr um mais fraco por cima de um mais forte).
+-- Número = quanto cada um dá (valores clássicos; os do WoW Forever batem no que foi visto)
+local SAME_SLOT = {
+	-- Intelecto: Intelecto Arcano, Brilho Arcano, Pergaminho de Intelecto
+	{ [1459] = 2, [1460] = 7, [1461] = 15, [10156] = 22, [10157] = 31, [23028] = 31,
+		[8096] = 4, [8097] = 8, [8098] = 12, [12176] = 16 },
+	-- Vigor: Palavra de Poder: Fortitude, Prece de Fortitude, Pergaminho de Vigor
+	{ [1243] = 3, [1244] = 8, [1245] = 20, [2791] = 32, [10937] = 43, [10938] = 54, [21562] = 43, [21564] = 54,
+		[8099] = 4, [8100] = 8, [8101] = 12, [12178] = 16 },
+	-- Espírito: Espírito Divino, Prece de Espírito, Pergaminho de Espírito
+	{ [14752] = 17, [14818] = 23, [14819] = 33, [27841] = 40, [27681] = 40,
+		[8112] = 3, [8113] = 7, [8114] = 11, [12177] = 15 },
+	-- Marca e Dádiva do Selvagem (pela armadura)
+	{ [1126] = 25, [5232] = 65, [6756] = 105, [5234] = 150, [8907] = 240, [9884] = 285, [9885] = 385,
+		[21849] = 285, [21850] = 385 },
+	-- Bênção de Poder e a Bênção Maior
+	{ [19740] = 20, [19834] = 35, [19835] = 55, [19836] = 85, [19837] = 115, [19838] = 155, [25291] = 185,
+		[25782] = 155, [25916] = 185 },
+	-- Bênção de Sabedoria e a Bênção Maior
+	{ [19742] = 10, [19850] = 15, [19852] = 20, [19853] = 25, [19854] = 30, [25290] = 33,
+		[25894] = 30, [25918] = 33 },
+}
+local SLOT_OF = {}
+for _, g in ipairs(SAME_SLOT) do
+	for sid in pairs(g) do SLOT_OF[sid] = g end
+end
+-- a unidade já tem outro buff do mesmo lugar (pergaminho, versão de grupo) que não é
+-- mais fraco que o seu? Aí não precisa lembrar. Mais fraco, o seu ainda substitui.
+-- Sem saber quanto um dos dois dá, conta como coberto (o jogo recusaria igual).
+local function CoveredByOther(id, unit)
+	local g = SLOT_OF[id]
+	local get = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+	if not (g and get) then return false end
+	local mine, tried = {}, {}
+	for _, bn in ipairs(BuffNames(id)) do mine[bn] = true end
+	local my = g[id]
+	for sid in pairs(g) do
+		local n = SpellName(sid)
+		if n and not mine[n] and not tried[n] then
+			tried[n] = true
+			local ok, a = pcall(get, unit, n, "HELPFUL")
+			if ok and a ~= nil then
+				-- quanto dá: pelo número do buff (patente do pergaminho), senão pelo valor do efeito
+				local okV, asid, p1 = pcall(function()
+					return a.spellId, type(a.points) == "table" and a.points[1] or nil
+				end)
+				local v
+				if okV and type(asid) == "number" and not IsSecret(asid) then v = g[asid] end
+				if not v and okV and type(p1) == "number" and not IsSecret(p1) and p1 > 0 then v = p1 end
+				if not (my and v and v < my) then return true end
+			end
+		end
+	end
+	return false
+end
+
 -- o buff que esta habilidade põe em você (o que foi guardado ao escolher,
 -- ou um buff com o mesmo nome que você já teve)
 local function RemindInfo(id)
@@ -2146,6 +2203,8 @@ function CD.HasBuff(id)
 			end
 			return true, unit, true
 		end
+		-- (um pergaminho ou a versão de grupo, igual ou mais forte, já ocupa o lugar)
+		if ok and CoveredByOther(id, unit) then return true, unit, true end
 		if not ok then
 			if unit == "player" and CD._remExp and CD._remExp[name] and CD._remExp[name] > GetTime() then
 				return true, unit

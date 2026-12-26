@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.56
+
+- Buff reminders: no longer ask for a buff that a scroll or the group version already covers with an equal or stronger effect (e.g. Scroll of Intellect over Arcane Intellect).
+
 ## 1.0.55
 
 - Bags: fixed "Engenhoca tried to perform an action blocked..." when using an item from the bags after having closed the bank through the Engenhoca bank window.
