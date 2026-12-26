@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.57
+
+- Chat translation from English rewritten: about 1,800 real chat phrases are now translated by hand into natural Brazilian Portuguese ("BUFF PLSSS" = "buff, por favor", "LF healer for SFK" = "procurando healer para SFK"); new sentences use sentence patterns ("can someone...", "where is...", "WTS/WTB/LF...") before falling back to word by word, and items in brackets stay in the translation. The tooltip says "tradução aproximada" only when part of it was word by word.
+- Chat translation: typos in English messages are now understood (thge, shoudl, becaus, inivte...); "ur" before a thing means "your"; better meanings for whisper, mats, left (remaining), too (very), looks like, u mean; dungeon names in Portuguese (Blackfathom Deeps and others).
+- Chat translation from Spanish: rogue/picaro = rogue, "me gusta", "listo" = ready, "lo maximo", "espanol" and other fixes.
+- Translation of what you write (Portuguese to English): "ja estou", "eu te passo", "nao vai dar", "o meu" (mine), "vou no banheiro", "precisa do", "ta, segue", "tem um boss" and others now read naturally.
+- Fixed the Portuguese names of Razorfen Kraul, Razorfen Downs and Shadowfang Keep in the game terms.
+
 ## 1.0.56
 
 - Buff reminders: no longer ask for a buff that a scroll or the group version already covers with an equal or stronger effect (e.g. Scroll of Intellect over Arcane Intellect).

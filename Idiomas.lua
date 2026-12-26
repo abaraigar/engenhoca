@@ -49,8 +49,15 @@ for k, v in pairs(Parse(LD.EN_FIX3)) do DICT.en[k] = v end
 for k, v in pairs(Parse(LD.EN2_FIX3)) do MULTI.en[k] = v end
 for k, v in pairs(Parse(LD.ES_FIX3)) do DICT.es[k] = v end
 for k, v in pairs(Parse(LD.ES2_FIX3)) do MULTI.es[k] = v end
+-- (terceira revisão do caderno, 26/12/2026)
+for k, v in pairs(Parse(LD.EN_FIX4)) do DICT.en[k] = v end
+for k, v in pairs(Parse(LD.EN2_FIX4)) do MULTI.en[k] = v end
+for k, v in pairs(Parse(LD.ES_FIX4)) do DICT.es[k] = v end
+for k, v in pairs(Parse(LD.ES2_FIX4)) do MULTI.es[k] = v end
+local GLOSS_ES = Parse(LD.GLOSS_ES)
 local GLOSS_EN = Parse(LD.EN_GLOSS)
 for k, v in pairs(Parse(LD.EN_GLOSS2)) do GLOSS_EN[k] = v end
+for k, v in pairs(Parse(LD.EN_GLOSS3)) do GLOSS_EN[k] = v end
 local MARK = { en = Set(LD.MARK_EN), es = Set(LD.MARK_ES), pt = Set(LD.MARK_PT) }
 LG.DICT, LG.MARK = DICT, MARK
 
@@ -66,7 +73,8 @@ end
 
 -- texto limpo: sem cores, links (fica o nome do item), ícones
 local function Clean(msg)
-	return (msg:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""))
+	-- (o WoW Forever também colore por qualidade: "|cnIQ3:")
+	return (msg:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|T.-|t", ""):gsub("|A.-|a", ""))
 end
 
 -- palavras (letras, acentos e apóstrofo), na ordem
@@ -254,6 +262,7 @@ local function Lookup(lang, w)
 	local sn, sk = w:match("^(%d+%%?)(%a+)$")
 	if sn and STAT_PT[sk] then return "+" .. sn .. " " .. STAT_PT[sk] end
 	if lang == "en" and GLOSS_EN[w] then return GLOSS_EN[w] end
+	if lang == "es" and GLOSS_ES[w] then return GLOSS_ES[w] end
 	local hand = DICT[lang]
 	local d = BOTH[lang]
 	if not d then
@@ -282,6 +291,7 @@ local function Lookup(lang, w)
 		if n then return "procurando +" .. n end
 		local tries = {}
 		if w:sub(-3) == "ies" then tries[#tries + 1] = w:sub(1, -4) .. "y" end
+		if w:sub(-3) == "ied" then tries[#tries + 1] = w:sub(1, -4) .. "y" end
 		if w:sub(-2) == "es" then tries[#tries + 1] = w:sub(1, -3) end
 		if w:sub(-1) == "s" then tries[#tries + 1] = w:sub(1, -2) end
 		if w:sub(-3) == "ing" then
@@ -337,6 +347,54 @@ local function Lookup(lang, w)
 end
 LG.Lookup = Lookup
 
+-- Erro de digitação no inglês ("thge", "shoudl", "lvoe", "becaus", "cna"): a palavra que
+-- nenhum dicionário conhece vira a palavra conhecida a uma letra de distância. Ordem:
+-- duas letras trocadas, uma sobrando, uma faltando; só vale se houver UMA candidata
+-- (primeiro no dicionário feito à mão; o grande só para palavra comprida)
+local TYPO_ABC = "abcdefghijklmnopqrstuvwxyz"
+local typoCache = {}
+local function TypoEN(w)
+	local c = typoCache[w]
+	if c ~= nil then return c or nil end
+	local n = #w
+	local function Edits(kind)
+		local out = {}
+		if kind == 1 then
+			for k = (n == 3 and 2 or 1), n - 1 do
+				local s = w:sub(1, k - 1) .. w:sub(k + 1, k + 1) .. w:sub(k, k) .. w:sub(k + 2)
+				if s ~= w then out[#out + 1] = s end
+			end
+		elseif kind == 2 and n >= 4 then
+			for k = 1, n do out[#out + 1] = w:sub(1, k - 1) .. w:sub(k + 1) end
+		elseif kind == 3 and n >= 5 then
+			for k = 0, n do
+				for a = 1, 26 do out[#out + 1] = w:sub(1, k) .. TYPO_ABC:sub(a, a) .. w:sub(k + 1) end
+			end
+		end
+		return out
+	end
+	local found, many
+	for _, useBig in ipairs({ false, true }) do
+		if many or (useBig and n < 6) then break end
+		for kind = 1, 3 do
+			local one
+			for _, s in ipairs(Edits(kind)) do
+				local ok = (not useBig and (DICT.en[s] or GLOSS_EN[s])) or (useBig and Big("en_pt", s))
+				if ok and s ~= one then
+					if one then many = true break end
+					one = s
+				end
+			end
+			if many then break end
+			if one then found = one break end
+		end
+		if found then break end
+	end
+	typoCache[w] = found or false
+	return found
+end
+LG.TypoEN = TypoEN
+
 -- Gramática mínima do português na frase montada (inglês):
 --   verbo no começo vira ordem/presente ("pull more" = "puxa mais")
 --   depois de "anyone/who/he..." o verbo vai para "ele" ("anyone need" = "alguém precisa")
@@ -345,7 +403,7 @@ LG.Lookup = Lookup
 local SER, ESTAR, ESTAR_NEXT
 local AUX_THAT = { ["do"] = 1, does = 1, did = 1, are = 1, is = 1, was = 1, were = 1, have = 1, has = 1, can = 1, will = 1 }
 local NOUN_R = { lugar = 1, mar = 1, bar = 1, altar = 1, par = 1, lar = 1, jantar = 1, colar = 1, militar = 1, familiar = 1,
-	particular = 1, popular = 1, similar = 1, celular = 1, solar = 1, pilar = 1, radar = 1, escolar = 1, mulher = 1, colher = 1,
+	healer = 1, healers = 1, particular = 1, popular = 1, similar = 1, celular = 1, solar = 1, pilar = 1, radar = 1, escolar = 1, mulher = 1, colher = 1,
 	prazer = 1, quer = 1, poder = nil, dever = nil, talher = 1, ar = 1, elixir = 1, emir = 1, nadir = 1, faquir = 1, zafir = 1 }
 local function IsVerb(s)
 	if type(s) ~= "string" or s:find("[ \t|]") or NOUN_R[s] then return false end
@@ -423,10 +481,11 @@ local PLURAL_OF = { o = "os", a = "as", meu = "meus", minha = "minhas", seu = "s
 	este = "estes", esta = "estas", nosso = "nossos", nossa = "nossas", um = "uns", uma = "umas", aquele = "aqueles", aquela = "aquelas" }
 local ARTICLE_ES = { el = 1, un = 1, mi = 1, tu = 1, su = 1, este = 1, ese = 1, del = 1, al = 1, nuestro = 1, mis = 1, tus = 1, sus = 1 }
 local MASC_A = { dia = 1, mapa = 1, problema = 1, sistema = 1, tema = 1, clima = 1, idioma = 1, programa = 1, planeta = 1,
-	cara = 1, guia = 1, aggro = 1, druida = 1 }
+	cara = 1, guia = 1, aggro = 1, druida = 1, profeta = 1, pirata = 1, poeta = 1 }
 local FEM_W = {}
 for w in ("chave missão mão ponte parte sorte morte noite gente fonte torre classe pele rede árvore nave cor dor flor vez voz paz " ..
-	"luz raiz cruz nuvem haste ordem prisão opção região reunião legião sessão saída entrada"):gmatch("[^ ]+") do
+	"luz raiz cruz nuvem haste ordem prisão opção região reunião legião sessão saída entrada " ..
+	"quest dungeon raid bag spec build skill"):gmatch("[^ ]+") do
 	FEM_W[w] = 1
 	FEM_W[(w:gsub("ão$", "ões"):gsub("([rzl])$", "%1es"):gsub("([^s])$", "%1s"))] = 1
 end
@@ -526,7 +585,14 @@ local SO_ADJ = { valuable = 1, fat = 1, far = 1, long = 1, close = 1, lost = 1, 
 local BE_PREV = { im = 1, ["i'm"] = 1, is = 1, are = 1, am = 1, r = 1, was = 1, were = 1, be = 1, its = 1, ["it's"] = 1,
 	["we're"] = 1, ["you're"] = 1, youre = 1, ["they're"] = 1, ["he's"] = 1, ["she's"] = 1, get = 1, guys = 1, still = 1, pretty = 1 }
 local ADJ_BE = { lost = "perdido", dead = "morto", stuck = "preso", busy = "ocupado", tired = "cansado", ready = "pronto",
-	bugged = "bugado", full = "cheio", good = "bem", done = "pronto", back = "de volta", sure = "certo", late = "atrasado" }
+	bugged = "bugado", full = "cheio", good = "bem", done = "pronto", back = "de volta", sure = "certo", late = "atrasado",
+	open = "aberto", closed = "fechado" }
+-- depois de "ur": função, classe ou jeito de ser = "você é" ("ur healer", "ur so lucky");
+-- o resto é coisa sua ("ur egg" = "seu ovo")
+local UR_BE = { healer = 1, tank = 1, dps = 1, mage = 1, priest = 1, warrior = 1, rogue = 1, hunter = 1, druid = 1, shaman = 1,
+	paladin = 1, pally = 1, warlock = 1, lock = 1, so = 1, too = 1, very = 1, the = 1, a = 1, an = 1, ["not"] = 1, gonna = 1,
+	welcome = 1, right = 1, wrong = 1, lucky = 1, crazy = 1, funny = 1, best = 1, insane = 1, op = 1, just = 1, always = 1,
+	never = 1, still = 1, already = 1, really = 1, such = 1, like = 1, awesome = 1, amazing = 1, kidding = 1 }
 local STATE_NEXT = { here = 1, there = 1, down = 1, up = 1, over = 1, offline = 1, online = 1, bugged = 1, stuck = 1,
 	outside = 1, inside = 1, ready = 1, done = 1, dead = 1, back = 1, lost = 1, at = 1, ["in"] = 1, on = 1, busy = 1, afk = 1,
 	oom = 1, full = 1, close = 1, near = 1, alive = 1, home = 1, almost = 1, ok = 1, okay = 1, fine = 1, late = 1, behind = 1 }
@@ -585,7 +651,7 @@ local POS_SENSE = {
 	pull = { v = "puxar", n = "puxada" },
 	drop = { v = "dropar", n = "drop" },
 	roll = { v = "rolar", n = "rolagem" },
-	run = { v = "correr", n = "corrida" },
+	run = { v = "correr", n = "run" },
 	heal = { v = "curar", n = "cura" },
 	light = { v = "acender", n = "luz", adj = "leve" },
 	back = { n = "costas", v = "voltar" },
@@ -606,7 +672,9 @@ local POS_SENSE = {
 	cast = { v = "lançar", n = "conjuração" },
 	crit = { v = "critar", n = "crítico" },
 	wipe = { v = "morrer", n = "wipe" },
-	tank = { v = "tanquear", n = "tanque" },
+	tank = { v = "tankar", n = "tank" },
+	help = { v = "ajudar", n = "ajuda" },
+	drink = { v = "beber", n = "bebida" },
 }
 local function ContextSense(words, i, g)
 	local w = words[i]
@@ -637,7 +705,6 @@ end
 
 -- Desambiguação leve para espanhol -> português
 local ES_SOLO_BE = { estoy = 1, esta = 1, ["está"] = 1, estas = 1, ["estás"] = 1, voy = 1, va = 1, vamos = 1, van = 1, vine = 1, vino = 1, quedo = 1, ["quedó"] = 1, solo = 1 }
-local ES_LISTO_BE = { estoy = 1, esta = 1, ["está"] = 1, estas = 1, ["estás"] = 1, estamos = 1, estan = 1, ["están"] = 1, casi = 1, ya = 1, listo = 1 }
 local function ContextSenseES(words, i, g)
 	local w = words[i]
 	local prev, nx = words[i - 1], words[i + 1]
@@ -645,8 +712,9 @@ local function ContextSenseES(words, i, g)
 		if prev and ES_SOLO_BE[prev] and (not nx or not VERB_PRE[nx]) then return "sozinho" end
 		return "só"
 	elseif w == "listo" or w == "lista" then
-		if prev and ES_LISTO_BE[prev] then return w == "lista" and "pronta" or "pronto" end
-		return w == "lista" and "esperta" or "esperto"
+		-- "listo" sozinho no chat é "pronto"; "es/muy listo" = esperto
+		if prev == "muy" or prev == "es" or prev == "eres" or prev == "tan" or prev == "mas" then return w == "lista" and "esperta" or "esperto" end
+		return w == "lista" and "pronta" or "pronto"
 	elseif w == "como" then
 		if prev == "yo" then return "como (verbo)" end
 		return "como"
@@ -662,7 +730,7 @@ local function ContextSenseES(words, i, g)
 end
 
 -- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
-function LG.Gloss(msg, lang)
+local function GlossWords(msg, lang)
 	local words = Words(msg)
 	-- "do not" / "does not" / "did not" = "dont" / "doesnt" / "didnt" (o "não" já sabe conjugar)
 	if lang == "en" then
@@ -678,6 +746,29 @@ function LG.Gloss(msg, lang)
 			end
 		end
 		words = m
+		-- erro de digitação: "thge" = "the", "shoudl" = "should". Só palavra que ninguém conhece:
+		-- fica de fora nome próprio (maiúscula no meio da frase), palavra do português ou do
+		-- espanhol ("vendo", "por"), forma de verbo e parte de expressão conhecida ("at least")
+		local caps = {}
+		for pos, raw in Clean(msg):gmatch("()(%u%l+)") do
+			if pos > 1 then caps[raw:lower()] = true end
+		end
+		local function InMulti(k)
+			for n = 2, 4 do
+				for a = k - n + 1, k do
+					if a >= 1 and a + n - 1 <= #words and MULTI.en[table.concat(words, " ", a, a + n - 1)] then return true end
+				end
+			end
+			return false
+		end
+		for k, w in ipairs(words) do
+			if #w >= 3 and w:find("^%l+$") and not caps[w] and not MULTI.en[w] and not Lookup("en", w)
+				and not DICT.es[w] and not Big("es_pt", w) and not (LG.IsPTWord and LG.IsPTWord(w))
+				and not Big("en_pt", "~p:" .. w) and not Big("en_pt", "~v:" .. w) and not InMulti(k) then
+				local fix = TypoEN(w)
+				if fix then words[k] = fix end
+			end
+		end
 	end
 	local parts, list, unknown = {}, {}, {}
 	local srcs, verbs = {}, {}
@@ -694,7 +785,7 @@ function LG.Gloss(msg, lang)
 		if hit then
 			-- no começo da frase, expressão que começa com verbo vira ordem ("dont leave the group" = "não sai do grupo")
 			local v1, rest = hit:match("^([^ ]+)(.*)$")
-			if lang == "en" and v1 and IsVerb(v1) and (AtStart(words, i)
+			if lang == "en" and v1 and IsVerb(v1) and w ~= "to" and (AtStart(words, i)
 				or (NEG_PRES[words[i - 1] or ""] and AtStart(words, i - 1))) then
 				hit = Third(v1) .. rest
 			end
@@ -743,7 +834,18 @@ function LG.Gloss(msg, lang)
 			elseif lang == "es" and g then g = ContextSenseES(words, i, g) end
 			if g and g:find("|", 1, true) then g = Pick(g, (SubjectOf(words, i))) end
 			if lang == "en" then
-				if w == "ur" and not (prevW and PREP[prevW]) then g = "você é" end -- "ur healer" = "você é curador"
+				-- "ur healer" = "você é curador"; "get ur water" = "pegue sua água" (antes de coisa = seu)
+				if w == "ur" and not (prevW and PREP[prevW]) then
+					local n1 = words[i + 1]
+					local be = not n1 or UR_BE[n1] or EN_ADJ[n1] or ADJ_BE[n1] or n1:sub(-3) == "ing" or ESTAR_NEXT[n1]
+					g = be and "você é" or "seu"
+				elseif w == "ur" then
+					g = "seu"
+				end
+				-- "3 bloods left" = "sobrando" (número antes: o que resta)
+				if w == "left" and (tonumber(words[i - 1] or "") or tonumber(words[i - 2] or "")) then g = "sobrando" end
+				-- "too slow" = "muito lento"
+				if w == "too" and words[i + 1] and (EN_ADJ[words[i + 1]] or SO_ADJ[words[i + 1]] or ADJ_BE[words[i + 1]]) then g = "muito" end
 				if (w == "guys" or w == "guy") and prevW and (ARTICLE[prevW] or prevW == "those" or prevW == "these") then
 					g = (w == "guys") and "caras" or "cara"
 				end
@@ -940,9 +1042,283 @@ function LG.Gloss(msg, lang)
 		end
 	end
 	local sentence = table.concat(parts, " ")
-	if lang == "en" then sentence = Polish(sentence) end
+	if lang == "en" then sentence = Polish(sentence)
+	elseif lang == "es" then
+		-- "a as minas" = "às minas", "de a entrada" = "da entrada"
+		sentence = " " .. sentence .. " "
+		for _, c in ipairs(CONTR) do sentence = sentence:gsub(" " .. c[1] .. " ", " " .. c[2] .. " ") end
+		sentence = sentence:gsub("^ +", ""):gsub(" +$", "")
+	end
 	if msg:find("%?[ \t\r\n]*$") then sentence = sentence .. "?" end
 	return sentence, list, unknown
+end
+
+LG.GlossWords = GlossWords
+
+------------------------------------------------------------------------
+-- Inglês -> português em camadas (da mais confiável para a menos):
+--   1) memória de tradução: frases e trechos do chat traduzidos à mão (LD.TM_EN),
+--      com número e item como espaço livre ("wtb water #" vale para 45 e 55)
+--   2) moldes de frase: "can someone *" = "alguém pode *?" (LD.TPL_EN; o * é
+--      traduzido de novo por estas mesmas camadas)
+--   3) palavra por palavra (GlossWords), só no que sobrar
+-- A frase é dividida em trechos (vírgula, ponto, "?", "!"), e "lol / ok / pls" nas
+-- pontas saem antes de procurar, para casar mais vezes.
+------------------------------------------------------------------------
+-- letras repetidas 3+ vezes viram uma ("plsss" = "pls", "noooo" = "no")
+local function Squeeze3(w)
+	if not w:find("(%a)%1%1") then return w end
+	local out, last, run = {}, nil, 0
+	for c in w:gmatch(".") do
+		if c == last then run = run + 1 else last, run = c, 1 end
+		if run == 1 then out[#out + 1] = c elseif run == 2 then out[#out + 1] = c end
+		if run == 3 then out[#out] = nil end
+	end
+	return table.concat(out)
+end
+-- palavra com número que não é número ("any1" = anyone, "gr8" = great)
+local NUM_WORD = { any1 = "anyone", some1 = "someone", sum1 = "someone", every1 = "everyone", no1 = "noone", gr8 = "great",
+	l8r = "later", m8 = "mate", ["2day"] = "today", ["2nite"] = "tonight" }
+-- chave da memória: minúsculas, sem pontuação nem apóstrofo, número = #, item = [x]
+local function TMKey(text)
+	local nums, items, out = {}, {}, {}
+	-- ({rt1}, {square}: ícone de marca no texto, sai)
+	local t = Clean(text):gsub("{[^}]*}", " "):gsub("%[(.-)%]", function(x) items[#items + 1] = "[" .. x .. "]"; return " zzitem " end)
+	t = t:gsub("\194[\161\191\171\187]", " "):gsub("[:;][DPpOo%(%)/\\3]", " "):gsub("<3", " ")
+	for raw in t:gmatch("[%w\128-\255'%%]+") do
+		local w = Squeeze3(Lower(raw):gsub("'", ""))
+		w = NUM_WORD[w] or w
+		if w == "zzitem" then w = "[x]"
+		elseif w:find("%d") then w = w:gsub("%d+", function(d) nums[#nums + 1] = d; return "#" end) end
+		if w ~= "" then out[#out + 1] = w end
+	end
+	return table.concat(out, " "), nums, items
+end
+LG.TMKey = TMKey
+-- trechos da frase: corta em , . ; ! ? seguidos de espaço (ou no fim) e em " - " / " / "
+-- (nome de item entre colchetes não é cortado)
+local function Segments(msg)
+	local items = {}
+	local t = Clean(msg):gsub("%[.-%]", function(x) items[#items + 1] = x; return "\1" .. #items .. "\1" end)
+	t = t:gsub("%s+[%-/|]+%s+", ", ")
+	local segs = {}
+	local pos = 1
+	while pos <= #t do
+		local a, b, sep = t:find("([,%.;!%?]+)%s", pos)
+		if not a then
+			local last, lsep = t:sub(pos):match("^(.-)([,%.;!%?]*)%s*$")
+			segs[#segs + 1] = { text = last or t:sub(pos), sep = lsep or "" }
+			break
+		end
+		segs[#segs + 1] = { text = t:sub(pos, a - 1), sep = sep }
+		pos = b + 1
+	end
+	local out = {}
+	for _, sg in ipairs(segs) do
+		local x = sg.text:gsub("\1(%d+)\1", function(n) return items[tonumber(n)] end)
+		if x:find("%S") then out[#out + 1] = { text = x, sep = sg.sep } end
+	end
+	return out
+end
+LG.Segments = Segments
+
+local TM, TPL, FILL_A, FILL_B
+local function LoadTM()
+	if TM then return end
+	TM = Parse(LD.TM_EN)
+	FILL_A = Parse(LD.TM_FILL_START) -- "lol" no começo, "ok"...
+	FILL_B = Parse(LD.TM_FILL_END)
+	TPL = {}
+	for k, v in pairs(Parse(LD.TPL_EN)) do
+		local toks = {}
+		for w in k:gmatch("%S+") do toks[#toks + 1] = w end
+		TPL[#TPL + 1] = { toks = toks, out = v, n = #toks }
+	end
+	-- (mais palavras fixas primeiro: "can someone help me *" antes de "can someone *";
+	-- e o que começa com palavra antes do que começa com *)
+	for _, tp in ipairs(TPL) do
+		local lit = 0
+		for _, w in ipairs(tp.toks) do if w ~= "*" then lit = lit + 1 end end
+		tp.lit, tp.star = lit, tp.toks[1] == "*"
+	end
+	table.sort(TPL, function(a, b)
+		if a.lit ~= b.lit then return a.lit > b.lit end
+		if a.star ~= b.star then return not a.star end
+		return table.concat(a.toks, " ") < table.concat(b.toks, " ")
+	end)
+end
+-- os tokens casam com o molde? devolve as partes que o * pegou
+local function MatchTpl(toks, tp)
+	local caps = {}
+	local function Go(i, j)
+		if j > tp.n then return i > #toks end
+		local p = tp.toks[j]
+		if p == "*" then
+			for e = #toks, i, -1 do -- (pega o máximo possível)
+				caps[#caps + 1] = table.concat(toks, " ", i, e)
+				if Go(e + 1, j + 1) then return true end
+				caps[#caps] = nil
+			end
+			return false
+		end
+		if toks[i] ~= p then return false end
+		return Go(i + 1, j + 1)
+	end
+	if Go(1, 1) then return caps end
+	return nil
+end
+-- devolve número e item no lugar de # e [x], na ordem
+local function Fill(tr, nums, items)
+	local ni, ii = 0, 0
+	tr = tr:gsub("%[x%]", function() ii = ii + 1; return items[ii] or "" end)
+	tr = tr:gsub("#", function() ni = ni + 1; return nums[ni] or "" end)
+	return tr
+end
+-- palavras do molde que pedem coisa (substantivo) logo depois
+local NOUN_SLOT = { de = 1, vendo = 1, compro = 1, procurando = 1, tem = 1, tenho = 1, quero = 1, ["ofereço"] = 1,
+	vendendo = 1, comprando = 1, por = 1, com = 1 }
+local SLOT_FUNC = {}
+for w in ("the a an my your ur his her our their this that these those one two some any no all every each more other another " ..
+	"for to in on at with from of by me you u him them us it i we they he she someone anyone somebody anybody everyone " ..
+	"people ppl"):gmatch("%S+") do SLOT_FUNC[w] = true end
+local SENSE_FILL = { so = true, well = true, but = true, ["then"] = true, also = true }
+local TrKey -- (definida abaixo: tradução de uma chave já normalizada)
+-- uma chave normalizada: memória, depois sem as palavras de enfeite nas pontas, depois molde
+function TrKey(key, depth)
+	LoadTM()
+	if key == "" then return "" end
+	local hit = TM[key]
+	if hit then return hit end
+	local toks = {}
+	for w in key:gmatch("%S+") do toks[#toks + 1] = w end
+	-- enfeites nas pontas ("lol", "ok", "pls", "guys")
+	local a, b = 1, #toks
+	local pre, post = {}, {}
+	while a < b and FILL_A[toks[a]] do pre[#pre + 1] = FILL_A[toks[a]]; a = a + 1 end
+	while b > a and FILL_B[toks[b]] do table.insert(post, 1, FILL_B[toks[b]]); b = b - 1 end
+	if a > 1 or b < #toks then
+		local core = table.concat(toks, " ", a, b)
+		-- "so good" não é "então" + "tá bom": "so", "but", "then"... mudam o sentido de uma palavra solta
+		if a == b and SENSE_FILL[toks[1]] and a > 1 then return nil end
+		local mid = TM[core] or ((depth or 0) < 2 and TrKey(core, (depth or 0) + 1)) or nil
+		if mid then
+			local p = table.concat(pre, " ")
+			local s2 = table.concat(post, " ")
+			return (p ~= "" and (p .. " ") or "") .. mid .. (s2 ~= "" and (" " .. s2) or "")
+		end
+		return nil
+	end
+	if (depth or 0) >= 3 then return nil end
+	for _, tp in ipairs(TPL) do
+		local caps = MatchTpl(toks, tp)
+		if caps then
+			-- no molde, "~" = pedaço que começa com verbo no infinitivo ("alguém pode ~" =
+			-- "alguém pode matar a Onyxia", não "pode mata")
+			local marks, slotPrev = {}, {}
+			for pw, m in tp.out:gmatch("(%S*)%s*([%*~])") do marks[#marks + 1] = m; slotPrev[#marks] = pw end
+			local parts, ok = {}, true
+			for ci, c in ipairs(caps) do
+				local inf = marks[ci] == "~"
+				-- (palavra solta da memória só vale sozinha: "drink" = "bebendo", "good" = "tá bom";
+				-- dentro do molde, só nome próprio, número ou item: "Ventobravo", "+# agilidade")
+				local one = not c:find(" ")
+				local tm = TM[c]
+				if tm and one and not (c:find("[#%[]") or tm:find("^%u")) then tm = nil end
+				local tr = tm or (not inf and not one and TrKey(c, (depth or 0) + 1)) or nil
+				-- palavra solta onde o molde pede coisa ("preciso de *", "vendo *"): o sentido de
+				-- substantivo ("drink" = "bebida", não "beber")
+				if not tr and one and not inf and POS_SENSE[c] and POS_SENSE[c].n and NOUN_SLOT[slotPrev[ci] or ""] then
+					tr = POS_SENSE[c].n
+				end
+				if not tr then
+					-- (o palavra por palavra não conhece "#" nem "[x]": troca por marcas e devolve;
+					-- infinitivo: "to " na frente faz o verbo ficar sem conjugar, e o "para" sai)
+					local src = c:gsub("#", "9191"):gsub("%[x%]", "zzitem")
+					-- onde o molde pede coisa ("procurando *"), "the" na frente faz a 1ª palavra ser
+					-- nome ("lf teleport darnassus" = "procurando teletransporte", não "teletransporta")
+					local w1 = c:match("^%S+")
+					local noun = not inf and not tm and NOUN_SLOT[slotPrev[ci] or ""] and not SLOT_FUNC[w1]
+						and not w1:find("^[%d#%[]")
+					local g = LG.GlossWords(inf and ("to " .. src) or noun and ("the " .. src) or src, "en")
+					if not g or g == "" then ok = false break end
+					if inf then g = g:gsub("^para ", ""):gsub("^a ", "") end
+					if noun then g = g:gsub("^[oa]s? ", "") end
+					tr = g:gsub("|cff9a9a9azzitem|r", "[x]"):gsub("zzitem", "[x]"):gsub("9191", "#")
+				end
+				parts[ci] = tr
+			end
+			if ok then
+				local ci = 0
+				return (tp.out:gsub("[%*~]", function() ci = ci + 1; return parts[ci] or "" end))
+			end
+		end
+	end
+	return nil
+end
+LG.TrKey = TrKey
+
+-- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
+function LG.Gloss(msg, lang)
+	if lang ~= "en" or not LD.TM_EN then return GlossWords(msg, lang) end
+	local segs = Segments(msg)
+	if #segs == 0 then return GlossWords(msg, lang) end
+	local outs, list, unknown = {}, {}, {}
+	local exact = true
+	for _, sg in ipairs(segs) do
+		local key, nums, items = TMKey(sg.text)
+		local tr = key ~= "" and TrKey(key) or nil
+		if tr then
+			if not TM[key] then exact = false end
+			tr = Fill(tr, nums, items)
+			list[#list + 1] = { sg.text, tr }
+		else
+			exact = false
+			-- (o palavra por palavra pula o que está entre colchetes: o item volta no lugar)
+			local its = {}
+			local src = sg.text:gsub("%[(.-)%]", function(x) its[#its + 1] = "[" .. x .. "]"; return " zzitem " end)
+			local g, l2, u2 = GlossWords(src, lang)
+			local ii = 0
+			tr = g:gsub("%?$", ""):gsub("|cff9a9a9azzitem|r", "zzitem"):gsub("zzitem", function() ii = ii + 1; return its[ii] or "" end)
+			for _, x in ipairs(l2 or {}) do if x[1] ~= "zzitem" then list[#list + 1] = x end end
+			for _, x in ipairs(u2 or {}) do if x ~= "zzitem" then unknown[#unknown + 1] = x end end
+		end
+		local sep = sg.sep:sub(1, 1)
+		if sep == ";" then sep = "," end
+		if tr ~= "" then outs[#outs + 1] = tr .. ((sep == "!" or sep == "?" or sep == "," or sep == ".") and sep or "") end
+	end
+	local sentence = table.concat(outs, " "):gsub("[,%.]$", "")
+	-- "em o" = "no", "de a" = "da" (os moldes juntam pedaços)
+	sentence = " " .. sentence .. " "
+	for _, c in ipairs(CONTR) do sentence = sentence:gsub(" " .. c[1] .. " ", " " .. c[2] .. " ") end
+	sentence = sentence:gsub("^ +", ""):gsub(" +$", "")
+	if msg:find("%?[ \t\r\n]*$") and not sentence:find("%?$") then sentence = sentence .. "?" end
+	-- 4º valor: true = tudo veio da memória (tradução feita à mão)
+	return sentence, list, unknown, exact
+end
+
+-- Detecção pela memória: frase que o placar de palavras não decide ("BUFF PLSSSS",
+-- "wts port") mas que a memória conhece inteira, pedaço por pedaço, é inglês.
+-- Não vale se tiver palavra do português ou do espanhol ("vendo portal ventobravo").
+local DetectWords = LG.Detect
+function LG.Detect(msg)
+	local lang = DetectWords(msg)
+	if lang or not LD.TM_EN or type(msg) ~= "string" or not Plain(msg) then return lang end
+	local words = Words(msg)
+	if #words < 2 then return nil end
+	for _, w in ipairs(words) do
+		if not (DICT.en[w] or MARK.en[w] or GLOSS_EN[w]) then
+			if MARK.pt[w] or MARK.es[w] or DICT.es[w] or (LG.IsPTWord and LG.IsPTWord(w)) then return nil end
+		end
+	end
+	LoadTM()
+	local segs = Segments(msg)
+	if #segs == 0 then return nil end
+	for _, sg in ipairs(segs) do
+		local key = TMKey(sg.text)
+		local hit = TM[key]
+		if not hit or hit == key then return nil end
+	end
+	return "en"
 end
 
 ------------------------------------------------------------------------
@@ -1150,11 +1526,11 @@ function LG.Tip(owner, link)
 	if not e then return false end
 	-- simples: a frase traduzida e, embaixo, de que língua (palavra que o
 	-- dicionário não conhece fica cinza na frase)
-	local sentence, unknown
+	local sentence, unknown, exact
 	if e.l == "pt" then
 		sentence = LG.Meaning(e.m, e.l)
 	else
-		sentence, _, unknown = LG.Gloss(e.m, e.l)
+		sentence, _, unknown, exact = LG.Gloss(e.m, e.l)
 		if unknown and not e.noted then
 			e.noted = true
 			pcall(LG.NoteUnknown, e.l, unknown)
@@ -1163,7 +1539,7 @@ function LG.Tip(owner, link)
 	sentence = sentence:gsub("^%l", string.upper)
 	LG.TipAtCursor(owner)
 	GameTooltip:SetText(sentence, 1, 1, 1, 1, true)
-	GameTooltip:AddLine(string.format(L.LG_TIP_FROM, L[NAMES[e.l]]), 0.5, 0.62, 0.8)
+	GameTooltip:AddLine(string.format(exact and L.LG_TIP_FROM2 or L.LG_TIP_FROM, L[NAMES[e.l]]), 0.5, 0.62, 0.8)
 	GameTooltip:Show()
 	return true
 end
@@ -1247,8 +1623,11 @@ local PTACC = { en = Parse(LD.PT_EN_ACC), es = Parse(LD.PT_ES_ACC) }
 for k, v in pairs(Parse(LD.PT_EN_FIX)) do PT1.en[k] = v end
 for k, v in pairs(Parse(LD.PT_EN2_FIX)) do PT2.en[k] = v end
 for k, v in pairs(Parse(LD.PT_ES2_FIX)) do PT2.es[k] = v end
+for k, v in pairs(Parse(LD.PT_EN_FIX2)) do PT1.en[k] = v end
+for k, v in pairs(Parse(LD.PT_EN2_FIX2)) do PT2.en[k] = v end
 -- começo de pergunta: "você quer?" = "do you want?"
 local PT2Q = Parse(LD.PT_EN2Q)
+for k, v in pairs(Parse(LD.PT_EN2Q2)) do PT2Q[k] = v end
 -- inglês: depois de "you/we/they/I" o verbo perde o -s ("you wants" -> "you want");
 -- no começo da frase (ordem: "compartilha as quests") também
 local EN_BASE = {}
@@ -1312,7 +1691,11 @@ local SUBJ_PT = { eu = 1, nos = 1, voce = 1, vc = 1, ce = 1, tu = 1, voces = 1, 
 local PRON_OUT = { i = 1, we = 1, you = 1, they = 1, he = 1, she = 1 }
 -- verbo inglês que pede "to" antes do próximo ("want to go")
 local TO_BEFORE = { want = 1, wants = 1, wanted = 1, need = 1, needs = 1, needed = 1, like = 1, likes = 1, liked = 1, try = 1,
-	tries = 1, tried = 1, going = 1, forgot = 1, started = 1, learned = 1, decided = 1, hope = 1, plan = 1, love = 1, hate = 1 }
+	tries = 1, tried = 1, going = 1, forgot = 1, started = 1, learned = 1, decided = 1, hope = 1, plan = 1, love = 1, hate = 1,
+	hard = 1, easy = 1 }
+-- "tem" no começo antes destas = "there's" ("tem um boss lá trás")
+local THERE_PT = { um = 1, uma = 1, uns = 1, umas = 1, algum = 1, alguma = 1, alguns = 1, algumas = 1, muito = 1, muita = 1,
+	muitos = 1, muitas = 1, mais = 1, boss = 1, mob = 1, mobs = 1, gente = 1, ninguem = 1, outro = 1, outra = 1, dois = 1, duas = 1 }
 local IR_A = { vamos = 1, voy = 1, vas = 1, va = 1, van = 1, vais = 1, iba = 1, ibas = 1, ibamos = 1 }
 -- adjetivos que em inglês vêm antes do nome
 local PT_ADJ = {}
@@ -1605,6 +1988,12 @@ function LG.Translate(text, lang)
 						end
 					end
 					if hit then
+						-- "precisam trocar a spec" = "need to change spec" (expressão que começa com infinitivo)
+						local k0 = Norm(tk.core)
+						if lang == "en" and (k0:find("..[aei]r$") or k0 == "ir" or k0 == "ser" or k0 == "ver" or k0 == "dar" or k0 == "ter")
+							and #out > 0 and TO_BEFORE[(out[#out]:match("(%a+)%W*$") or ""):lower()] and not hit:find("^to ") then
+							hit = "to " .. hit
+						end
 						local w = tk.lead .. hit .. toks[i + n - 1].trail
 						out[#out + 1], prev[#prev + 1] = w, w
 						known = known + n
@@ -1627,6 +2016,16 @@ function LG.Translate(text, lang)
 				if nk == "pode" then g = "you can"
 				elseif nk == "podem" then g = "you guys can"
 				elseif nk == "vai" and not nk1:find("[aei]r$") then g = "go" end
+			end
+			if lang == "en" and cStart[i] then
+				local nx1 = toks[i + 1]
+				local nk1 = nx1 and not nx1.link and Norm(nx1.core) or ""
+				-- "tá, segue então" = "ok, ..." (o "tá" sozinho é concordar)
+				if (nk == "ta" or nk == "taa") and (i == #toks or tk.trail:find("[,%.!]")) then g = "ok" end
+				-- "tem um boss lá trás" = "there's a boss"; "tem mana?" continua "do you have"
+				if nk == "tem" and THERE_PT[nk1] then g = qOf[i] and "is there" or "there's" end
+				-- "brincadeira" sozinha = "just kidding"
+				if nk == "brincadeira" and #toks == 1 then g = "just kidding" end
 			end
 			-- "invocar ele" = "summon him"; "convidar eu" = "invite me"
 			if lang == "en" and OBJ_EN[nk] and i > 1 then
@@ -1664,11 +2063,13 @@ function LG.Translate(text, lang)
 				g = g or Big("pt_" .. lang, nk)
 				g = g or PluralVerb(lang, nk)
 			end
-			-- pronome repetido: "nós somos" não vira "we we are"
+			-- pronome repetido: "nós somos" não vira "we we are"; "2 druidas precisam" não vira
+			-- "druids they need" (o sujeito já está antes)
 			if g and tk.core ~= "" then
 				local pv = toks[i - 1]
 				local pn = pv and not pv.link and Norm(pv.core) or nil
-				if pn and (SUBJ_PT[pn] or (pn == "gente" and i > 2)) then
+				local plural = pn and pv.trail == "" and #out > 0 and out[#out]:find("%as$") and not PT_DET_N[pn]
+				if pn and (SUBJ_PT[pn] or (pn == "gente" and i > 2) or (plural and g:find("^they "))) then
 					local first, rest = (g:match("^([^/]+)") or g):match("^([^ \t\r\n]+) (.+)$")
 					if first and PRON_OUT[first:lower()] then g = rest end
 				end
