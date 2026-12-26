@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.54
+
+- Fishing: when you put the pole away, the session summary now shows in a small card (fish, minutes, value, value per hour and what you caught) instead of the chat.
+- Fishing: the panel can be dragged to move it (out of combat).
+- Fishing: the catch counter shows from the first cast, and counting no longer depends on the spell name matching.
+
 ## 1.0.53
 
 - Fishing: the panel counts what you catch (and its value) and, when you put the pole away, prints a summary in chat with the total, time spent and value per hour.

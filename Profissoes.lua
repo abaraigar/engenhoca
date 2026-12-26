@@ -4069,6 +4069,19 @@ do
 		p:SetClampedToScreen(true)
 		UI.Box(p, C.line, { 0.035, 0.03, 0.025, 0.92 })
 		p:Hide()
+		-- arrasta por qualquer parte que não é botão (fora de combate: os botões
+		-- seguros dentro dele não deixam mover em luta)
+		p:SetMovable(true)
+		p:EnableMouse(true)
+		p:RegisterForDrag("LeftButton")
+		p:SetScript("OnDragStart", function(self) if not Locked() then self:StartMoving() end end)
+		p:SetScript("OnDragStop", function(self)
+			self:StopMovingOrSizing()
+			if self.SetUserPlaced then pcall(self.SetUserPlaced, self, false) end
+			local x, y = self:GetCenter()
+			local ux, uy = UIParent:GetCenter()
+			if x and ux then O().fishPos = { x = math.floor(x - ux + 0.5), y = math.floor(y - uy + 0.5) } end
+		end)
 		p.title = UI.Label(p, L.FISH_TITLE, "GameFontNormal", C.gold)
 		p.title:SetPoint("TOPLEFT", 10, -8)
 		p.skill = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
@@ -4331,17 +4344,148 @@ do
 		local st = type(d.fishSess) == "table" and d.fishSess[CharKey()]
 		if type(st) ~= "table" or not st.start then return end
 		if (st.n or 0) > 0 then
-			local value, mins, secs = FI.Totals(st)
-			local msg = string.format(L.FISH_DONE, st.n, mins, FI.Money(value))
-			if secs >= 5 * 60 then msg = msg .. string.format(L.FISH_DONE_H, FI.Money(value * 3600 / secs)) end
-			-- o que mais veio
-			local top, topN = nil, 0
-			for id, n in pairs(st.items or {}) do if n > topN then top, topN = tonumber(id), n end end
-			if top then msg = msg .. string.format(L.FISH_DONE_TOP, PR.ItemName(top), topN) end
-			NS.Print(msg)
+			-- (quiet: uma pescaria velha fechada ao começar outra; o cartão cobriria
+			-- o painel aberto, então só uma linha no chat)
+			local ok = not quiet and pcall(FI.ShowSummary, st)
+			if not ok then
+				-- (o cartão falhou: pelo menos o resumo no chat)
+				local value, mins = FI.Totals(st)
+				NS.Print(string.format(L.FISH_DONE, st.n, mins, FI.Money(value)))
+			end
 		end
 		d.fishSess[CharKey()] = nil
 	end
+
+	-- o cartão do fim da pescaria: no lugar do painel, some sozinho em 1 min
+	-- (parado com o mouse em cima, espera)
+	local sum
+	local SUM_ROWS, SUM_LIFE = 6, 60
+	local function SummaryFrame()
+		if sum then return sum end
+		sum = CreateFrame("Frame", "EngenhocaFishSummary", UIParent)
+		sum:SetSize(W, 120)
+		sum:SetFrameStrata("MEDIUM")
+		sum:SetClampedToScreen(true)
+		UI.Box(sum, C.line, { 0.035, 0.03, 0.025, 0.95 })
+		sum:Hide()
+		sum:SetMovable(true)
+		sum:EnableMouse(true)
+		sum:RegisterForDrag("LeftButton")
+		sum:SetScript("OnDragStart", function(self) self:StartMoving() end)
+		sum:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+		sum.title = UI.Label(sum, L.FISH_SUM_T, "GameFontNormal", C.gold)
+		sum.title:SetPoint("TOPLEFT", 10, -8)
+		local close = UI.CloseButton(sum, 16)
+		close:SetPoint("TOPRIGHT", -8, -7)
+		close:SetScript("OnClick", function() sum:Hide() end)
+		-- os três números: peixes · minutos · valor
+		sum.stat = {}
+		local cols = { { 10, 70 }, { 80, 70 }, { 150, W - 160 } }
+		for i, c in ipairs(cols) do
+			local v = UI.Label(sum, "", "GameFontHighlightLarge", C.text)
+			v:SetPoint("TOPLEFT", c[1], -32)
+			v:SetWidth(c[2])
+			v:SetJustifyH("CENTER")
+			v:SetWordWrap(false)
+			local k = UI.Label(sum, "", "GameFontHighlightSmall", C.muted)
+			k:SetPoint("TOP", v, "BOTTOM", 0, -3)
+			sum.stat[i] = { v = v, k = k }
+		end
+		sum.hour = UI.Label(sum, "", "GameFontHighlightSmall", C.on)
+		sum.hour:SetPoint("TOPLEFT", 10, -76)
+		sum.hour:SetPoint("RIGHT", sum, "RIGHT", -10, 0)
+		sum.hour:SetJustifyH("CENTER")
+		sum.rows = {}
+		for i = 1, SUM_ROWS do
+			local r = CreateFrame("Frame", nil, sum)
+			r:SetSize(W - 20, 20)
+			r.icon = r:CreateTexture(nil, "ARTWORK")
+			r.icon:SetSize(18, 18)
+			r.icon:SetPoint("LEFT", 0, 0)
+			r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			r.qty = UI.Label(r, "", "GameFontHighlightSmall", C.muted)
+			r.qty:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+			r.qty:SetJustifyH("RIGHT")
+			r.name = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+			r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+			r.name:SetPoint("RIGHT", r.qty, "LEFT", -8, 0)
+			r.name:SetJustifyH("LEFT")
+			r.name:SetWordWrap(false)
+			sum.rows[i] = r
+		end
+		sum.more = UI.Label(sum, "", "GameFontHighlightSmall", C.muted)
+		sum.foot = UI.Label(sum, "", "GameFontHighlightSmall", C.muted)
+		sum.foot:SetJustifyH("LEFT")
+		sum:SetScript("OnUpdate", function(self, el)
+			if self:IsMouseOver() then self.left = SUM_LIFE; self:SetAlpha(1) return end
+			self.left = (self.left or SUM_LIFE) - el
+			if self.left <= 0 then self:Hide()
+			elseif self.left < 3 then self:SetAlpha(self.left / 3) end
+		end)
+		return sum
+	end
+
+	function FI.ShowSummary(st)
+		local f = SummaryFrame()
+		local value, mins, secs, ah = FI.Totals(st)
+		f.stat[1].v:SetText(tostring(st.n or 0)); f.stat[1].k:SetText(L.FISH_SUM_N)
+		f.stat[2].v:SetText(tostring(mins)); f.stat[2].k:SetText(L.FISH_SUM_MIN)
+		f.stat[3].v:SetText(FI.Money(value)); f.stat[3].k:SetText(L.FISH_SUM_VAL)
+		local y = 76
+		if secs >= 5 * 60 then
+			f.hour:SetText(string.format(L.FISH_SUM_H, FI.Money(value * 3600 / secs)))
+			f.hour:Show()
+			y = y + 18
+		else
+			f.hour:Hide()
+		end
+		y = y + 4
+		-- o que veio, do que mais vale para o que menos vale
+		local list = {}
+		for id, n in pairs(st.items or {}) do
+			id = tonumber(id)
+			if id then list[#list + 1] = { id = id, n = n, v = (UnitValue(id)) * n } end
+		end
+		table.sort(list, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
+		for i, r in ipairs(f.rows) do
+			local e = list[i]
+			if e then
+				r:ClearAllPoints(); r:SetPoint("TOPLEFT", 10, -y)
+				r.icon:SetTexture(PR.ItemIcon(e.id))
+				r.name:SetText(PR.ItemName(e.id))
+				r.qty:SetText(e.v > 0 and ("x" .. e.n .. "   " .. FI.Money(e.v)) or ("x" .. e.n))
+				r:Show()
+				y = y + 22
+			else
+				r:Hide()
+			end
+		end
+		if #list > SUM_ROWS then
+			f.more:ClearAllPoints(); f.more:SetPoint("TOPLEFT", 34, -y)
+			f.more:SetText(string.format(L.FISH_SUM_MORE, #list - SUM_ROWS))
+			f.more:Show()
+			y = y + 16
+		else
+			f.more:Hide()
+		end
+		f.foot:ClearAllPoints(); f.foot:SetPoint("TOPLEFT", 10, -(y + 4)); f.foot:SetPoint("RIGHT", f, "RIGHT", -10, 0)
+		f.foot:SetText(ah and L.FISH_SUM_AH or L.FISH_SUM_VEND)
+		f:SetHeight(y + 4 + 22)
+		-- no lugar do painel da pesca (o mesmo topo)
+		f:ClearAllPoints()
+		local px, top = nil, p and p:GetTop()
+		if top then px = p:GetCenter() end
+		if px and top then
+			f:SetPoint("TOP", UIParent, "BOTTOMLEFT", px, top)
+		else
+			local x, py = Pos()
+			f:SetPoint("CENTER", UIParent, "CENTER", x, py)
+		end
+		f.left = SUM_LIFE
+		f:SetAlpha(1)
+		f:Show()
+	end
+	function FI.HideSummary() if sum then sum:Hide() end end
 	-- o saque que acabou de abrir é da pesca? anota cada item
 	local lootDone = false
 	local function CountLoot()
@@ -4351,7 +4495,8 @@ do
 			local ok, v = pcall(IsFishingLoot)
 			fishing = ok and v == true
 		end
-		if not fishing and FI.reelAt and GetTime() - FI.reelAt < 3 then fishing = true end
+		-- (sem essa função no jogo: o saque veio com a boia na água ou logo depois de puxar)
+		if not fishing and (FI.chan or (FI.reelAt and GetTime() - FI.reelAt < 3)) then fishing = true end
 		if not fishing then return end
 		lootDone = true
 		local st = FI.Session(true)
@@ -4423,11 +4568,16 @@ do
 		SpaceText()
 		y = y + 20
 		-- peixes desta pescaria: quantos, quanto valem, há quanto tempo
+		-- (aparece já no primeiro lançamento, mesmo com zero)
 		local ss = FI.Session(false)
-		if ss and (ss.n or 0) > 0 then
+		if ss then
 			p.catch:ClearAllPoints(); p.catch:SetPoint("TOPLEFT", 10, -y); p.catch:SetPoint("RIGHT", p, "RIGHT", -10, 0)
 			local value, mins = FI.Totals(ss)
-			p.catch:SetText(string.format(L.FISH_CATCH, ss.n, FI.Money(value), mins))
+			if (ss.n or 0) > 0 then
+				p.catch:SetText(string.format(L.FISH_CATCH, ss.n, FI.Money(value), mins))
+			else
+				p.catch:SetText(string.format(L.FISH_CATCH0, mins))
+			end
 			p.catch:Show()
 			y = y + 18
 		else
@@ -4463,6 +4613,7 @@ do
 			FI.spell = name
 			if name then FI.cast:SetAttribute("spell", name) end
 			if not p:IsShown() then
+				FI.HideSummary()
 				FI.buyCache = (O().fishLure ~= false and not FI.BestOwned()) and FI.BestToBuy() or nil
 				p:Show()
 			end
@@ -4549,17 +4700,27 @@ do
 			return
 		end
 		if event == "UNIT_SPELLCAST_CHANNEL_START" then
-			if IsFishCast(a1, a3) then
+			local fish = IsFishCast(a1, a3)
+			-- (para contar: qualquer canalização sua com a vara na mão é pescar, mesmo
+			-- se o nome do feitiço no Forever não bater com o da profissão)
+			if a1 == "player" and (fish or FI.HasPole()) then
+				FI.chan = true
 				FI.Session(true).last = time()
+				if not fish then FI.Paint() end
+			end
+			if fish then
 				channel = true
 				Mute()
 				if O().fishSpace ~= false then SetBind("reel") end
 				FI.Paint()
 			end
 		elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+			if FI.chan then
+				FI.chan = false
+				FI.reelAt = GetTime()
+			end
 			if channel then
 				channel = false
-				FI.reelAt = GetTime()
 				if O().fishSpace ~= false and not moving then SetBind("cast") end
 				FI.Paint()
 			end
