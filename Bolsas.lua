@@ -1371,8 +1371,11 @@ end
 function CloseBankNow()
 	local fn = (C_Bank and C_Bank.CloseBankFrame) or rawget(_G, "CloseBankFrame")
 	if fn then pcall(fn) end
-	local bf = BankFrameOf()
-	if bf and bf:IsShown() and HideUIPanel then pcall(HideUIPanel, bf) end
+	-- (só pede ao jogo para fechar: ele mesmo esconde a janela do banco. Antes a
+	-- Engenhoca também chamava HideUIPanel nela, e isso manchava o gerenciador de
+	-- janelas do jogo: na próxima vez que o banco abria, ele gravava o "tipo de
+	-- banco" manchado, e daí em diante usar item da bolsa que lança magia era
+	-- bloqueado ("Engenhoca tentou executar uma ação..."), visto no taint.log)
 end
 
 local function HideBankWin()

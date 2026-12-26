@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.55
+
+- Bags: fixed "Engenhoca tried to perform an action blocked..." when using an item from the bags after having closed the bank through the Engenhoca bank window.
+
 ## 1.0.54
 
 - Fishing: when you put the pole away, the session summary now shows in a small card (fish, minutes, value, value per hour and what you caught) instead of the chat.
