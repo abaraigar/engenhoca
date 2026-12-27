@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.60
+
+- Bags, "Store materials" at the bank: your own class reagents (the shaman Ankh, mage runes, priest candles...) now stay in your bags.
+
 ## 1.0.59
 
 - Upgrades here (the dungeon window): changing your specialization (or the role button) inside the dungeon now redoes the list for the new role, and it opens if the new role has upgrades there.

@@ -1429,6 +1429,12 @@ local function MaxStack(id)
 end
 
 function BG.IsMaterial(e)
+	-- reagente da SUA classe (Ankh do xamã, runas do mago, velas do sacerdote...): fica na bolsa
+	local AH = NS.Leilao
+	if AH and AH.ClassReagent then
+		local ok, mine = pcall(AH.ClassReagent, e.info.itemID)
+		if ok and mine then return false end
+	end
 	if REAGENT_BAG and e.bag == REAGENT_BAG then return true end
 	local cid = Instant(e.info.itemID)
 	return cid == 7 or cid == 5
