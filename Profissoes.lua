@@ -61,6 +61,13 @@ local function CharTable(key)
 	return d[key][ck]
 end
 
+-- o número do NPC com quem você está falando
+function PR.NpcId()
+	local g = UnitGUID and UnitGUID("npc")
+	if not Plain(g) or type(g) ~= "string" then return nil end
+	return tonumber((select(6, strsplit("-", g))))
+end
+
 -- as profissões com rota, na ordem da aba
 PR.LINES = { 171, 164, 333, 202, 165, 197, 185, 129 }
 local ICONS = {
@@ -517,6 +524,58 @@ function PR.SpecialSpot(r)
 	return { id = s.id, map = s.map, x = s.x, y = s.y, name = name }
 end
 
+-- Instrutor de Mestre que recusou ("não dou aula para bebês", sem lista): a
+-- Engenhoca anota a sua perícia de quando ele recusou (por personagem) e só manda
+-- voltar no próximo degrau: 200, depois 225, 250... Abriu a lista: a anotação some.
+local function RefusedGate(r)
+	local ct = PD.train[r.s]
+	if not (ct and ct[4]) then return nil end
+	local ref = CharTable("refused")
+	if next(ref) == nil then return nil end
+	local ids = PR.TrainerIds(r.line, r)
+	if not ids then return nil end
+	-- (vale o instrutor do seu lado que atende mais cedo; um que nunca recusou: sem degrau)
+	local QDB = Mod("QuestieDB")
+	local best
+	for _, id in ipairs(ids) do
+		local friendly = true
+		if QDB and QDB.QueryNPCSingle and QDB.IsFriendlyToPlayer then
+			local okF, fac = pcall(QDB.QueryNPCSingle, id, "friendlyToFaction")
+			if okF then
+				local okI, v = pcall(QDB.IsFriendlyToPlayer, fac)
+				friendly = not okI or v and true or false
+			end
+		end
+		if friendly then
+			local v = ref[id]
+			if type(v) ~= "number" then return nil end
+			local g = 200
+			while g <= v do g = g + 25 end
+			if not best or g < best then best = g end
+		end
+	end
+	return best
+end
+
+-- o instrutor recusou: anota a perícia da profissão que ele ensina
+function PR.NoteRefusal(id)
+	if type(id) ~= "number" then return false end
+	for line, info in pairs(PR.Mine()) do
+		for _, r in ipairs(Recipes(line)) do
+			local ids = PD.train[r.s] and PD.train[r.s][4] and PR.TrainerIds(line, r)
+			if ids then
+				for _, t in ipairs(ids) do
+					if t == id then
+						CharTable("refused")[id] = info.rank
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- nível para aprender (0 = já sabe), e se é estimado
 local function LearnLevel(r)
 	if Known(r.s) then return 0, false end
@@ -525,7 +584,11 @@ local function LearnLevel(r)
 	local td = TrainerData(r.line)
 	if td and type(td[r.s]) == "table" then return td[r.s][1] or 1, false end
 	local ct = PD.train[r.s]
-	if ct and r.itemLearn == 0 then return math.max(1, ct[1]), false end
+	if ct and r.itemLearn == 0 then
+		local lv, gate = math.max(1, ct[1]), RefusedGate(r)
+		if gate and gate > lv then return gate, true end
+		return lv, false
+	end
 	if r.itemLearn > 0 then return r.itemLearn, false end
 	-- (instrutor sem anotação: um pouco antes do amarelo)
 	return math.max(1, r.y - 5), true
@@ -3832,7 +3895,7 @@ do
 	for _, e in ipairs({ "PLAYER_LOGIN", "SKILL_LINES_CHANGED", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE",
 		"TRADE_SKILL_CLOSE", "NEW_RECIPE_LEARNED", "LEARNED_SPELL_IN_TAB", "BAG_UPDATE_DELAYED", "TRAINER_SHOW",
 		"TRAINER_UPDATE", "TRAINER_CLOSED", "MERCHANT_SHOW", "MERCHANT_CLOSED", "CHAT_MSG_SKILL", "AUCTION_HOUSE_SHOW",
-		"GET_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_CLOSED" }) do
+		"GET_ITEM_INFO_RECEIVED", "AUCTION_HOUSE_CLOSED", "GOSSIP_SHOW" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	local soon = false
@@ -3855,7 +3918,21 @@ do
 			return
 		end
 		if event == "TRAINER_SHOW" then
+			-- (abriu a lista: se ele tinha recusado antes, agora aceita)
+			local id = PR.NpcId()
+			local ref = id and CharTable("refused")
+			if ref and ref[id] then ref[id] = nil; Soon(true) end
 			if not readingTrainer then pcall(PR.OnTrainer) end
+			return
+		end
+		-- instrutor que só fala e não mostra nada (não atende com a sua perícia)
+		if event == "GOSSIP_SHOW" then
+			local G = C_GossipInfo
+			local okO, opts = pcall(function() return G and G.GetOptions and G.GetOptions() end)
+			if okO and type(opts) == "table" and #opts == 0 then
+				local okR, hit = pcall(PR.NoteRefusal, PR.NpcId())
+				if okR and hit then Soon(true) end
+			end
 			return
 		end
 		if event == "TRAINER_UPDATE" then

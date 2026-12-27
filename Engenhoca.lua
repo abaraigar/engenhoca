@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.58"
+	or "1.0.59"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -3733,46 +3733,49 @@ NS.AddPage({
 		reset:SetPoint("LEFT", far, "RIGHT", 10, 0)
 		reset:SetScript("OnClick", ResetCamera)
 		CameraPreview(cam)
-
-		-- Ficha do personagem: o nível de cada item equipado
-		local sheet = CardAt(body, L.SHEET, -386, 78)
-		UI.Check(sheet, L.SHEET_ILVL, function() return db.frames.itemLevels ~= false end, function(v)
-			db.frames.itemLevels = v and true or false
-			if NS.Frames and NS.Frames.UpdateItemLevels then NS.Frames.UpdateItemLevels() end
-			NS.Refresh()
-		end, L.SHEET_ILVL_DESC):SetPoint("TOPLEFT", 14, -36)
-		-- exemplo: três itens com o número na cor da qualidade
-		local p = UI.Preview(sheet)
-		local items = {
-			{ "Interface\\Icons\\INV_Helmet_03", "52", { 0.64, 0.21, 0.93 } },
-			{ "Interface\\Icons\\INV_Chest_Chain_05", "48", { 0, 0.44, 0.87 } },
-			{ "Interface\\Icons\\INV_Sword_04", "45", { 0.12, 1, 0 } },
-		}
-		local nums = {}
-		for i, it in ipairs(items) do
-			local b = CreateFrame("Frame", nil, p)
-			b:SetSize(30, 30)
-			b:SetPoint("LEFT", p, "LEFT", 26 + (i - 1) * 50, -4)
-			Box(b, C.line, { 0, 0, 0, 1 })
-			local t = b:CreateTexture(nil, "ARTWORK")
-			t:SetPoint("TOPLEFT", 1, -1)
-			t:SetPoint("BOTTOMRIGHT", -1, 1)
-			t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-			t:SetTexture(it[1])
-			local n = b:CreateFontString(nil, "OVERLAY")
-			n:SetFont(STANDARD_TEXT_FONT or PERF_FONT, 11, "OUTLINE")
-			n:SetPoint("BOTTOMRIGHT", -1, 2)
-			n:SetText(it[2])
-			n:SetTextColor(it[3][1], it[3][2], it[3][3])
-			nums[#nums + 1] = n
-		end
-		UI.track[#UI.track + 1] = {
-			Update = function()
-				for _, n in ipairs(nums) do n:SetShown(db.frames.itemLevels ~= false) end
-			end,
-		}
 	end,
 })
+
+-- Cartão "Ficha do personagem" (nível dos itens): a página Melhorias usa
+function NS.SheetCard(body, y)
+	-- Ficha do personagem: o nível de cada item equipado (mora na página Melhorias)
+	local sheet = CardAt(body, L.SHEET, y, 78)
+	UI.Check(sheet, L.SHEET_ILVL, function() return db.frames.itemLevels ~= false end, function(v)
+		db.frames.itemLevels = v and true or false
+		if NS.Frames and NS.Frames.UpdateItemLevels then NS.Frames.UpdateItemLevels() end
+		NS.Refresh()
+	end, L.SHEET_ILVL_DESC):SetPoint("TOPLEFT", 14, -36)
+	-- exemplo: três itens com o número na cor da qualidade
+	local p = UI.Preview(sheet)
+	local items = {
+		{ "Interface\\Icons\\INV_Helmet_03", "52", { 0.64, 0.21, 0.93 } },
+		{ "Interface\\Icons\\INV_Chest_Chain_05", "48", { 0, 0.44, 0.87 } },
+		{ "Interface\\Icons\\INV_Sword_04", "45", { 0.12, 1, 0 } },
+	}
+	local nums = {}
+	for i, it in ipairs(items) do
+		local b = CreateFrame("Frame", nil, p)
+		b:SetSize(30, 30)
+		b:SetPoint("LEFT", p, "LEFT", 26 + (i - 1) * 50, -4)
+		Box(b, C.line, { 0, 0, 0, 1 })
+		local t = b:CreateTexture(nil, "ARTWORK")
+		t:SetPoint("TOPLEFT", 1, -1)
+		t:SetPoint("BOTTOMRIGHT", -1, 1)
+		t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		t:SetTexture(it[1])
+		local n = b:CreateFontString(nil, "OVERLAY")
+		n:SetFont(STANDARD_TEXT_FONT or PERF_FONT, 11, "OUTLINE")
+		n:SetPoint("BOTTOMRIGHT", -1, 2)
+		n:SetText(it[2])
+		n:SetTextColor(it[3][1], it[3][2], it[3][3])
+		nums[#nums + 1] = n
+	end
+	UI.track[#UI.track + 1] = {
+		Update = function()
+			for _, n in ipairs(nums) do n:SetShown(db.frames.itemLevels ~= false) end
+		end,
+	}
+end
 
 ------------------------------------------------------------------------
 -- Botão de sair do voo: com barra de posturas (auras do paladino, formas

@@ -5121,6 +5121,7 @@ local function CreatePanel()
 		offset = 0
 		badgeDirty = true
 		M.Paint()
+		if M.DungeonWinSoon then M.DungeonWinSoon(0.1) end
 	end)
 	role:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -6020,10 +6021,13 @@ do
 			pcall(M.AttachAH)
 			return
 		end
-		if event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED" then
+		if event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED"
+			or event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
 			treeCache = nil
 			dirty = true
 			badgeDirty = true
+			-- trocou de especialização dentro da masmorra: a janelinha refaz a conta com a função nova
+			if M.DungeonWinSoon then M.DungeonWinSoon() end
 			return
 		end
 		-- (M.Warm sai na hora se já aqueceu)
@@ -6962,6 +6966,8 @@ NS.AddPage({
 		local pv = UPPreview(card)
 		local open = UI.PreviewButton(pv, L.UP_OPEN, function() M.Toggle(true) end)
 		open:SetShown(rawget(_G, "CharacterFrame") ~= nil)
+		-- nível dos itens na ficha (antes ficava em Tela e Chat > Personagem)
+		if NS.SheetCard then NS.SheetCard(body, -566) end
 	end,
 })
 
@@ -7247,6 +7253,17 @@ do
 	end
 	function M.DungeonWinHide()
 		if W then W:Hide() end
+	end
+	-- refaz a janelinha daqui a pouco (a troca de especialização chega em vários eventos seguidos,
+	-- e os talentos novos só ficam prontos depois): uma conta só, no fim
+	local soon = 0
+	function M.DungeonWinSoon(delay)
+		soon = soon + 1
+		local my = soon
+		if not (C_Timer and C_Timer.After) then pcall(M.DungeonWin, true) return end
+		C_Timer.After(delay or 1.5, function()
+			if my == soon then pcall(M.DungeonWin, true) end
+		end)
 	end
 	-- ao entrar (ou mudar de zona): abre se for masmorra e tiver melhoria
 	function M.DungeonWin(quiet)

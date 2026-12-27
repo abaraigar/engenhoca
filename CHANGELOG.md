@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.59
+
+- Upgrades here (the dungeon window): changing your specialization (or the role button) inside the dungeon now redoes the list for the new role, and it opens if the new role has upgrades there.
+- Settings: the "Show item levels" option (character sheet) moved to Items & Gold > Upgrades, close to the bag item-level option; the page that kept only the outline and camera is now called "Character" in the menu.
+- Professions: a master trainer that turns you away ("not here to teach babies", no list) is noted, and the route stops sending you there: it plans other recipes and only sends you back at the next step (200, then 225). Once he opens his list, the note goes away.
+
 ## 1.0.58
 
 - Comic frame style: new "Your name" option (Hide / On the frame), like the Orbs one. It now shows your level next to your name, just like the target.
