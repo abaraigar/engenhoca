@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.58
+
+- Comic frame style: new "Your name" option (Hide / On the frame), like the Orbs one. It now shows your level next to your name, just like the target.
+
 ## 1.0.57
 
 - Chat translation from English rewritten: about 1,800 real chat phrases are now translated by hand into natural Brazilian Portuguese ("BUFF PLSSS" = "buff, por favor", "LF healer for SFK" = "procurando healer para SFK"); new sentences use sentence patterns ("can someone...", "where is...", "WTS/WTB/LF...") before falling back to word by word, and items in brackets stay in the translation. The tooltip says "tradução aproximada" only when part of it was word by word.

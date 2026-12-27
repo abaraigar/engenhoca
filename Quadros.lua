@@ -40,6 +40,7 @@ NS.DEFAULTS.uf = {
 	auraTopMe = "buff", -- o que fica em cima da sua esfera ("buff" | "debuff"); o outro vai para a esquerda
 	auraTopTg = "buff", -- idem no alvo (e no foco); o outro vai para a direita
 	nameMe = false,  -- seu nome e nível em cima da sua esfera (como o do alvo); só nas esferas
+	namePulse = true, -- seu nome e nível no seu quadro do Gibi (na borda de cima)
 	aggro = "flash", -- um monstro veio em você: a borda da sua peça fica vermelha. "flash" (pisca e apaga) |
 	                 -- "keep" (pisca e fica fraquinha enquanto ele estiver em você) | "off"
 }
@@ -1653,7 +1654,8 @@ local BAR_W = PW - (PORT - 10) - 24
 
 local function ComicFont(fs, file, size, flags)
 	local ok = fs:SetFont(file, size, flags or "THICKOUTLINE")
-	if ok == false then fs:SetFont(FONT, size, "OUTLINE") end
+	-- (se a fonte do gibi não carregar, a letra do jogo: senão o texto some sem aviso)
+	if ok == false or not fs:GetFont() then fs:SetFont(FONT, size, "OUTLINE") end
 end
 -- contorno de tinta: "px" linhas pretas, de dentro para fora
 local function Ink(f, px, col)
@@ -1871,7 +1873,7 @@ local function BuildPulse()
 		tintHp = function() me.hp.bar:SetStatusBarColor(GREEN_HP[1], GREEN_HP[2], GREEN_HP[3]) end,
 		pow = me.pw.bar, powText = me.powText,
 		tintPow = function(r, g, b) me.pw.bar:SetStatusBarColor(r, g, b) end,
-		name = me.name, port = me.port, ring = me.ring, low = me.lowG, lowAG = me.lowAG,
+		name = me.name, nameP = true, port = me.port, ring = me.ring, low = me.lowG, lowAG = me.lowAG,
 		comboF = cr, combos = dots, pips = true,
 	}
 	S.pieces.me = me
@@ -2256,6 +2258,11 @@ local function UpdateInfo(unit)
 					w.name:SetPoint("BOTTOM", w.nameOpt.piece, "TOP", 0, y)
 					PaintName(w.name, "player")
 				end
+			elseif w.nameP then
+				-- Gibi: o seu nível e nome no quadro (opcional), como no alvo
+				local on = D().namePulse ~= false
+				w.name:SetShown(on)
+				if on then PaintName(w.name, "player") end
 			elseif unit == "player" then SafeText(w.name, (NS.FullName and NS.FullName("player")) or UnitName("player") or "") else PaintName(w.name, unit) end
 		end
 		if w.ring then
@@ -3415,6 +3422,7 @@ function UF.BuildCard(body)
 	local rASz = ChipRow(L.UF_AUSIZE, "auraSize", { { 80, "80%" }, { 100, "100%" }, { 125, "125%" }, { 150, "150%" } }, L.UF_AUSIZE_TT)
 	local rTopMe = ChipRow(L.UF_TOPME, "auraTopMe", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPME_TT)
 	local rName = ChipRow(L.UF_NAMEME, "nameMe", { { false, L.UF_NM_OFF }, { true, L.UF_NM_ON } }, L.UF_NAMEME_TT)
+	local rNameP = ChipRow(L.UF_NAMEME, "namePulse", { { false, L.UF_NM_OFF }, { true, L.UF_NM_FRAME } }, L.UF_NAMEP_TT)
 	local rTopTg = ChipRow(L.UF_TOPTG, "auraTopTg", { { "buff", L.UF_TOP_BUFF }, { "debuff", L.UF_TOP_DEBUFF } }, L.UF_TOPTG_TT)
 	local rHole = ChipRow(L.UF_HOLES, "holes", { { "hide", L.UF_HO_HIDE }, { "keep", L.UF_HO_KEEP }, { "auras", L.UF_HO_AURAS } }, L.UF_HOLES_TT)
 	-- última linha: mover / voltar
@@ -3492,12 +3500,17 @@ function UF.BuildCard(body)
 			local cm = CastMode()
 			rCast.Paint((cm == "ring" and not orb) and "bar" or cm)
 			if not game then y = y - 28 end
-			-- seu nome em cima da esfera: só nos estilos de esfera (no Gibi o nome já fica no quadro)
+			-- seu nome e nível: em cima da esfera (esferas) ou no quadro (Gibi)
+			local pulse = want == "pulse"
 			rName:SetShown(orb)
 			rName:ClearAllPoints()
 			rName:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rName.Paint(D().nameMe == true)
-			if orb then y = y - 28 end
+			rNameP:SetShown(pulse)
+			rNameP:ClearAllPoints()
+			rNameP:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
+			rNameP.Paint(D().namePulse ~= false)
+			if orb or pulse then y = y - 28 end
 			rAur:ClearAllPoints()
 			rAur:SetPoint("TOPLEFT", ctl, "TOPLEFT", 14, y)
 			rAur.Paint(MyAuras() and "frame" or "game")
