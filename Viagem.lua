@@ -1554,6 +1554,7 @@ local ride -- barco/zepelim andando com você (início e lugar)
 local flight -- voo em andamento: { t = decolou, from, to (ids dos pontos) }
 local pendingTaxi -- ponto escolhido no mapa de voo (antes de decolar)
 local spfGoal, spfTitle -- ponto que o Shortest Path está guiando (estrada)
+local spfMiss -- (quando o guia dele sumiu: espera um pouco antes de apagar a seta)
 local arrow  -- seta na tela (criada na primeira viagem)
 local frame = CreateFrame("Frame")
 local lineFrame
@@ -2232,11 +2233,22 @@ function T.PlaceArrow()
 	arrow:SetPoint("TOP", UIParent, "CENTER", x, y + ArrowHalf())
 end
 
+-- "de frente"? entra com menos de 0,22 e só sai com mais de 0,32 (cerca de 13 a 18 graus)
+local function Ahead(self, a)
+	if self.ahead then self.ahead = a < 0.32 else self.ahead = a < 0.22 end
+	return self.ahead
+end
+
+-- posição ou guia sumiu por um instante (borda de zona, dentro de prédio, o Shortest
+-- Path recalculando): a seta fica como estava por até 1,5 s em vez de apagar e voltar
+local GRACE = 1.5
+
 local function CreateArrow()
 	if arrow then return arrow end
 	arrow = CreateFrame("Button", "EngenhocaTravelArrow", UIParent)
 	arrow:SetSize(220, 104)
-	arrow:SetFrameStrata("HIGH")
+	-- (camada da tela, não das janelas: bolsa, banco e mapa ficam por cima, inteiros)
+	arrow:SetFrameStrata("LOW")
 	arrow:SetClampedToScreen(true)
 	arrow:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	-- solta: arrastar move (o mesmo lugar da seta de missão)
@@ -2315,8 +2327,9 @@ local function CreateArrow()
 				local col, row = k % ARROW3D_COLS, math.floor(k / ARROW3D_COLS)
 				self.tex:SetTexCoord(col / ARROW3D_COLS, (col + 1) / ARROW3D_COLS, row / ARROW3D_COLS, (row + 1) / ARROW3D_COLS)
 			end
-			-- verde de frente, amarelo de lado, vermelho de costas
-			if a < 0.25 then
+			-- verde de frente, amarelo de lado, vermelho de costas (com folga: andando
+			-- quase reto para lá, a cor não fica trocando de verde para amarelo)
+			if Ahead(self, a) then
 				self.tex:SetVertexColor(0.45, 1, 0.35)
 			else
 				local t = math.min(1, (a - 0.25) / (math.pi - 0.25))
@@ -2324,7 +2337,7 @@ local function CreateArrow()
 			end
 		else
 			self.tex:SetRotation(rel)
-			if a < 0.25 then
+			if Ahead(self, a) then
 				self.tex:SetVertexColor(0.55, 1, 0.45) -- reto para la
 			else
 				self.tex:SetVertexColor(1, 1, 1)
@@ -2339,6 +2352,7 @@ end
 local function UpdateArrow(pc, px, py)
 	if not route then return end
 	local a = CreateArrow()
+	if pc then a.seen = Now() elseif a:IsShown() and a.me and a.seen and Now() - a.seen < GRACE then return end
 	local leg = route.legs[route.i]
 	local g = route.goal
 	a.me = pc and { c = pc, x = px, y = py } or nil
@@ -2487,11 +2501,14 @@ function T.FollowSPF(pc, px, py)
 	end
 	if not g then
 		if spfGoal then
-			spfGoal, spfTitle = nil, nil
+			spfMiss = spfMiss or Now()
+			if Now() - spfMiss < GRACE then return end
+			spfGoal, spfTitle, spfMiss = nil, nil, nil
 			if arrow then arrow:Hide() end
 		end
 		return
 	end
+	spfMiss = nil
 	SPFHideArrow(api)
 	local pt = g.point
 	local c, wx, wy = WorldOf(pt.map, pt.x, pt.y)
@@ -2500,6 +2517,7 @@ function T.FollowSPF(pc, px, py)
 		a:Hide()
 		return
 	end
+	if pc then a.seen = Now() elseif a:IsShown() and a.me and a.seen and Now() - a.seen < GRACE then return end
 	spfGoal = { c = c, x = wx, y = wy }
 	a.me = pc and { c = pc, x = px, y = py } or nil
 	-- passo atual e destino, como o Shortest Path escreve

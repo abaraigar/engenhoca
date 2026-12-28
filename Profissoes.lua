@@ -524,38 +524,141 @@ function PR.SpecialSpot(r)
 	return { id = s.id, map = s.map, x = s.x, y = s.y, name = name }
 end
 
--- Instrutor de Mestre que recusou ("não dou aula para bebês", sem lista): a
--- Engenhoca anota a sua perícia de quando ele recusou (por personagem) e só manda
--- voltar no próximo degrau: 200, depois 225, 250... Abriu a lista: a anotação some.
-local function RefusedGate(r)
+-- Instrutores de MESTRE (os que ensinam o grau Artesão): só atendem com perícia
+-- 200 (e nível 35); antes disso só falam ("não dou aula para bebês"), sem lista.
+-- Confirmado no jogo com o Drakk (Couraria); guias do WoW Forever (method.gg,
+-- chaosboost.com): Artesão pede 200. Ferraria: Brikk (Vila Booty Bay); Engenharia:
+-- Buzzek (Tanaris); Alquimia: Rogvar (Pântano das Mágoas), Kylanna (Feralas);
+-- Encantamento: Annora (Uldaman); Alfaiataria: Daryl Stack (Contraforte), Timothy
+-- Worthington (Pântano Vadeoso); Couraria: Drakk (Ninho da Águia), Hahrana (Feralas).
+PR.TRAINER_MIN = {
+	[2836] = 200, [8736] = 200, [1386] = 200, [7948] = 200, [11073] = 200,
+	[2399] = 200, [11052] = 200, [11097] = 200, [11098] = 200,
+}
+-- Instrutores de ESPECIALIZAÇÃO: só atendem quem escolheu aquela especialização
+-- (o feitiço que ela dá). Ferraria: Armeiro (armaduras) e Armífice (armas);
+-- Engenharia: Gnômica e Goblin; Couraria: Dracônica, Elemental e Tribal.
+-- (nomes e títulos: wowhead.com/classic)
+PR.SPEC_SPELL = {
+	[5164] = 9788, [7230] = 9788, [11177] = 9788,                 -- Armeiro
+	[7231] = 9787, [7232] = 9787, [11146] = 9787, [11178] = 9787, -- Armífice
+	[7406] = 20219, [7944] = 20219,                               -- Engenharia Gnômica
+	[8126] = 20222, [8738] = 20222,                               -- Engenharia Goblin
+	[7866] = 10656, [7867] = 10656,                               -- Dracônica
+	[7868] = 10658, [7869] = 10658,                               -- Elemental
+	[7870] = 10660, [7871] = 10660,                               -- Tribal
+}
+
+local friendCache = {}
+local function FriendlyNpc(id)
+	if friendCache[id] ~= nil then return friendCache[id] end
+	local QDB = Mod("QuestieDB")
+	local friendly = true
+	if QDB and QDB.QueryNPCSingle and QDB.IsFriendlyToPlayer then
+		local okF, fac = pcall(QDB.QueryNPCSingle, id, "friendlyToFaction")
+		if okF then
+			local okI, v = pcall(QDB.IsFriendlyToPlayer, fac)
+			friendly = not okI or v and true or false
+		end
+		friendCache[id] = friendly
+	end
+	return friendly
+end
+
+-- sua perícia numa profissão (lida no máximo uma vez por segundo)
+local mineAt, mineNow = -10, nil
+local function RankNow(line)
+	local now = GetTime and GetTime() or 0
+	if not mineNow or now - mineAt > 1 then mineNow, mineAt = PR.Mine(), now end
+	local m = mineNow[line]
+	return m and m.rank or 0
+end
+
+-- a partir de que perícia este instrutor atende: o mínimo fixo acima e, se ele já
+-- recusou (anotado), o próximo degrau depois da perícia de quando recusou
+-- (200, 225, 250...). Devolve o nível e se veio de uma recusa (estimado).
+local function NpcGate(id, ref)
+	local g, fromRef = PR.TRAINER_MIN[id] or 0, false
+	local v = ref[id]
+	if type(v) == "number" then
+		local s2 = 200
+		while s2 <= v do s2 = s2 + 25 end
+		if s2 > g then g, fromRef = s2, true end
+	end
+	return g, fromRef
+end
+
+-- a partir de que perícia algum instrutor do seu lado ensina esta receita
+local function TrainerGate(r)
 	local ct = PD.train[r.s]
 	if not (ct and ct[4]) then return nil end
-	local ref = CharTable("refused")
-	if next(ref) == nil then return nil end
 	local ids = PR.TrainerIds(r.line, r)
 	if not ids then return nil end
-	-- (vale o instrutor do seu lado que atende mais cedo; um que nunca recusou: sem degrau)
-	local QDB = Mod("QuestieDB")
-	local best
+	local ref = CharTable("refused")
+	local best, bestRef
 	for _, id in ipairs(ids) do
-		local friendly = true
-		if QDB and QDB.QueryNPCSingle and QDB.IsFriendlyToPlayer then
-			local okF, fac = pcall(QDB.QueryNPCSingle, id, "friendlyToFaction")
-			if okF then
-				local okI, v = pcall(QDB.IsFriendlyToPlayer, fac)
-				friendly = not okI or v and true or false
-			end
-		end
-		if friendly then
-			local v = ref[id]
-			if type(v) ~= "number" then return nil end
-			local g = 200
-			while g <= v do g = g + 25 end
-			if not best or g < best then best = g end
+		if FriendlyNpc(id) then
+			local g, fromRef = NpcGate(id, ref)
+			if not best or g < best then best, bestRef = g, fromRef end
 		end
 	end
-	return best
+	if best and best > 0 then return best, bestRef end
+	return nil
 end
+
+local function HasSpell(id)
+	if IsPlayerSpell then
+		local ok, v = pcall(IsPlayerSpell, id)
+		if ok and v then return true end
+	end
+	if IsSpellKnown then
+		local ok, v = pcall(IsSpellKnown, id)
+		if ok and v then return true end
+	end
+	return false
+end
+
+-- dos instrutores da lista, os do seu lado que já atendem você (se nenhum atende
+-- ainda, a lista toda): para a seta não levar a quem vai recusar
+function PR.OpenIds(ids, line)
+	if not ids then return nil end
+	local sk = RankNow(line)
+	local ref = CharTable("refused")
+	local out
+	for _, id in ipairs(ids) do
+		local spec = PR.SPEC_SPELL[id]
+		if FriendlyNpc(id) and NpcGate(id, ref) <= sk and not (spec and not HasSpell(spec)) then
+			out = out or {}
+			out[#out + 1] = id
+		end
+	end
+	return out or ids
+end
+
+-- receita que só o instrutor de especialização ensina: só entra na rota se você
+-- tem aquela especialização (ou já sabe outra receita só dele)
+local specCache = {}
+local function SpecOK(r)
+	if Known(r.s) or (r.itemLearn or 0) > 0 then return true end
+	local ct = PD.train[r.s]
+	if not (ct and ct[4]) then return true end
+	local ids = PR.TrainerIds(r.line, r)
+	if not (ids and ids[1] and PR.SPEC_SPELL[ids[1]]) then return true end
+	if specCache[ct[4]] ~= nil then return specCache[ct[4]] end
+	local ok = false
+	for _, id in ipairs(ids) do
+		if HasSpell(PR.SPEC_SPELL[id]) then ok = true break end
+	end
+	if not ok then
+		for _, o in ipairs(Recipes(r.line)) do
+			local t = PD.train[o.s]
+			if t and t[4] == ct[4] and Known(o.s) then ok = true break end
+		end
+	end
+	specCache[ct[4]] = ok
+	return ok
+end
+PR.SpecOK = SpecOK
 
 -- o instrutor recusou: anota a perícia da profissão que ele ensina
 function PR.NoteRefusal(id)
@@ -585,8 +688,9 @@ local function LearnLevel(r)
 	if td and type(td[r.s]) == "table" then return td[r.s][1] or 1, false end
 	local ct = PD.train[r.s]
 	if ct and r.itemLearn == 0 then
-		local lv, gate = math.max(1, ct[1]), RefusedGate(r)
-		if gate and gate > lv then return gate, true end
+		local lv = math.max(1, ct[1])
+		local gate, est = TrainerGate(r)
+		if gate and gate > lv then return gate, est end
 		return lv, false
 	end
 	if r.itemLearn > 0 then return r.itemLearn, false end
@@ -747,7 +851,7 @@ local function PlanOnce(line, from, to)
 	local excl = ExcludeSet(line)
 	local cands = {}
 	for _, r in ipairs(Recipes(line)) do
-		if r.g > from and r.flags % 2 == 0 and not excl[r.s] and ClassOK(r) then
+		if r.g > from and r.flags % 2 == 0 and not excl[r.s] and ClassOK(r) and SpecOK(r) then
 			local lv, est = LearnLevel(r)
 			if lv < to then
 				local how, item, lcost = HowToGet(r)
@@ -909,6 +1013,7 @@ function PR.Invalidate()
 	PR.version = (PR.version or 0) + 1
 	wipe(planCache)
 	wipe(srcCache)
+	wipe(specCache)
 end
 
 -- a linha atual da rota para um nível: o passo, e quantos crafts faltam nele
@@ -997,8 +1102,13 @@ function PR.TrainerIds(line, r, cap)
 	local txt = set and PD.trainerSets and PD.trainerSets[set]
 	if not txt then return nil end
 	if not idsCache[set] then
-		local ids = {}
-		for id in txt:gmatch("%d+") do ids[#ids + 1] = tonumber(id) end
+		local ids, spec = {}, {}
+		for id in txt:gmatch("%d+") do
+			id = tonumber(id)
+			if PR.SPEC_SPELL[id] then spec[#spec + 1] = id else ids[#ids + 1] = id end
+		end
+		-- (instrutor de especialização só se a receita for só dele)
+		if #ids == 0 then ids = spec end
 		idsCache[set] = ids
 	end
 	return idsCache[set]
@@ -1014,7 +1124,7 @@ function PR.GoTrainer(line, r, cap)
 	if sp and T and T.Go then
 		return T:Go({ map = sp.map, x = sp.x, y = sp.y, label = string.format(L.PROF_TRAINER_OF, PR.Name(line)) .. ": " .. sp.name })
 	end
-	local ids = PR.TrainerIds(line, r, cap)
+	local ids = PR.OpenIds(PR.TrainerIds(line, r, cap), line)
 	if ids and #ids > 0 and F and F.GoIds then
 		local label = string.format(L.PROF_TRAINER_OF, PR.Name(line))
 		if F.NearestOf and F.NearestOf(ids) then return F.GoIds(ids, label) end
@@ -1027,7 +1137,7 @@ function PR.GoTrainer(line, r, cap)
 	local kind
 	for _, k in ipairs(F.KINDS) do if k.prof then kind = k end end
 	if not kind then return false end
-	return GoIds(F.Ids(kind, line), string.format(L.PROF_TRAINER_OF, PR.Name(line)))
+	return GoIds(PR.OpenIds(F.Ids(kind, line), line), string.format(L.PROF_TRAINER_OF, PR.Name(line)))
 end
 function PR.GoVendor(item)
 	local s = PR.Sources(item)
@@ -1833,7 +1943,7 @@ local function LearnText(st)
 	local cost = (st.lcost or 0) > 0 and (" · " .. Money(st.lcost)) or ""
 	local sp = PR.SpecialSpot(st.r)
 	if sp then return string.format(L.PROF_LEARN_TRAINER_AT, sp.name, ZName(sp.map), lv) .. cost, "trainer" end
-	local ids = PR.TrainerIds(st.r.line, st.r)
+	local ids = PR.OpenIds(PR.TrainerIds(st.r.line, st.r), st.r.line)
 	local spot = ids and PR.TrainerSpot(ids)
 	if spot then
 		return string.format(L.PROF_LEARN_TRAINER_AT, spot.name, ZName(spot.map), lv) .. cost, "trainer"
@@ -2029,7 +2139,7 @@ local function LayoutView(v)
 			r:SetScript("OnClick", function() PR.GoTrainer(line, nil, g.cap) end)
 			Tip(r, function(tt)
 				tt:AddLine(string.format(L.PROF_GATE, L[g.key], g.cap), 1, 0.82, 0)
-				local gids = PR.TrainerIds(line, nil, g.cap)
+				local gids = PR.OpenIds(PR.TrainerIds(line, nil, g.cap), line)
 				local gs = gids and PR.TrainerSpot(gids)
 				if gs then tt:AddLine(string.format(L.PROF_GATE_WHO, gs.name, ZName(gs.map)), 0.45, 0.85, 0.45, true) end
 				tt:AddLine(string.format(L.PROF_GATE_TT, g.need, g.lvl), 1, 1, 1, true)
@@ -2346,6 +2456,7 @@ local function RouteWindow()
 	local win = CreateFrame("Frame", "EngenhocaProfRoute", UIParent)
 	win:SetSize(ROUTE_W, ROUTE_H)
 	win:SetFrameStrata("HIGH")
+	win:SetToplevel(true)
 	win:SetClampedToScreen(true)
 	win:SetMovable(true)
 	win:EnableMouse(true)
@@ -2721,7 +2832,9 @@ local function BuildMini()
 	if mini then return mini end
 	mini = CreateFrame("Frame", "EngenhocaProfGuide", UIParent)
 	mini:SetSize(MINI_W, 200)
-	mini:SetFrameStrata("HIGH")
+	-- (mesma camada da janela da profissão, que ele acompanha: a bolsa e o banco
+	-- ficam por cima dele inteiros, sem misturar os pedaços)
+	mini:SetFrameStrata("MEDIUM")
 	UI.Box(mini, C.line, { 0.05, 0.045, 0.04, 0.96 })
 	mini:Hide()
 	-- cabeçalho: Engenhoca · profissão ..... 175 / 225  x
@@ -3045,6 +3158,7 @@ function PR.UpdateMini()
 		return
 	end
 	BuildMini()
+	pcall(mini.SetFrameLevel, mini, (pf:GetFrameLevel() or 1) + 20)
 	mini:ClearAllPoints()
 	-- à direita, depois das abinhas da janela da profissão; com o Mastercraft
 	-- ligado (o guia dele fica ali), embaixo

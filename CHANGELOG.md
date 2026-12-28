@@ -1,5 +1,14 @@
 # Engenhoca
 
+## 1.0.61
+
+- Chat translation, English to Portuguese: better grammar in the word-by-word fallback. "I'm not / already / still" now read "não sou / já estou / ainda estou", "so confused" reads "muito confuso", "have to" reads "tenho que", past verbs agree with who did it ("eles vieram", "eu morri e corri de volta", "vocês foram"), "-ing" without "are" ("we coming back" = "estamos vindo"), "i've seen" = "já vi", "sair da instância", and "see you" is only a goodbye at the start. New words: ping, coffer, summons, smoke break, lead, how many and more; Spanish: regalos, sastrería, defensas, buzones.
+- Chat translation, what you write: the name Engenhoca and the names of your group and guild are never translated, and common expressions now read naturally ("mexendo no addon", "vai no finder e vai fazendo", "final de semana", "acabou a bateria do fone", "temos que se equipar"...).
+- Profession routes (all professions): master trainers (the ones that teach Artisan: Brikk, Buzzek, Rogvar, Kylanna, Annora, Daryl Stack, Timothy Worthington, Drakk, Hahrana) are only suggested from skill 200, when they start training you; specialization trainers (Armorsmith, Weaponsmith, Gnomish, Goblin, Dragonscale, Elemental, Tribal) are only suggested if you have that specialization, and their own recipes only enter the route for those who have it. The "Take me to the trainer" arrow now picks a trainer that will train you.
+- Travel arrow: fixed two causes of blinking. Walking almost straight at the target no longer flips its color between green and yellow, and when the game loses your position for a moment (zone borders, indoors) or Shortest Path is recalculating, the arrow stays as it was for up to 1.5 s instead of vanishing and coming back.
+- Windows no longer mix their pieces when they overlap: the profession guide (next to the profession window) now sits under the bags and bank, the travel arrow sits under every window, and clicking the bags, bank or full route window brings it to the front.
+- Bank: fixed "Engenhoca tried to call a protected function" when buying a bank slot with the Buy button or depositing an item with right-click. The Buy button now uses the button the game provides for addons, and closing the bags or the bank through Engenhoca no longer leaves the game's bank state tainted for the next visit.
+
 ## 1.0.60
 
 - Bags, "Store materials" at the bank: your own class reagents (the shaman Ankh, mage runes, priest candles...) now stay in your bags.

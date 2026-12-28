@@ -888,6 +888,8 @@ local function Build(p)
 	local win = CreateFrame("Frame", p.frame, UIParent)
 	p.win = win
 	win:SetFrameStrata("HIGH")
+	-- (clicou: vem para a frente das outras janelas da mesma camada)
+	win:SetToplevel(true)
 	win:SetClampedToScreen(true)
 	win:SetMovable(true)
 	win:EnableMouse(true)
@@ -914,6 +916,24 @@ local function Build(p)
 	close:SetScript("OnClick", function()
 		if p.kind == "bank" then BG.CloseBank() else BG.Hide() end
 	end)
+	-- banco: o X aperta o X da janela do banco do jogo (fora da tela), e é o jogo que
+	-- fecha o banco. Fechar pelo addon manchava a próxima abertura do banco
+	local gameClose = p.kind == "bank" and rawget(_G, "BankFrame") and BankFrame.CloseButton
+	if gameClose and not Locked() then
+		local sc = CreateFrame("Button", "EngenhocaBankCloseSecure", close, "SecureActionButtonTemplate")
+		sc:SetAllPoints(close)
+		sc:SetFrameLevel(close:GetFrameLevel() + 3)
+		sc:RegisterForClicks("AnyUp", "AnyDown")
+		sc:SetAttribute("type", "click")
+		sc:SetAttribute("clickbutton", gameClose)
+		-- (o banco do jogo já estava fechado: só some com a nossa)
+		sc:SetScript("PostClick", function(_, _, down)
+			if down or bankOpen then return end
+			if PK.win and PK.win:IsShown() then syncing = true; PK.win:Hide(); syncing = false end
+		end)
+		sc:SetScript("OnEnter", function() if close.LockHighlight then close:LockHighlight() end end)
+		sc:SetScript("OnLeave", function() if close.UnlockHighlight then close:UnlockHighlight() end end)
+	end
 	-- ordenar (a vassoura do "organizar" do jogo): clique = próxima ordem, direito = anterior
 	local so = CreateFrame("Button", nil, win)
 	so:SetSize(18, 18)
@@ -1063,11 +1083,33 @@ local function Build(p)
 		local buy = UI.Button(fly, 124, 22, L.BANK_BUY, "primary")
 		if prev then buy:SetPoint("LEFT", prev, "RIGHT", 8, 0) else buy:SetPoint("LEFT", fly, "LEFT", 8, 0) end
 		buy:SetScript("OnClick", BuyBankSlot)
-		-- banco por abas: a compra só vale vinda da interface da Blizzard. Um botão seguro
-		-- por cima aperta o botão de compra do próprio jogo (a janela do banco dele está
-		-- aberta, fora da tela): a confirmação com o preço é a do jogo. Sem esse botão,
-		-- a janela do banco do jogo volta para a tela para comprar por ela
+		-- banco por abas: a compra só vale vinda da interface da Blizzard. O jogo tem um
+		-- modelo de botão feito para addons (BankPanelPurchaseButtonScriptTemplate): ele
+		-- abre a confirmação com o preço usando o tipo de banco que a gente grava nele
+		-- (atributo), e não o "tipo de banco ativo" da janela do jogo, que podia estar
+		-- manchado e fazia a compra ser bloqueada ("Engenhoca tentou executar uma ação...")
+		local okScript, scr = false, nil
 		if CharBank() then
+			okScript, scr = pcall(CreateFrame, "Button", "EngenhocaBankBuyScript", buy, "BankPanelPurchaseButtonScriptTemplate")
+		end
+		if okScript and scr and scr.GetBankTypeForTabPurchase then
+			scr:SetAllPoints(buy)
+			scr:SetFrameLevel(buy:GetFrameLevel() + 3)
+			scr:RegisterForClicks("LeftButtonUp")
+			scr:SetAttribute("overrideBankType", CharBank())
+			scr:SetScript("OnEnter", function()
+				if buy.LockHighlight then buy:LockHighlight() end
+				local fn = buy:GetScript("OnEnter")
+				if fn then fn(buy) end
+			end)
+			scr:SetScript("OnLeave", function()
+				if buy.UnlockHighlight then buy:UnlockHighlight() end
+				GameTooltip:Hide()
+			end)
+			buy.secure = scr
+		elseif CharBank() then
+			-- (cliente sem esse modelo: um botão seguro aperta o botão de compra do jogo;
+			-- sem ele, a janela do banco do jogo volta para a tela para comprar por ela)
 			local sec = CreateFrame("Button", "EngenhocaBankBuySecure", buy, "SecureActionButtonTemplate")
 			sec:SetAllPoints(buy)
 			sec:SetFrameLevel(buy:GetFrameLevel() + 3)
@@ -1154,11 +1196,9 @@ local function Build(p)
 		if win.fly then win.fly:Hide() end
 		if syncing then return end
 		-- fechou pela nossa janela (X, Esc): fecha a do jogo também
-		if p.kind == "bank" then
-			if bankOpen then CloseBankNow() end
-		elseif GameOpen() and CloseAllBags then
-			pcall(CloseAllBags)
-		end
+		-- (banco: o X aperta o X do próprio banco do jogo e o Esc fecha a janela dele;
+		-- pedir ao jogo daqui, pelo addon, manchava a próxima abertura do banco)
+		if p.kind ~= "bank" and GameOpen() then BG.CloseGameBags() end
 	end)
 	return win
 end
@@ -1239,6 +1279,19 @@ local function SyncSoon()
 end
 BG.SyncSoon = SyncSoon
 
+-- fecha as SUAS bolsas do jogo, bolsa por bolsa (como o B do jogo faz). Não usa
+-- CloseAllBags: chamado pelo addon, ele grava "quem abriu as bolsas" manchado, o
+-- banco do jogo lê isso ao abrir, e daí comprar espaço ou guardar item com clique
+-- direito era bloqueado ("Engenhoca tentou executar uma ação...")
+function BG.CloseGameBags()
+	if CloseBackpack then pcall(CloseBackpack) end
+	if CloseBag then
+		for _, b in ipairs(BAGS) do
+			if b ~= 0 then pcall(CloseBag, b) end
+		end
+	end
+end
+
 -- abrir/fechar pela Engenhoca = pedir ao jogo (assim os dois ficam iguais)
 function BG.Show()
 	if not BG.Active() then return end
@@ -1247,7 +1300,7 @@ function BG.Show()
 	if not (PB.win and PB.win:IsShown()) then Build(PB):Show() end -- (sem a bolsa do jogo: abre direto)
 end
 function BG.Hide()
-	if GameOpen() and CloseAllBags then pcall(CloseAllBags) end
+	if GameOpen() then BG.CloseGameBags() end
 	local win = PB.win
 	if win and win:IsShown() then syncing = true; win:Hide(); syncing = false end
 end

@@ -527,6 +527,9 @@ local function SubjectOf(words, i)
 	while j >= 1 and SKIP_ADV[words[j]] do j = j - 1 end
 	local w = words[j]
 	local idx = w and (PERS[w] or (SUBJ3[w] and 1 or nil))
+	-- "the dogs can see" = "os cachorros podem ver"
+	if not idx and w and #w > 3 and w:sub(-1) == "s" and not w:find("ss$") and ({ the = 1, my = 1, your = 1, these = 1,
+		those = 1, all = 1, our = 1, their = 1 })[words[j - 1] or ""] then idx = 4 end
 	if w == "guys" and (words[j - 1] == "u" or words[j - 1] == "you") then idx, j = 4, j - 1 end
 	if idx then
 		local a = words[j - 1]
@@ -619,7 +622,24 @@ local CONTR = { { "em o", "no" }, { "em a", "na" }, { "em os", "nos" }, { "em as
 	{ "em seu", "no seu" }, { "em sua", "na sua" }, { "em seus", "nos seus" }, { "em suas", "nas suas" },
 	{ "em meu", "no meu" }, { "em minha", "na minha" }, { "em nosso", "no nosso" }, { "em nossa", "na nossa" },
 	{ "a o", "ao" }, { "a os", "aos" }, { "a a", "à" }, { "a as", "às" },
+	{ "de esses", "desses" }, { "de essas", "dessas" }, { "em esses", "nesses" }, { "em essas", "nessas" },
+	{ "de estes", "destes" }, { "de estas", "destas" },
 	{ "de um", "de um" }, { "de algo", "de algo" } }
+-- acertos finais (valem também para o que sai da memória e dos moldes):
+-- "sair a instância" = "sair da instância"; "dentro a" = "dentro da"; "vou ir" = "vou";
+-- "pode ver você" = "pode te ver". Recebe e devolve com espaço nas pontas.
+function LG.Tidy(s)
+	for _, v in ipairs({ "sair", "saindo", "saí", "dentro", "fora", "perto", "longe" }) do
+		s = s:gsub(" " .. v .. " (o) ", " " .. v .. " d%1 "):gsub(" " .. v .. " (a) ", " " .. v .. " d%1 ")
+			:gsub(" " .. v .. " (os) ", " " .. v .. " d%1 "):gsub(" " .. v .. " (as) ", " " .. v .. " d%1 ")
+	end
+	-- "você sai a masmorra" = "sai da"; mas "quando sai o buff" fica
+	s = s:gsub(" (%S+) (sai[ua]?) (os?) ", function(p, v, a) if p == "quando" or p == "que" then return nil end return " " .. p .. " " .. v .. " d" .. a .. " " end)
+	s = s:gsub(" (%S+) (sai[ua]?) (as?) ", function(p, v, a) if p == "quando" or p == "que" then return nil end return " " .. p .. " " .. v .. " d" .. a .. " " end)
+	s = s:gsub(" vou ir ", " vou "):gsub(" vai ir ", " vai "):gsub(" vamos ir ", " vamos "):gsub(" vão ir ", " vão ")
+	s = s:gsub(" ver você ", " te ver "):gsub(" ver vocês ", " ver vocês ")
+	return s
+end
 local function Polish(s)
 	s = " " .. s .. " "
 	for _ = 1, 2 do
@@ -632,6 +652,7 @@ local function Polish(s)
 	end
 	s = s:gsub(" eu estou ", " estou "):gsub(" acho que não eu ", " acho que não ")
 	s = s:gsub(" de de ", " de "):gsub(" em em ", " em "):gsub(" para para ", " para ")
+	s = LG.Tidy(s)
 	s = s:gsub(" fazer um pouco de dano ", " dar um pouco de dano "):gsub(" fazer dano ", " dar dano ")
 	s = s:gsub(" fazendo dano ", " dando dano "):gsub(" fez dano ", " deu dano ")
 	return (s:gsub("^ +", ""):gsub(" +$", ""))
@@ -681,6 +702,7 @@ local function ContextSense(words, i, g)
 	local entry = POS_SENSE[w]
 	if not entry then return g end
 	local prev, nx = words[i - 1], words[i + 1]
+	if #words == 1 and entry.n and entry.v then return entry.n end
 	-- "turn left" / "go right" / "on the left"
 	if (w == "left" or w == "right") and (prev == "turn" or prev == "go" or prev == "the" or prev == "to" or prev == "on") then
 		return entry.n or g
@@ -729,6 +751,31 @@ local function ContextSenseES(words, i, g)
 	return g
 end
 
+-- passado irregular do inglês -> infinitivo em português (conjuga pela pessoa: "they came" = "eles vieram")
+local PAST_INF = { came = "vir", went = "ir", ran = "correr", died = "morrer", saw = "ver", gave = "dar", took = "pegar",
+	found = "achar", said = "dizer", made = "fazer", brought = "trazer", bought = "comprar", sold = "vender", forgot = "esquecer",
+	fell = "cair", won = "ganhar", knew = "saber", thought = "achar", heard = "ouvir", felt = "sentir", sent = "mandar",
+	ate = "comer", drank = "beber", left = "sair", got = "pegar", had = "ter", killed = "matar", pulled = "puxar" }
+-- particípio depois de "have": "i've seen" = "já vi"
+local PP_INF = { seen = "ver", been = "estar", done = "fazer", gone = "ir", got = "pegar", gotten = "pegar", had = "ter",
+	made = "fazer", taken = "pegar", given = "dar", beaten = "vencer", beat = "vencer", killed = "matar", finished = "terminar",
+	completed = "completar", heard = "ouvir", found = "achar", run = "fazer", ran = "fazer", played = "jogar", tried = "tentar",
+	used = "usar", met = "conhecer", lost = "perder", won = "ganhar", died = "morrer", read = "ler", forgot = "esquecer" }
+local HAVE_PP = { ive = 2, ["i've"] = 2, weve = 3, ["we've"] = 3, youve = 1, ["you've"] = 1, theyve = 4, ["they've"] = 4,
+	have = 0, has = 1 }
+-- "im"/"was" + not/advérbio: o advérbio vai antes ("i'm already" = "já estou", "i'm not" = "não estou")
+local BE_SWAP = { im = 1, ["i'm"] = 1, was = 1, were = 1, its = 1, ["it's"] = 1, ["we're"] = 1, ["they're"] = 1,
+	["you're"] = 1, youre = 1, ["he's"] = 1, ["she's"] = 1, theyre = 1, hes = 1, shes = 1 }
+local BE_ADV = { ["not"] = 1, already = 1, still = 1, also = 1, never = 1, always = 1, really = 1, just = 1 }
+-- "so/too/very" + isto = "muito" ("im so confused" = "estou muito confuso")
+local MUCH_ADJ = { happy = 1, sad = 1, glad = 1, sorry = 1, hard = 1, nice = 1, weird = 1, dumb = 1, sick = 1, hot = 1, cold = 1,
+	angry = 1, mad = 1, sure = 1, scary = 1, cute = 1, lame = 1, boring = 1, fun = 1, much = 1, many = 1, tanky = 1, squishy = 1,
+	confused = 1, scared = 1, excited = 1, bored = 1, tired = 1, lost = 1, close = 1, lucky = 1 }
+-- função/classe depois de "im": "sou" ("im healer" = "sou healer"); o resto, "estou"
+local ROLE = { healer = 1, tank = 1, dps = 1, mage = 1, priest = 1, warrior = 1, rogue = 1, hunter = 1, druid = 1, shaman = 1,
+	paladin = 1, pally = 1, warlock = 1, lock = 1, new = 1, leader = 1, lead = 1, main = 1, alt = 1, resto = 1, holy = 1,
+	feral = 1, prot = 1, ret = 1, arms = 1, fury = 1, combat = 1, horde = 1, alliance = 1, from = 1, brazilian = 1, noob = 1 }
+
 -- devolve: a frase montada, a lista { palavra, sentido }, e as desconhecidas
 local function GlossWords(msg, lang)
 	local words = Words(msg)
@@ -769,9 +816,28 @@ local function GlossWords(msg, lang)
 				if fix then words[k] = fix end
 			end
 		end
+		-- "ill go" = "i'll go" (antes de verbo); "id be" = "i'd be"
+		for k, w in ipairs(words) do
+			local nx = words[k + 1]
+			if (w == "ill" or w == "id") and nx and (k == 1 or AtStart(words, k)) then
+				local f = First(Lookup("en", nx) or "")
+				if IsVerb(f) or nx == "be" then words[k] = (w == "ill") and "i'll" or "i'd" end
+			end
+		end
+		-- "i'm not" / "was already": advérbio antes do verbo
+		local k = 1
+		while k < #words do
+			if BE_SWAP[words[k]] and BE_ADV[words[k + 1]] then
+				words[k], words[k + 1] = words[k + 1], words[k]
+				k = k + 2
+			else
+				k = k + 1
+			end
+		end
 	end
 	local parts, list, unknown = {}, {}, {}
 	local srcs, verbs = {}, {}
+	local lastSi
 	local i = 1
 	while i <= #words do
 		local w = words[i]
@@ -779,7 +845,9 @@ local function GlossWords(msg, lang)
 		for n = 4, 2, -1 do
 			if i + n - 1 <= #words then
 				local key = table.concat(words, " ", i, i + n - 1)
-				if MULTI[lang][key] then hit, used = MULTI[lang][key], n break end
+				if MULTI[lang][key] and not (lang == "en" and key:find("^see you") and not AtStart(words, i)) then
+					hit, used = MULTI[lang][key], n break
+				end
 			end
 		end
 		if hit then
@@ -804,6 +872,25 @@ local function GlossWords(msg, lang)
 			-- "want to see" = "quer ver"; "forgot to get" = "esqueci de pegar"
 			if words[i - 1] == "forgot" or words[i - 1] == "forget" then parts[#parts + 1] = "de" end
 			i = i + 1
+		elseif lang == "en" and (w == "have" or w == "has" or w == "had" or w == "gotta") and words[i + 1] == "to" and words[i + 2]
+			and IsVerb(First(Lookup("en", words[i + 2]) or "")) then
+			-- "I have to leave" = "tenho que sair"; "had to" = "tive que"
+			local si = (SubjectOf(words, i)) or ((i == 1 or AtStart(words, i)) and 2) or 1
+			parts[#parts + 1] = ((w == "had") and PastPT("ter", si) or ConjPT("ter", si)) .. " que"
+			list[#list + 1] = { w .. " to", parts[#parts] }
+			i = i + 2
+		elseif lang == "en" and HAVE_PP[w] and words[i + 1] and (PP_INF[words[i + 1]]
+			or (words[i + 1]:sub(-2) == "ed" and IsVerb(First(Lookup("en", words[i + 1]:sub(1, -3)) or Lookup("en", words[i + 1]:sub(1, -2)) or ""))))
+			and not (w == "have" and not SubjectOf(words, i)) and not (w == "has" and i == 1) then
+			-- "i've seen that drop" = "já vi esse drop"; "we have finished" = "já terminamos"
+			local p = words[i + 1]
+			local si = HAVE_PP[w] ~= 0 and HAVE_PP[w] or (SubjectOf(words, i)) or 1
+			if w == "has" then si = 1 end
+			local inf = PP_INF[p] or First(Lookup("en", p:sub(1, -3)) or Lookup("en", p:sub(1, -2)) or "")
+			parts[#parts + 1] = "já " .. PastPT(inf, si)
+			verbs[#parts] = true
+			list[#list + 1] = { w .. " " .. p, parts[#parts] }
+			i = i + 2
 		elseif lang == "en" and tonumber(w) and words[i + 1] == "more" then
 			parts[#parts + 1] = "mais " .. w
 			i = i + 2
@@ -817,16 +904,38 @@ local function GlossWords(msg, lang)
 			local nx = words[i + 1]
 			-- passado do inglês na pessoa certa ("i bought" = "eu comprei", "we arrived" = "nós chegamos")
 			local prevW = words[i - 1]
+			local beBefore = prevW and (BE_PREV[prevW] or (ADJ_MOD[prevW] and BE_PREV[words[i - 2] or ""]))
 			if lang == "en" and prevW and BE_PREV[prevW] and ADJ_BE[w] then
 				g = ADJ_BE[w] -- "im lost" = "estou perdido"
 				if prevW == "guys" and g:find("o$") then g = "estão " .. g .. "s" end
+			elseif lang == "en" and beBefore and w:sub(-2) == "ed" and #w > 4 and not GLOSS_EN[w] then
+				-- "i was not prepared" = "não estava preparado" (particípio vira adjetivo)
+				local f = First(Lookup("en", w:sub(1, -3)) or Lookup("en", w:sub(1, -2)) or "")
+				local stem, v = f:match("^([^ ]-)([aei])r$")
+				if stem then g = stem .. (v == "a" and "ado" or "ido") end
+			elseif lang == "en" and (w == "im" or w == "i'm") then
+				-- "im healer" = "sou healer"; "im at the door" = "estou na porta"
+				local n = i + 1
+				while words[n] and (SKIP_ADV[words[n]] or ADJ_MOD[words[n]]) do n = n + 1 end
+				local x = words[n]
+				g = (x and (ROLE[x] or x == "a" or x == "an" or tonumber(x))) and "sou" or "estou"
+			elseif lang == "en" and PAST_INF[w] and not (w == "left" and not SubjectOf(words, i)) then
+				local si, past = SubjectOf(words, i)
+				if not si and prevW == "and" and lastSi then si = lastSi end
+				if si then lastSi = si end
+				g, pastVerb = PastPT(PAST_INF[w], si or 1), true
+			elseif lang == "en" and w:sub(-3) == "ing" and #w > 4 and prevW and (PERS[prevW] or (prevW == "guys" and PERS[words[i - 2] or ""]))
+				and ESTAR[prevW] and not (words[i - 2] and (BE_PREV[words[i - 2]] or MODAL[words[i - 2]])) then
+				-- "we coming back" = "estamos voltando"; "you going?" = "você está indo?"
+				local gg = Lookup("en", w)
+				if gg and First(gg):find("ndo$") then g = ESTAR[prevW] .. " " .. First(gg) end
 			elseif lang == "en" and MODAL_CONJ[w] then
 				local si = SubjectOf(words, i)
 				if si then g = MODAL_CONJ[w][si] end
 			elseif lang == "en" then
 				local hand = DICT.en[w]
-				local past = (hand and hand:find("|", 1, true) and hand)
-					or (not MODAL[w] and not Big("en_pt", "~v:" .. w) and (not hand or (hand:find("/", 1, true) and SubjectOf(words, i))) and Big("en_pt", "~p:" .. w))
+				local past = (not GLOSS_EN[w]) and ((hand and hand:find("|", 1, true) and hand)
+					or (not MODAL[w] and not Big("en_pt", "~v:" .. w) and (not hand or (hand:find("/", 1, true) and SubjectOf(words, i))) and Big("en_pt", "~p:" .. w)))
 				if past then g, pastVerb = Pick(past, (SubjectOf(words, i)) or PERS[prevW or ""]), true end
 			end
 			g = g or Lookup(lang, w)
@@ -850,6 +959,8 @@ local function GlossWords(msg, lang)
 					g = (w == "guys") and "caras" or "cara"
 				end
 				if w == "so" and words[i + 1] and (EN_ADJ[words[i + 1]] or SO_ADJ[words[i + 1]]) then g = "tão" end
+				if (w == "so" or w == "very" or w == "too" or w == "really") and words[i + 1]
+					and (MUCH_ADJ[words[i + 1]] or (words[i + 1]:sub(-2) == "ed" and BE_PREV[prevW or ""])) then g = "muito" end
 				-- "think we needed..." sem "eu" = "acho que"
 				if w == "think" and (i == 1 or ({ but = 1, ["and"] = 1, so = 1, ["or"] = 1, shit = 1, damn = 1, also = 1 })[prevW]) then
 					g = "acho que"
@@ -866,6 +977,11 @@ local function GlossWords(msg, lang)
 				-- "is/are/am + -ing" = está/estão/estou + gerúndio ("the healer is drinking")
 				if nx and nx:sub(-3) == "ing" and (w == "is" or w == "are" or w == "am" or w == "r") then
 					g = (ESTAR[words[i - 1] or ""]) or (w == "am" and "estou") or ((w == "are" or w == "r") and "estão") or "está"
+				end
+				-- "i was expecting" = "eu estava esperando"
+				if nx and nx:sub(-3) == "ing" and #nx > 4 and (w == "was" or w == "were") then
+					local pv0 = words[i - 1] or ""
+					g = (pv0 == "we") and "estávamos" or ((w == "were" and pv0 ~= "you" and pv0 ~= "u") and "estavam" or "estava")
 				end
 				-- "mobs that do" = "monstros que fazem" ("that" antes de verbo = "que")
 				-- (só depois de um nome: "the mobs that", "the healer that"; não em "ngl that was")
@@ -899,6 +1015,7 @@ local function GlossWords(msg, lang)
 					-- (em "can you share" o verbo fica no infinitivo: "você pode compartilhar")
 					local si, spast, imper = SubjectOf(words, i)
 					local pres = si and not spast and not DICT.en[w] and Big("en_pt", "~v:" .. w)
+					if si then lastSi = si end
 					if si and spast then
 						f = PastPT(f, si) -- "we didnt get" = "nós não pegamos"
 					elseif pres then
@@ -1239,7 +1356,25 @@ function TrKey(key, depth)
 					local w1 = c:match("^%S+")
 					local noun = not inf and not tm and NOUN_SLOT[slotPrev[ci] or ""] and not SLOT_FUNC[w1]
 						and not w1:find("^[%d#%[]")
-					local g = LG.GlossWords(inf and ("to " .. src) or noun and ("the " .. src) or src, "en")
+					-- (o molde tem quem faz a ação logo antes do pedaço: "you guys *" = "vocês *";
+					-- o pedaço vai junto com ele, para o verbo concordar: "vocês foram", não "foi")
+					local subj
+					if not inf and not noun then
+						local k, n = 0, nil
+						for ti, t in ipairs(tp.toks) do
+							if t == "*" or t == "~" then k = k + 1; if k == ci then n = ti break end end
+						end
+						local p1, p2 = n and tp.toks[n - 1], n and tp.toks[n - 2]
+						if p1 == "guys" and (p2 == "you" or p2 == "u") then subj = p2 .. " guys"
+						elseif p1 and PERS[p1] and p1 ~= "it" then subj = p1 end
+					end
+					local g
+					if subj then
+						local full = LG.GlossWords(subj .. " " .. src, "en")
+						local head = LG.GlossWords(subj, "en")
+						if full and head and head ~= "" and full:sub(1, #head + 1) == head .. " " then g = full:sub(#head + 2) end
+					end
+					g = g or LG.GlossWords(inf and ("to " .. src) or noun and ("the " .. src) or src, "en")
 					if not g or g == "" then ok = false break end
 					if inf then g = g:gsub("^para ", ""):gsub("^a ", "") end
 					if noun then g = g:gsub("^[oa]s? ", "") end
@@ -1290,6 +1425,7 @@ function LG.Gloss(msg, lang)
 	-- "em o" = "no", "de a" = "da" (os moldes juntam pedaços)
 	sentence = " " .. sentence .. " "
 	for _, c in ipairs(CONTR) do sentence = sentence:gsub(" " .. c[1] .. " ", " " .. c[2] .. " ") end
+	sentence = LG.Tidy(sentence)
 	sentence = sentence:gsub("^ +", ""):gsub(" +$", "")
 	if msg:find("%?[ \t\r\n]*$") and not sentence:find("%?$") then sentence = sentence .. "?" end
 	-- 4º valor: true = tudo veio da memória (tradução feita à mão)
@@ -1906,6 +2042,45 @@ local function ContextSensePT(toks, i, nk, lang, g)
 end
 
 -- quantas palavras conhecidas, se veio de frase pronta
+-- nomes que nunca se traduzem no que você escreve: o seu, os do grupo, os da guilda e o
+-- da Engenhoca ("Tio Ed" não vira "uncle Ed")
+local namesAt, namesList = -100, {}
+local function KnownNames()
+	local now = GetTime and GetTime() or 0
+	if now - namesAt < 30 then return namesList end
+	namesAt = now
+	local seen, list = {}, {}
+	local function Add(n)
+		if type(n) ~= "string" or not Plain(n) then return end
+		n = n:gsub("%-.*$", "")
+		if #n >= 3 and not seen[n:lower()] then seen[n:lower()] = true; list[#list + 1] = n end
+	end
+	Add("Engenhoca")
+	if UnitName then pcall(function() Add((UnitName("player"))) end) end
+	if GetNumGroupMembers and UnitName then
+		pcall(function()
+			local raid = IsInRaid and IsInRaid()
+			for k = 1, GetNumGroupMembers() do Add((UnitName((raid and "raid" or "party") .. k))) end
+		end)
+	end
+	if IsInGuild and GetNumGuildMembers and GetGuildRosterInfo then
+		pcall(function()
+			if not IsInGuild() then return end
+			for k = 1, math.min(GetNumGuildMembers() or 0, 500) do Add((GetGuildRosterInfo(k))) end
+		end)
+	end
+	-- (o mais comprido primeiro: "Tio Ed" antes de "Tio")
+	table.sort(list, function(a, b) return #a > #b end)
+	namesList = list
+	return list
+end
+LG.KnownNames = KnownNames
+local function NamePattern(n)
+	return "%f[%w\128-\255]" .. n:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("%a", function(c)
+		return "[" .. c:lower() .. c:upper() .. "]"
+	end) .. "%f[^%w\128-\255]"
+end
+
 function LG.Translate(text, lang)
 	if type(text) ~= "string" or not Plain(text) then return nil end
 	local trimmed = text:gsub("^[ \t\r\n]+", ""):gsub("[ \t\r\n]+$", "")
@@ -1916,11 +2091,14 @@ function LG.Translate(text, lang)
 	local links = {}
 	local t = trimmed:gsub("|c%x%x%x%x%x%x%x%x|H.-|h.-|h|r", function(l) links[#links + 1] = l; return " \1" .. #links .. "\1 " end)
 	t = t:gsub("|H.-|h.-|h", function(l) links[#links + 1] = l; return " \1" .. #links .. "\1 " end)
+	for _, n in ipairs(KnownNames()) do
+		t = t:gsub(NamePattern(n), function() links[#links + 1] = n; return " \1" .. #links .. "\1" end)
+	end
 	local toks = {}
 	for tok in t:gmatch("[^ \t\r\n]+") do
-		local n = tok:match("^\1(%d+)\1$")
+		local n, tr = tok:match("^\1(%d+)\1(" .. PUNCT .. "*)$")
 		if n then
-			toks[#toks + 1] = { link = links[tonumber(n)] }
+			toks[#toks + 1] = { link = links[tonumber(n)] .. (tr or "") }
 		else
 			local lead, core, trail = tok:match("^(" .. PUNCT .. "*)(.-)(" .. PUNCT .. "*)$")
 			toks[#toks + 1] = { lead = lead or "", core = core or tok, trail = trail or "" }

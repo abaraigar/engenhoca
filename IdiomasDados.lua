@@ -968,6 +968,16 @@ ragefire chasm=Cavernas Ígneas;the stockade=O Cárcere;scarlet monastery=Monast
 either way=de qualquer jeito;me either=nem eu;me neither=nem eu;not sure either=também não tenho certeza;
 whisper me=me chama no sussurro;whisper the city=diga a cidade no sussurro;one hander=arma de uma mão;
 two hander=arma de duas mãos;a little longer=mais um pouco;little longer=mais um pouco;
+how many=quantos;how much=quanto;second time=segunda vez;first time=primeira vez;last time=última vez;
+this time=dessa vez;next time=na próxima vez;get there=chegar lá;get here=chegar aqui;smoke break=pausa pro cigarro;
+bio break=pausa pro banheiro;feels like=parece que;feel like=parece que;get out of=sai de;give me lead=me passa o líder;
+pass lead=passa o líder;give lead=passa o líder;pass me lead=me passa o líder;just making sure=só pra confirmar;
+making sure=só confirmando;im sorry=desculpa;i'm sorry=desculpa;i am sorry=desculpa;so sorry=foi mal;bear with me=tenham paciência comigo;
+relic coffer=cofre de relíquias;relic coffers=cofres de relíquias;w me=me chama no sussurro;out front=lá fora;go ahead=pode ir;
+one more=mais um;all need=todo mundo dá need;i guess=acho que;
+i'd be=eu ficaria;i'd=eu;
+they came in=eles entraram;we came in=a gente entrou;he came in=ele entrou;she came in=ela entrou;i came in=eu entrei;
+came in=entrou;a third=um terceiro;a fourth=um quarto;a fifth=um quinto;after you land=depois de pousar;
 ]]
 -- O que chega em espanhol. ES_FIX4 conta para reconhecer a língua; GLOSS_ES só traduz
 -- (palavras que também existem em português: "venda", "tia", "pica"...)
@@ -976,12 +986,17 @@ LD.EN_GLOSS3 = [[
 lockpicking=arrombamento;stockade=Cárcere;stockades=Cárcere;hardly=quase não;
 prot=prot;rog=ladino;offh=mão secundária;eta=chega em;mighty=poderoso;flurry=rajada;troll=troll;trolls=trolls;
 longer=mais;argent=Argêntea;ull=você vai;youll=você vai;
+ping=marcar;pinging=marcando;pinged=marcou;coffer=cofre;coffers=cofres;cofer=cofre;cofers=cofres;summons=invocação;
+bum=vagabundo;bailed=vazou|vazei|vazamos|vazaram;w8=espera;set=set;rare=raro;earlier=mais cedo;confused=confuso;
+scared=com medo;excited=animado;bored=entediado;trapped=preso;prepared=preparado;happy=feliz;sad=triste;
 ]]
 LD.ES_FIX4 = [[
 habla=fala;hablas=fala;hablar=falar;llamar=chamar;cuales=quais;cuáles=quais;esos=esses;esas=essas;tiran=soltam;
 picaro=ladino;pícaro=ladino;picaros=ladinos;pícaros=ladinos;español=espanhol;espanol=espanhol;nesesito=preciso;
 alguen=alguém;teng=tenho;keri=queria;levear=upar;farmeo=farm;tuyo=seu;tuya=sua;presento=apresento;
 presentar=apresentar;misma=mesma;mismas=mesmas;mismo=mesmo;cofre=cofre;cofres=cofres;habra=abra;pago=eu pago;
+regalos=presentes;regalo=presente;sastreria=alfaiataria;sastrería=alfaiataria;defensas=defesas;buzones=caixas de correio;
+buzon=caixa de correio;buzón=caixa de correio;estos=esses;cortos=curtos;
 ]]
 LD.GLOSS_ES = [[
 maximo=máximo;máximo=máximo;tia=tia;tía=tia;tio=tio;tío=tio;venda=venda;distinta=diferente;distinto=diferente;
@@ -997,6 +1012,8 @@ LD.PT_EN_FIX2 = [[
 pula=jump;dungoen=dungeon;dugeon=dungeon;druida=druid;druidas=druids;xama=shaman;xamas=shamans;sacerdote=priest;sacerdotes=priests;paladino=paladin;
 paladinos=paladins;bruxo=warlock;bruxos=warlocks;cacador=hunter;cacadores=hunters;ladino=rogue;ladinos=rogues;
 guerreiro=warrior;guerreiros=warriors;mago=mage;magos=mages;
+engenhoca=Engenhoca;bolsas=bags;bolsa=bag;freguês=friend;fregues=friend;fone=headset;
+chat=chat;gratis=free;
 ]]
 LD.PT_EN2_FIX2 = [[
 ja estou=I'm already;ja esta=it's already;ja estao=they're already;ja usei=I already used;ja usei o meu=I already used mine;
@@ -1017,6 +1034,17 @@ pra frente=forward;para frente=forward;coloca pra frente=move it forward;e depoi
 um de voces=one of you;qual de voces=which of you;nao lembro=I don't remember;eu nao lembro=I don't remember;
 poderia ser=could be;poderia sim=sure, I could;so falta=we just need;so faltam=we just need;dificil achar=hard to find;
 buffs da cidade=city buffs;
+mexendo no addon=working on the addon;mexendo no=working on the;to mexendo=I'm working;tô mexendo=I'm working;
+que eu to criando=I'm making;que to criando=I'm making;to criando=I'm making;entro pra jogar=I'll hop on to play;
+entro para jogar=I'll hop on to play;mais tarde=later;mas tarde=later;vai no finder=use the finder;vai fazendo=keep doing it;
+vai upando=keep leveling;bora combinar=let's plan it;final de semana=weekend;fim de semana=weekend;dia de semana=weekdays;
+ta corrido=is busy;to corrido=I'm busy;temos que se equipar=we need to gear up;se equipar=gear up;acabou a bateria=my battery died;
+acabou bateria=my battery died;bateria do fone=headset battery;chega mais=come on over;nao explode=doesn't blow up;
+me salvar=save me;entregando quest=turning in quests;entregando as quests=turning in the quests;to me roubando=I'm robbing myself;
+num so=in one;tudo num so=all in one;na tela=on screen;tradutor de chat=chat translator;
+acabou bateria do fone=my headset battery died;acabou a bateria do fone=my headset battery died;baixe o=download;baixa o=download;baixe=download;vamos fazer sim=we'll do it, for sure;
+no curseforge=on CurseForge;na curseforge=on CurseForge;do curseforge=from CurseForge;para me salvar=to save me;
+pra me salvar=to save me;
 ]]
 LD.PT_EN2Q2 = [[
 nao querem=don't you guys want;nao quer=don't you want;voces nao querem=don't you guys want;vcs nao querem=don't you guys want;
@@ -1086,12 +1114,14 @@ summoning * to *=invocando * para *;* is ready to turn in=* tá pronta pra entre
 if you *=se você *;if u *=se você *;if anyone *=se alguém *;if someone *=se alguém *;if we *=se a gente *;
 when we *=quando a gente *;when you *=quando você *;
 someone need *=alguém precisa de *;some one need *=alguém precisa de *;somebody need *=alguém precisa de *;where * at=cadê *;i feel like *=acho que *;is this *=isso é *;is that *=isso é *;is it *=é *;* or not=* ou não;* now=* agora;* again=* de novo;
+i have to *=tenho que ~;i had to *=tive que ~;we had to *=a gente teve que ~;
+i was not *=eu não tava *;i wasnt *=eu não tava *;we were not *=a gente não tava *;we werent *=a gente não tava *;
 ]]
 
 -- palavras que só existem numa das línguas (para reconhecer frases curtas:
 -- "he gives another quest", "algun mago me hace portal")
 LD.MARK_EN = LD.MARK_EN .. [[ he she his him them their nobody someone something another too now doesnt didnt cant can't wont
-won't isnt isn't was were has had does did would could should been being or but if then than only still very really]]
+won't isnt isn't was were has had does did would could should been being or but if then than only still very really ive weve theyve youve]]
 LD.MARK_ES = LD.MARK_ES .. [[ hace hacer hacen haces algun alguna alguno algunos mejor mucho mucha muchos ustedes tienen uno es
 aun sabes dame dime tanke deseas hermandad pues entonces]]
 LD.MARK_PT = LD.MARK_PT .. [[ ele ela eles elas dele dela vamos só nós lá aí]]
