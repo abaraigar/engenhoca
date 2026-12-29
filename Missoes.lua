@@ -597,7 +597,7 @@ function Q.ArrowMini() return (NS.db and D().arrowMini == true) and true or fals
 -- lugar da minimizada (centro em relação ao centro da tela); de saída, no alto
 function Q.MiniPoint()
 	local p = NS.db and D().arrowMiniPos
-	if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then return p.x, p.y end
+	if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then return NS.ScreenPos(p) end
 	return 0, math.floor((UIParent:GetHeight() or 768) / 2 - 70)
 end
 function Q.SetArrowMini(v)
@@ -610,7 +610,7 @@ function Q.SaveArrowFrom(frame, dy)
 	local cx, cy = frame:GetCenter()
 	local ux, uy = UIParent:GetCenter()
 	if not (cx and ux) then return end
-	local pos = { x = math.floor(cx - ux + 0.5), y = math.floor(cy + (dy or 0) - uy + 0.5) }
+	local pos = NS.StampPos({ x = math.floor(cx - ux + 0.5), y = math.floor(cy + (dy or 0) - uy + 0.5) })
 	if Q.ArrowMini() then D().arrowMiniPos = pos else D().arrowPos = pos end
 	Q.PlaceArrow()
 	if NS.Travel and NS.Travel.PlaceArrow then NS.Travel.PlaceArrow() end
@@ -804,7 +804,7 @@ function Q.PlaceArrow()
 	else
 		local p = NS.db and D().arrowPos
 		if not (type(p) == "table" and type(p.x) == "number" and type(p.y) == "number") then p = ARROW_POS end
-		x, y = p.x, p.y
+		x, y = NS.ScreenPos(p)
 	end
 	local sz = mini and Q.MINI or 56
 	arrowF:SetSize(sz, sz)
@@ -934,7 +934,7 @@ if NS.Movers then
 		active = function() return D().arrow ~= "off" end,
 		frame = function() return ArrowFrame() end,
 		set = function(x, y)
-			D().arrowPos = { x = x, y = y }
+			D().arrowPos = NS.StampPos({ x = x, y = y })
 			Q.PlaceArrow()
 			if NS.Travel and NS.Travel.PlaceArrow then NS.Travel.PlaceArrow() end
 		end,
@@ -1174,7 +1174,7 @@ local function PlaceUse()
 	local p = NS.db and D().usePos
 	if not (type(p) == "table" and type(p.x) == "number" and type(p.y) == "number") then p = USE_POS end
 	useBtn:ClearAllPoints()
-	useBtn:SetPoint("CENTER", UIParent, "CENTER", p.x, p.y)
+	useBtn:SetPoint("CENTER", UIParent, "CENTER", NS.ScreenPos(p))
 end
 
 local function UseButton()
@@ -1380,7 +1380,7 @@ if NS.Movers then
 		active = function() return D().useCorpse end,
 		frame = function() return UseButton() end,
 		set = function(x, y)
-			D().usePos = { x = x, y = y }
+			D().usePos = NS.StampPos({ x = x, y = y })
 			PlaceUse()
 		end,
 		reset = function()

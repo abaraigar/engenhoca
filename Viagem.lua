@@ -2220,7 +2220,7 @@ function T.PlaceArrow()
 		local q = NS.db and NS.db.quests
 		local p = q and q.arrowPos
 		if not (type(p) == "table" and type(p.x) == "number" and type(p.y) == "number") then p = { x = 0, y = 170 } end
-		x, y = p.x, p.y
+		x, y = NS.ScreenPos(p)
 	end
 	arrow:SetSize(mini and 130 or 220, mini and 44 or 104)
 	if arrow.dist then

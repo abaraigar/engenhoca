@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.63
+
+- Screens with a different shape (a 16:10 laptop and a 16:9 monitor): the quest arrow (normal and small), the travel arrow, the quest item button and the meter now keep their distance to the nearest screen edge, so what sits next to the minimap stays there on both screens. Positions saved before keep working.
+- Meter: the minimized icon no longer lands on top of the game menu and bag buttons in the bottom-right corner. A position saved on a bigger screen used to fall off the screen and the game pushed the icon into that corner; the window now always stays on screen and above those buttons. Dragging the icon now also saves the place for the current HUD layout.
+- `/engenhoca mouse` now also saves what is under the mouse (including art that does not take clicks), so it can be read later.
+
 ## 1.0.62
 
 - Diagnostics: when the game blocks an Engenhoca action, the blocked function, time, frame under the mouse and open game dialog are now also saved (last 15), so the cause can be found without the chat line.

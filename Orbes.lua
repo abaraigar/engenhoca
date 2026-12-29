@@ -614,6 +614,26 @@ local function ReadBottomLeftUI(f)
 	return math.floor(l * k + 0.5), math.floor(b * k + 0.5)
 end
 
+-- onde o quadro está, contando do canto da tela mais perto dele. Notebook e monitor
+-- têm a mesma altura de interface mas larguras diferentes (16:10 x 16:9): contando
+-- da esquerda, o que fica junto do minimapa escorregava para fora do lugar.
+local CORNERS = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
+local function ReadCornerUI(f)
+	if not (f and f.GetLeft and UIParent) then return nil end
+	local l, r, b, t = f:GetLeft(), f:GetRight(), f:GetBottom(), f:GetTop()
+	if not (l and r and b and t) then return nil end
+	local uiS = UIParent:GetEffectiveScale() or 1
+	local k = ((f.GetEffectiveScale and f:GetEffectiveScale()) or uiS) / uiS
+	l, r, b, t = l * k, r * k, b * k, t * k
+	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+	local right = (l + r) / 2 > W / 2
+	local top = (b + t) / 2 > H / 2
+	local x = right and (r - W) or l
+	local y = top and (t - H) or b
+	return { p = (top and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT"),
+		x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+end
+
 -- Posição padrão do Chat nos modelos personalizados (dono único: Chat.lua!)
 -- x = 36 deixa os botões laterais (canais, rolar, menu) 100% visíveis na borda esquerda
 function OB.ChatDefaultPos()
@@ -662,11 +682,11 @@ local function SyncDJTracker(th)
 		if hooksecurefunc and f.StopMovingOrSizing then
 			hooksecurefunc(f, "StopMovingOrSizing", function(self)
 				if djBusy or not NS.db then return end
-				local x, y = ReadBottomLeftUI(self)
-				if x and y then
+				local pos = ReadCornerUI(self)
+				if pos then
 					local d = D()
 					if type(d.djPos) ~= "table" then d.djPos = {} end
-					d.djPos[ThemeKey()] = { x = x, y = y }
+					d.djPos[ThemeKey()] = pos
 				end
 			end)
 		end
@@ -686,8 +706,15 @@ local function SyncDJTracker(th)
 	local saved = type(d.djPos) == "table" and d.djPos[th] or nil
 	if saved and tonumber(saved.x) and tonumber(saved.y) then
 		djBusy = true
-		PlaceAtUI(f, "BOTTOMLEFT", "BOTTOMLEFT", tonumber(saved.x), tonumber(saved.y), nil)
+		local pt = CORNERS[saved.p] and saved.p or "BOTTOMLEFT"
+		PlaceAtUI(f, pt, pt, tonumber(saved.x), tonumber(saved.y), nil)
 		djBusy = false
+		-- (guardado do jeito antigo, contando da esquerda: passa a contar do canto
+		-- mais perto, para não escorregar quando a tela muda de largura)
+		if pt == "BOTTOMLEFT" and not saved.p then
+			local pos = ReadCornerUI(f)
+			if pos then d.djPos[th] = pos end
+		end
 	end
 end
 

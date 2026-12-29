@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.62"
+	or "1.0.63"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -125,6 +125,29 @@ function NS.Print(msg)
 	DEFAULT_CHAT_FRAME:AddMessage("|cffdbad4cEngenhoca:|r " .. msg)
 end
 local Print = NS.Print
+
+-- Lugar guardado pelo centro (x, y em relação ao meio da tela). Notebook 16:10 e
+-- monitor 16:9 têm a mesma altura de interface mas larguras diferentes: o que fica
+-- perto de uma borda (a seta junto do minimapa) escorregava para fora do lugar.
+-- NS.StampPos grava junto o tamanho da tela; NS.ScreenPos devolve o lugar mantendo a
+-- distância até a borda mais perto (perto do meio, fica igual). Sem tamanho
+-- gravado (guardado antes), vale a tela larga comum (16:9).
+function NS.StampPos(pos)
+	if type(pos) == "table" and UIParent then
+		pos.w = math.floor((UIParent:GetWidth() or 0) + 0.5)
+		pos.h = math.floor((UIParent:GetHeight() or 0) + 0.5)
+	end
+	return pos
+end
+function NS.ScreenPos(p)
+	local x, y = tonumber(p and p.x) or 0, tonumber(p and p.y) or 0
+	local W, H = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+	local sw = tonumber(p and p.w) or H * 16 / 9
+	local sh = tonumber(p and p.h) or H
+	if sw > 0 and math.abs(x) > sw / 4 then x = x + (x > 0 and 1 or -1) * (W - sw) / 2 end
+	if sh > 0 and math.abs(y) > sh / 4 then y = y + (y > 0 and 1 or -1) * (H - sh) / 2 end
+	return x, y
+end
 
 local function CopyDefaults(src, dst)
 	for k, v in pairs(src) do
@@ -3968,13 +3991,48 @@ NS.Slash.mouse = function()
 	end)
 	NS.Print("O que pega o clique debaixo do mouse (o de cima ganha):")
 	if #list == 0 then print("   nada") end
-	for i = 1, math.min(#list, 10) do
-		local q = list[i]
+	local function Line(q)
 		local okA, a = pcall(q.GetEffectiveAlpha, q)
-		print(string.format("   %d. %s  %s/%s  %sx%s  opacidade=%s", i, Name(q), tostring(q:GetFrameStrata()),
+		local okS, sc = pcall(q.GetEffectiveScale, q)
+		return string.format("%s  %s/%s  %sx%s  opacidade=%s  escala=%s", Name(q), tostring(q:GetFrameStrata()),
 			tostring(q:GetFrameLevel()), Num(q:GetWidth()), Num(q:GetHeight()),
-			okA and tostring(Num((a or 0) * 100)) .. "%" or "?"))
+			okA and tostring(Num((a or 0) * 100)) .. "%" or "?", okS and string.format("%.2f", sc or 0) or "?")
 	end
+	local rec = { when = date and date("%Y-%m-%d %H:%M:%S") or "?", clicks = {}, shown = {} }
+	for i = 1, math.min(#list, 10) do
+		local ln = Line(list[i])
+		rec.clicks[#rec.clicks + 1] = ln
+		print(string.format("   %d. %s", i, ln))
+	end
+	-- (também o que só aparece ali, sem pegar clique: desenho por cima de botão)
+	local seen = {}
+	for _, q in ipairs(list) do seen[q] = true end
+	local vis = {}
+	f = EnumerateFrames and EnumerateFrames()
+	while f do
+		if not seen[f] then
+			local ok, r = pcall(function()
+				return f:IsVisible() and f:IsMouseOver() and (f:GetEffectiveAlpha() or 0) > 0.05
+					and (f:GetWidth() or 0) < 400 and (f:GetHeight() or 0) < 400
+			end)
+			if ok and r then vis[#vis + 1] = f end
+		end
+		f = EnumerateFrames(f)
+	end
+	table.sort(vis, function(a, b)
+		local sa = STRATA[a:GetFrameStrata()] or 0
+		local sb = STRATA[b:GetFrameStrata()] or 0
+		if sa ~= sb then return sa > sb end
+		return (a:GetFrameLevel() or 0) > (b:GetFrameLevel() or 0)
+	end)
+	for i = 1, math.min(#vis, 15) do rec.shown[#rec.shown + 1] = Line(vis[i]) end
+	if db then
+		local log = type(db.mouseLog) == "table" and db.mouseLog or {}
+		table.insert(log, 1, rec)
+		while #log > 5 do table.remove(log) end
+		db.mouseLog = log
+	end
+	print("   (anotado; pode avisar que eu leio)")
 end
 
 -- desenho pequeno ao lado da opção: 3 posturas e o botão de sair do voo

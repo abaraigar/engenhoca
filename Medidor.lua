@@ -460,6 +460,7 @@ local function GetPos()
 end
 local function SetPos(val)
 	local d = D()
+	if NS.StampPos then NS.StampPos(val) end
 	local k = HudKey()
 	if k ~= "off" then
 		if type(d.themePos) ~= "table" then d.themePos = {} end
@@ -469,10 +470,24 @@ local function SetPos(val)
 	end
 end
 
--- centro da janela em relação ao centro da tela
+-- centro da janela em relação ao centro da tela. Sempre dentro da tela (lugar
+-- guardado numa tela maior ficava para fora e o jogo empurrava o ícone para o
+-- canto) e fora do canto de baixo à direita, onde ficam o menu e as bolsas do jogo.
 local function Center()
 	local p = GetPos()
-	return p and p.x or 520, p and p.y or -230
+	local x, y = 520, -230
+	if p then
+		if NS.ScreenPos then x, y = NS.ScreenPos(p) else x, y = p.x or x, p.y or y end
+	end
+	local d = D()
+	local W, H = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+	if W > 0 and H > 0 then
+		local hw, hh = (tonumber(d.w) or 275) / 2, (tonumber(d.h) or 136) / 2
+		x = math.max(-W / 2 + hw, math.min(W / 2 - hw, x))
+		y = math.max(-H / 2 + hh, math.min(H / 2 - hh, y))
+		if x + hw > W / 2 - 300 and y - hh < -H / 2 + 72 then y = -H / 2 + 72 + hh end
+	end
+	return x, y
 end
 
 -- em que canto da janela o ícone fica: o escolhido, ou o canto mais perto
@@ -997,7 +1012,7 @@ local function BuildIcon()
 			local c = MT.IconSide()
 			local cx = c:sub(2, 2) == "l" and (l + d.w / 2) or (r - d.w / 2)
 			local cy = c:sub(1, 1) == "t" and (t - d.h / 2) or (b + d.h / 2)
-			d.pos = { x = math.floor(cx - ux + 0.5), y = math.floor(cy - uy + 0.5) }
+			SetPos({ x = math.floor(cx - ux + 0.5), y = math.floor(cy - uy + 0.5) })
 		end
 		Place()
 	end)
