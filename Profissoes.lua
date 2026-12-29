@@ -1180,8 +1180,17 @@ function PR.GoVendor(item)
 	local T = NS.Travel
 	local F = T and T.Find
 	local spots = PR.VendorSpots(item)
-	if #spots > 0 and F and F.GoIds then return F.GoIds(s.vendors, PR.ItemName(item), nil, spots) end
-	return GoIds(s.vendors, PR.ItemName(item))
+	local label = PR.ItemName(item)
+	-- neste continente não tem quem venda: a seta leva até o de outro continente
+	-- (o guia de viagem planeja o barco/voo até lá)
+	if F and F.NearestOf and T.Go and not F.NearestOf(s.vendors, nil, spots) then
+		local spot = spots[1] or PR.TrainerSpot(s.vendors)
+		if spot and spot.map then
+			return T:Go({ map = spot.map, x = spot.x, y = spot.y, label = (label or "?") .. ": " .. (spot.name or "?") })
+		end
+	end
+	if #spots > 0 and F and F.GoIds then return F.GoIds(s.vendors, label, nil, spots) end
+	return GoIds(s.vendors, label)
 end
 function PR.HasQuestie() return Mod("QuestieDB") ~= nil end
 

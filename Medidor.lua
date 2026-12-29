@@ -472,7 +472,7 @@ end
 
 -- centro da janela em relação ao centro da tela. Sempre dentro da tela (lugar
 -- guardado numa tela maior ficava para fora e o jogo empurrava o ícone para o
--- canto) e fora do canto de baixo à direita, onde ficam o menu e as bolsas do jogo.
+-- canto) e sem cobrir o menu e as bolsas do jogo, no canto de baixo à direita.
 local function Center()
 	local p = GetPos()
 	local x, y = 520, -230
@@ -485,7 +485,14 @@ local function Center()
 		local hw, hh = (tonumber(d.w) or 275) / 2, (tonumber(d.h) or 136) / 2
 		x = math.max(-W / 2 + hw, math.min(W / 2 - hw, x))
 		y = math.max(-H / 2 + hh, math.min(H / 2 - hh, y))
-		if x + hw > W / 2 - 300 and y - hh < -H / 2 + 72 then y = -H / 2 + 72 + hh end
+		-- encostada embaixo à direita: fica rente ao chão, logo à esquerda do menu e das bolsas
+		local zone = 300
+		local ul = NS.Orbs and NS.Orbs.UtilityLeft and NS.Orbs.UtilityLeft()
+		if ul and ul < W then zone = W - ul + 6 end
+		if x + hw > W / 2 - zone and y - hh < -H / 2 + 72 then
+			x = W / 2 - zone - hw
+			y = math.max(y, -H / 2 + hh + 4)
+		end
 	end
 	return x, y
 end

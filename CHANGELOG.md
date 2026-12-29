@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.64
+
+- The minimized damage meter icon now sits at the bottom edge, just left of the menu and bag buttons, instead of floating above them.
+- "Take me to the vendor" now works when the only vendor is on another continent (e.g. Frostsaber Boots pattern in Winterspring): the travel guide plans the trip there.
+
 ## 1.0.63
 
 - Screens with a different shape (a 16:10 laptop and a 16:9 monitor): the quest arrow (normal and small), the travel arrow, the quest item button and the meter now keep their distance to the nearest screen edge, so what sits next to the minimap stays there on both screens. Positions saved before keep working.

@@ -602,6 +602,25 @@ ParkUtilityBars = function()
 	end
 	SetUtilityAlpha(0.30)
 	barBusy = prevBusy
+	-- o medidor fica ao lado desses botões; reposiciona quando eles mudam
+	if NS.Medidor and NS.Medidor.RefreshPos then pcall(NS.Medidor.RefreshPos) end
+end
+
+-- borda esquerda (em unidades da tela) dos micro-botões e bolsas estacionados
+-- no canto de baixo à direita; nil quando não estão lá
+function OB.UtilityLeft()
+	local us = UIParent:GetEffectiveScale()
+	local best
+	for _, f in ipairs(activeUtils) do
+		if f.IsShown and f:IsShown() and f.GetLeft then
+			local l = f:GetLeft()
+			if l then
+				l = l * f:GetEffectiveScale() / us
+				if not best or l < best then best = l end
+			end
+		end
+	end
+	return best
 end
 
 local function ReadBottomLeftUI(f)
