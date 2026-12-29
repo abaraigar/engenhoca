@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.61"
+	or "1.0.62"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -3260,6 +3260,26 @@ do
 		if addon ~= ADDON then return end
 		local now = GetTime and GetTime() or 0
 		NS._lastTaint = { ev = ev, fn = tostring(fn or "?"), at = now }
+		-- guarda os últimos no arquivo salvo (para lermos depois sem depender do chat):
+		-- quando, a função, o que estava sob o mouse e a pergunta do jogo aberta
+		if NS.db then
+			local rec = { when = date and date("%Y-%m-%d %H:%M:%S") or "?", ev = tostring(ev), fn = tostring(fn or "?") }
+			pcall(function()
+				local foci = GetMouseFoci and GetMouseFoci()
+				local f = type(foci) == "table" and foci[1] or (GetMouseFocus and GetMouseFocus())
+				if f and f.GetName then rec.mouse = f:GetName() or (f.GetParent and f:GetParent() and f:GetParent():GetName()) end
+				local pops = {}
+				for i = 1, 4 do
+					local p = rawget(_G, "StaticPopup" .. i)
+					if p and p:IsShown() and type(p.which) == "string" then pops[#pops + 1] = p.which end
+				end
+				if #pops > 0 then rec.popup = table.concat(pops, ",") end
+			end)
+			local list = type(NS.db.blocked) == "table" and NS.db.blocked or {}
+			table.insert(list, 1, rec)
+			while #list > 15 do table.remove(list) end
+			NS.db.blocked = list
+		end
 		if now - lastAt >= 8 then
 			lastAt = now
 			if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then

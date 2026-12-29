@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.62
+
+- Diagnostics: when the game blocks an Engenhoca action, the blocked function, time, frame under the mouse and open game dialog are now also saved (last 15), so the cause can be found without the chat line.
+- Profession routes, First Aid: past 225 the guide now shows the Triage quest (Doctor Gustaf VanHowzen in Theramore for the Alliance, Doctor Gregory Victor in Hammerfall for the Horde; skill 225 and level 35), with the arrow to the quest giver, and the Expert book at 150 (Deneb Walker / Balai Lok'Wein) instead of sending you to a trainer. When your skill hits the game's cap (like 225/225), the small guide next to the profession window now shows what unlocks the next rank instead of a recipe that no longer gives points.
+
 ## 1.0.61
 
 - Chat translation, English to Portuguese: better grammar in the word-by-word fallback. "I'm not / already / still" now read "não sou / já estou / ainda estou", "so confused" reads "muito confuso", "have to" reads "tenho que", past verbs agree with who did it ("eles vieram", "eu morri e corri de volta", "vocês foram"), "-ing" without "are" ("we coming back" = "estamos vindo"), "i've seen" = "já vi", "sair da instância", and "see you" is only a goodbye at the start. New words: ping, coffer, summons, smoke break, lead, how many and more; Spanish: regalos, sastrería, defensas, buzones.

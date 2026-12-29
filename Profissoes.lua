@@ -92,6 +92,33 @@ local RANKS = {
 }
 PR.RANKS = RANKS
 PR.MAX = 300
+
+-- degraus que NÃO são no instrutor: { [profissão] = { [teto] = de onde vem } }
+-- ids = quem (Aliança, Horda: a seta escolhe o da sua facção)
+-- Primeiros Socorros: Especialista é um livro (Deneb Walker nas Terras Altas de
+-- Arathi / Balai Lok'Wein no Pântano Vadeoso); Artesão é a missão Triagem
+-- (Doutor Gustaf VanHowzen em Theramore / Doutor Gregory Victor em Martelo Raivoso),
+-- pede 225 e nível 35 (guias do Forever: Wowhead, Method)
+PR.RANK_SRC = {
+	[129] = {
+		[150] = { kind = "book", item = 16084, ids = { 2805, 13476 }, need = 125 },
+		[225] = { kind = "quest", quest = { 6624, 6622 }, ids = { 12939, 12920 }, need = 225, lvl = 35 },
+	},
+}
+
+-- o nome do degrau que vem de missão/livro ("Missão: Triagem")
+function PR.GateSrcName(src)
+	if src.kind == "quest" then
+		for _, q in ipairs(src.quest) do
+			local f = C_QuestLog and C_QuestLog.GetTitleForQuestID
+			local ok, t = false, nil
+			if f then ok, t = pcall(f, q) end
+			if ok and type(t) == "string" and t ~= "" then return string.format(L.PROF_GATE_QUEST, t) end
+		end
+		return string.format(L.PROF_GATE_QUEST, L.PROF_Q_TRIAGE)
+	end
+	return PR.ItemName(src.item)
+end
 local EFFORT = 200       -- "o seu tempo" por craft (2 prata): desempata a favor de menos crafts
 local VENDOR_PREF = 0.8  -- o leilão só vence o comerciante se custar menos de 80% do preço dele
 local SWITCH = 3         -- multa por trocar de receita (x o ponto mais barato ali)
@@ -1034,8 +1061,13 @@ function PR.RankGates(from, to, cap, line)
 	local out = {}
 	local seen = line and type(D().trainer[line]) == "table" and D().trainer[line]._ranks or nil
 	local classic = line and PD.ranks[line] or {}
+	local srcs = line and PR.RANK_SRC[line]
 	for i, rk in ipairs(RANKS) do
-		if to > rk.cap and (cap or 0) <= rk.cap then
+		local src = srcs and srcs[rk.cap]
+		if src and to > rk.cap and (cap or 0) <= rk.cap then
+			out[#out + 1] = { cap = rk.cap, key = rk.key, need = src.need or rk.need, lvl = src.lvl or rk.lvl,
+				est = src.lvl == nil, src = src }
+		elseif to > rk.cap and (cap or 0) <= rk.cap then
 			local s = type(seen) == "table" and seen[rk.cap]
 			if type(s) ~= "table" and classic[i] then
 				s = { classic[i][1], classic[i][2], classic[i][3] }
@@ -1091,6 +1123,8 @@ function PR.TrainerIds(line, r, cap)
 	if r then
 		local t = PD.train[r.s]
 		set = t and t[4]
+	elseif cap and line and PR.RANK_SRC[line] and PR.RANK_SRC[line][cap] then
+		return PR.RANK_SRC[line][cap].ids
 	elseif cap and line then
 		for i, rk in ipairs(RANKS) do
 			if rk.cap == cap then
@@ -1126,7 +1160,8 @@ function PR.GoTrainer(line, r, cap)
 	end
 	local ids = PR.OpenIds(PR.TrainerIds(line, r, cap), line)
 	if ids and #ids > 0 and F and F.GoIds then
-		local label = string.format(L.PROF_TRAINER_OF, PR.Name(line))
+		local src = not r and cap and PR.RANK_SRC[line] and PR.RANK_SRC[line][cap]
+		local label = src and PR.GateSrcName(src) or string.format(L.PROF_TRAINER_OF, PR.Name(line))
 		if F.NearestOf and F.NearestOf(ids) then return F.GoIds(ids, label) end
 		local spot = PR.TrainerSpot(ids)
 		if spot and spot.map and T.Go then
@@ -2131,18 +2166,19 @@ local function LayoutView(v)
 			local g = row.gate
 			r.mark:SetText("^")
 			r.mark:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
-			r.icon:SetTexture("Interface\\Icons\\INV_Misc_Book_11")
-			r.name:SetText(string.format(L.PROF_GATE, L[g.key], g.cap))
+			r.icon:SetTexture(g.src and g.src.kind == "quest" and "Interface\\GossipFrame\\AvailableQuestIcon" or "Interface\\Icons\\INV_Misc_Book_11")
+			local gName = g.src and string.format(L.PROF_GATE_SRC, PR.GateSrcName(g.src), g.cap) or string.format(L.PROF_GATE, L[g.key], g.cap)
+			r.name:SetText(gName)
 			r.name:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
 			r.range:SetText(string.format(g.est and L.PROF_GATE_REQ_EST or L.PROF_GATE_REQ, g.need, g.lvl))
 			r.cost:SetText(L.PROF_GO)
 			r:SetScript("OnClick", function() PR.GoTrainer(line, nil, g.cap) end)
 			Tip(r, function(tt)
-				tt:AddLine(string.format(L.PROF_GATE, L[g.key], g.cap), 1, 0.82, 0)
+				tt:AddLine(gName, 1, 0.82, 0)
 				local gids = PR.OpenIds(PR.TrainerIds(line, nil, g.cap), line)
 				local gs = gids and PR.TrainerSpot(gids)
-				if gs then tt:AddLine(string.format(L.PROF_GATE_WHO, gs.name, ZName(gs.map)), 0.45, 0.85, 0.45, true) end
-				tt:AddLine(string.format(L.PROF_GATE_TT, g.need, g.lvl), 1, 1, 1, true)
+				if gs then tt:AddLine(string.format(g.src and L.PROF_GATE_WHO_SRC or L.PROF_GATE_WHO, gs.name, ZName(gs.map)), 0.45, 0.85, 0.45, true) end
+				tt:AddLine(string.format(g.src and L["PROF_GATE_TT_" .. g.src.kind] or L.PROF_GATE_TT, g.need, g.lvl), 1, 1, 1, true)
 				if g.est then tt:AddLine(L.PROF_GATE_EST_TT, 1, 0.62, 0.2, true) end
 			end)
 			y = y + ROW_H
@@ -3186,6 +3222,29 @@ function PR.UpdateMini()
 	mini.skill:SetText(string.format("%d / %d", skill, PR.Target(line)))
 	for _, l in ipairs(mini.lines) do l:Hide() end
 	mini.go:Hide(); mini.one:Hide(); mini.all:Hide(); mini.learn:Hide()
+	-- no teto (a barra do jogo parou, ex.: 225/225): o próximo passo é o degrau
+	-- (instrutor, ou a missão/livro), não mais uma receita que não sobe
+	local mm = PR.Mine()[line]
+	if mm and (mm.max or 0) > 0 and skill >= mm.max and mm.max < PR.Target(line) then
+		for _, g in ipairs(PR.RankGates(skill, PR.Target(line), mm.max, line)) do
+			if g.cap == mm.max then
+				local src = g.src
+				mini.icon:SetTexture(src and src.kind == "quest" and "Interface\\GossipFrame\\AvailableQuestIcon" or "Interface\\Icons\\INV_Misc_Book_11")
+				mini.name:SetText(src and PR.GateSrcName(src) or string.format(L.PROF_MINI_TRAIN, L[g.key]))
+				mini.name:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+				mini.left:SetText(string.format(L.PROF_MINI_GATE_LEFT, g.cap, g.lvl))
+				mini.barBg:Hide(); mini.bar:Hide(); mini.matsLbl:Hide(); mini.div2:Hide(); mini.next:SetText("")
+				mini.go.text:SetText(src and (src.kind == "quest" and L.PROF_GO_QUEST or L.PROF_GO_VENDOR) or L.PROF_GO_TRAINER)
+				mini.go:SetScript("OnClick", function() PR.GoTrainer(line, nil, g.cap) end)
+				mini.go:ClearAllPoints(); mini.go:SetPoint("TOPLEFT", 12, -76)
+				mini.go:Show()
+				mini.open:ClearAllPoints(); mini.open:SetPoint("TOPLEFT", 12, -106)
+				mini:SetHeight(136)
+				mini:Show()
+				return
+			end
+		end
+	end
 	if not st then
 		mini.icon:SetTexture(ICONS[line])
 		mini.name:SetText(skill >= PR.Target(line) and L.PROF_MINI_DONE or L.PROF_MINI_NONE)
@@ -3967,7 +4026,7 @@ function PR.OnTrainer(noRead)
 			end
 		end
 		for _, g in ipairs(PR.RankGates(skill, PR.Target(line), m.max, line)) do
-			if skill >= g.need then
+			if skill >= g.need and not g.src then
 				table.insert(lines, 1, "|cffffd200" .. string.format(L.PROF_H_RANK, L[g.key]) .. "|r")
 				break
 			end
