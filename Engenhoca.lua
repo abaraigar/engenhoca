@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.64"
+	or "1.0.65"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -3297,6 +3297,13 @@ do
 					if p and p:IsShown() and type(p.which) == "string" then pops[#pops + 1] = p.which end
 				end
 				if #pops > 0 then rec.popup = table.concat(pops, ",") end
+				-- o "tipo de banco" do jogo está manchado? (ver PanelHide em Bolsas.lua)
+				local bp = rawget(_G, "BankFrame") and BankFrame.BankPanel
+				if bp and issecurevariable then
+					local clean, who = issecurevariable(bp, "bankType")
+					rec.bank = clean and "limpo" or ("manchado: " .. tostring(who))
+					rec.bankShown = bp:IsShown() and true or false
+				end
 			end)
 			local list = type(NS.db.blocked) == "table" and NS.db.blocked or {}
 			table.insert(list, 1, rec)

@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.65
+
+- Bags: fixed "Engenhoca tried to perform an action that was blocked" when right-clicking a recipe or another usable item after visiting the bank.
+- Profession route: recipes whose pattern needs a specialization you don't have (118 of them, e.g. the Tribal Leatherworking Frostsaber set) or a reputation you haven't reached are no longer suggested.
+- Profession data rebuilt from the current WoW Forever build (1.60.1.71619): materials of 217 recipes updated and 6 new recipes added.
+
 ## 1.0.64
 
 - The minimized damage meter icon now sits at the bottom edge, just left of the menu and bag buttons, instead of floating above them.

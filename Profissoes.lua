@@ -665,8 +665,44 @@ end
 -- receita que só o instrutor de especialização ensina: só entra na rota se você
 -- tem aquela especialização (ou já sabe outra receita só dele)
 local specCache = {}
+-- dá para aprender com este pergaminho? O próprio item pode pedir uma especialização
+-- (Moldes Sabre-de-gelo: Couraria Tribal) ou reputação com uma facção. Os dois números
+-- vêm da tabela de itens do Forever (ver build_profdata.py).
+local function RepReached(faction, need)
+	local R = C_Reputation
+	local ok, v
+	if R and R.GetFactionDataByID then
+		ok, v = pcall(R.GetFactionDataByID, faction)
+		if ok and type(v) == "table" then v = v.reaction end
+	elseif rawget(_G, "GetFactionInfoByID") then
+		local okF, _, _, standing = pcall(GetFactionInfoByID, faction)
+		ok, v = okF, standing
+	else
+		return true
+	end
+	if not ok or IsSecret(v) then return true end
+	-- (facção que você ainda não conhece: nil. No item 4 = Amistoso; no jogo, 5)
+	return type(v) == "number" and v >= need + 1
+end
+local function ItemOK(item)
+	local ri = PD.recipeItems[item]
+	if not ri then return true end
+	if (ri[6] or 0) > 0 and not HasSpell(ri[6]) then return false end
+	if (ri[4] or 0) > 0 and (ri[5] or 0) > 0 and not RepReached(ri[4], ri[5]) then return false end
+	return true
+end
+PR.ItemOK = ItemOK
 local function SpecOK(r)
-	if Known(r.s) or (r.itemLearn or 0) > 0 then return true end
+	if Known(r.s) then return true end
+	if #r.items > 0 then
+		-- (o instrutor do Forever já mostrou que ensina: não precisa do pergaminho)
+		local td = TrainerData(r.line)
+		if td and type(td[r.s]) == "table" then return true end
+		for _, it in ipairs(r.items) do
+			if ItemOK(it) then return true end
+		end
+		return false
+	end
 	local ct = PD.train[r.s]
 	if not (ct and ct[4]) then return true end
 	local ids = PR.TrainerIds(r.line, r)
@@ -743,7 +779,9 @@ local function HowToGet(r)
 	local bestItem, bestCost
 	for _, it in ipairs(r.items) do
 		local cost
-		if Count(it) > 0 then
+		if not ItemOK(it) then
+			cost = nil -- (pede especialização ou reputação que você não tem)
+		elseif Count(it) > 0 then
 			cost = 0
 		else
 			local ri = PD.recipeItems[it]

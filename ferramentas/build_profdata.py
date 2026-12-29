@@ -109,7 +109,7 @@ for r in sla:
         rk = I(s['RequiredSkillRank'])
         rlist.append(it)
         items_needed.add(it)
-        ritems_out[it] = (sid, rk, I(s['BuyPrice']), I(s['MinFactionID']), I(s['MinReputation']))
+        ritems_out[it] = (sid, rk, I(s['BuyPrice']), I(s['MinFactionID']), I(s['MinReputation']), I(s['RequiredAbility']))
         learn = rk if not learn else min(learn, rk)
     out_item, out_n = create.get(sid, (0, 0))
     if out_item:
@@ -188,11 +188,11 @@ for it in sorted(items_needed):
     qual = I(s.get('OverallQualityID', 0))
     L.append('[%d]={%d,%d,%d,%d,%d},' % (it, I(s['BuyPrice']), I(s['SellPrice']), qual, c, sc))
 L.append('}')
-L.append('-- pergaminho: { receita, nível para aprender, preço no comerciante, facção, reputação }')
+L.append('-- pergaminho: { receita, nível para aprender, preço no comerciante, facção, reputação, especialização exigida (feitiço; 0 = nenhuma) }')
 L.append('D.recipeItems = {')
 for it in sorted(ritems_out):
     a = ritems_out[it]
-    L.append('[%d]={%d,%d,%d,%d,%d},' % (it, *a))
+    L.append('[%d]={%d,%d,%d,%d,%d,%d},' % (it, *a))
 L.append('}')
 L.append('D.toolCats = {')
 for c in sorted(used_c):
@@ -268,6 +268,12 @@ for it, req, npcs in skins:
     L.append('[%d]={%d,"%s"},' % (it, req, npcs))
 L.append('}')
 L.append('D.skinOrder = {%s}' % ','.join(str(it) for it, _, _ in sorted(skins, key=lambda x: (x[1], x[0]))))
+# comerciantes anotados pelos jogadores: não vêm do cliente, ficam como estão no arquivo atual
+if os.path.exists(out):
+    old = open(out, encoding='utf-8').read().replace('\r\n', '\n')
+    k = old.find('-- comerciantes do Forever anotados')
+    if k >= 0:
+        L.append(old[k:].rstrip('\n'))
 with open(out, 'w', encoding='utf-8', newline='\n') as fo:
     fo.write('\n'.join(L) + '\n')
 print('receitas', total, {PROFS[p]: len(recipes[p]) for p in recipes}, 'itens', len(items_needed), 'pergaminhos', len(ritems_out), 'instrutor', len(train), 'bytes', os.path.getsize(out))

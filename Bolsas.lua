@@ -251,6 +251,42 @@ local function Cols(p)
 	return math.max(6, math.min(16, tonumber(D().cols) or 10))
 end
 
+-- Usar item (clique direito): o jogo pergunta ao banco dele "que tipo de banco está
+-- aberto?" mesmo com o banco FECHADO, porque o painel de dentro (BankPanel) continua
+-- "mostrado" dentro da janela escondida. Se a última abertura do banco ficou manchada
+-- (fechar/abrir as bolsas por aqui mancha o estado delas, e o banco lê isso ao abrir),
+-- o tipo guardado vem manchado e usar receita/magia era bloqueado até o /reload
+-- ("Engenhoca tentou executar uma ação...", UseContainerItem). Então, só durante o
+-- clique e só com o banco fechado, o painel fica escondido: o jogo nem lê o tipo.
+-- Como a janela de fora já está escondida, isto não dispara nada do banco.
+local panelOff
+local function PanelBack()
+	local bp = panelOff
+	if not bp then return end
+	if InCombatLockdown() and bp:IsProtected() then return end -- (volta ao sair do combate)
+	panelOff = nil
+	bp:Show()
+end
+local function PanelHide()
+	local bf = rawget(_G, "BankFrame")
+	local bp = bf and bf.BankPanel
+	if panelOff or not bp or bf:IsShown() or not bp:IsShown() then return end
+	if InCombatLockdown() and bp:IsProtected() then return end
+	panelOff = bp
+	bp:Hide()
+end
+do
+	-- em combate um painel protegido não pode ser mexido: esconde na entrada e devolve na saída
+	local ev = CreateFrame("Frame")
+	ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	ev:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_ENABLED" then PanelBack() return end
+		local bp = rawget(_G, "BankFrame") and BankFrame.BankPanel
+		if bp and bp:IsProtected() then PanelHide() end
+	end)
+end
+
 -- botão de item do jogo (um por espaço mostrado; criado fora de combate)
 local function GetButton(p, i)
 	local b = p.buttons[i]
@@ -267,6 +303,12 @@ local function GetButton(p, i)
 	b.ilvlText:SetPoint("TOPLEFT", 2, -2)
 	b.ilvlText:SetTextColor(1, 1, 1)
 	b.bugOwner = p
+	b:HookScript("PreClick", function(_, button)
+		if button ~= "RightButton" then return end
+		PanelHide()
+		if panelOff then C_Timer.After(0, PanelBack) end -- (garantia, se o PostClick não vier)
+	end)
+	b:HookScript("PostClick", PanelBack)
 	p.buttons[i] = b
 	return b
 end
