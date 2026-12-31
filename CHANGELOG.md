@@ -1,5 +1,13 @@
 # Engenhoca
 
+## 1.0.66
+
+- Chat translator, Portuguese to English: rewritten. It now follows English grammar (questions, tenses, negatives, word order) instead of swapping word by word, knows more than 2,500 extra words and expressions, understands chat slang, typos and swear words, and the "Use" preview now shows up whenever you type Portuguese.
+- New: the auction house Professions tab now has "Make gold" next to "Shopping" (it opens by itself for a profession at max skill). For each profitable craft it shows material cost, sale price, sellers and profit, how much the sale price and the materials went up or down against their usual price, and the last 10 days as small bars. Sort by best profit, sale rising or materials falling. Prices are kept per day for up to 30 days, now also for the materials your professions use.
+- New: "Make gold". At max skill the profession guide now shows what is most profitable to craft, comparing the materials you would buy now with the auction house sale price (minus the 5% cut), both for recipes you know and for the ones worth learning, with how to get each recipe. Made-up prices are kept out: it counts how many people sell each item (run "Update prices" once), uses the market price instead of a lone listing, and falls back to the usual price when today's is spiking.
+- Cooking: the route no longer sends you to a trainer for ranks trainers don't teach. Expert is the Expert Cookbook (Shandrina in Ashenvale / Wulan in Desolace) and Artisan is the Clamlette Surprise quest (Dirge Quikcleave in Gadgetzan), now with the items it asks for.
+- Comic frames: your name and the target's name no longer stay blank until a /reload (they were written before the game had finished loading the comic font).
+
 ## 1.0.65
 
 - Bags: fixed "Engenhoca tried to perform an action that was blocked" when right-clicking a recipe or another usable item after visiting the bank.

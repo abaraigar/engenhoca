@@ -45,6 +45,7 @@ NS.DEFAULTS.prof = {
 	exclude = {},   -- [personagem] = { [linha] = { [receita] = true } }
 	known = {},     -- [personagem] = { [receita] = true } (visto na janela da profissão)
 	trainer = {},   -- [linha] = { [receita] = { nível, custo }, _max = maior nível visto }
+	gold = {},      -- [personagem] = { [linha] = true | false } ("Ganhar ouro"; sem nada = no nível máximo)
 	-- miniPos = { x, y } (guia solto)
 }
 local function D() return NS.db.prof end
@@ -99,7 +100,16 @@ PR.MAX = 300
 -- Arathi / Balai Lok'Wein no Pântano Vadeoso); Artesão é a missão Triagem
 -- (Doutor Gustaf VanHowzen em Theramore / Doutor Gregory Victor em Martelo Raivoso),
 -- pede 225 e nível 35 (guias do Forever: Wowhead, Method)
+-- Culinária: Especialista é um livro (Shandrina em Vale Gris / Wulan em Desolação);
+-- Artesão é a missão do Funesto Marrão em Geringontzan (as duas facções), pede 225
+-- e nível 35 (wow-professions.com/forever; NPCs, missão e itens: wowhead.com/forever)
+-- items = o que a missão pede: { item, quantos }
 PR.RANK_SRC = {
+	[185] = {
+		[150] = { kind = "book", item = 16072, ids = { 3955, 12033 }, need = 125 },
+		[225] = { kind = "quest", quest = { 6610 }, title = "PROF_Q_CLAMLETTE", ids = { 8125 }, need = 225, lvl = 35,
+			items = { { 12207, 12 }, { 7974, 10 }, { 8932, 20 } } },
+	},
 	[129] = {
 		[150] = { kind = "book", item = 16084, ids = { 2805, 13476 }, need = 125 },
 		[225] = { kind = "quest", quest = { 6624, 6622 }, ids = { 12939, 12920 }, need = 225, lvl = 35 },
@@ -115,7 +125,7 @@ function PR.GateSrcName(src)
 			if f then ok, t = pcall(f, q) end
 			if ok and type(t) == "string" and t ~= "" then return string.format(L.PROF_GATE_QUEST, t) end
 		end
-		return string.format(L.PROF_GATE_QUEST, L.PROF_Q_TRIAGE)
+		return string.format(L.PROF_GATE_QUEST, L[src.title or "PROF_Q_TRIAGE"])
 	end
 	return PR.ItemName(src.item)
 end
@@ -463,6 +473,12 @@ end
 ------------------------------------------------------------------------
 local function AHPrice(id)
 	local AH = NS.Leilao
+	-- ("Ganhar ouro": o preço de mercado, porque um anúncio solto e barato não dá para
+	-- comprar os materiais de verdade)
+	if PR.useMarket and AH and AH.Market then
+		local ok, m = pcall(AH.Market, id)
+		if ok and type(m) == "number" and m > 0 then return m end
+	end
 	if AH and AH.Price then
 		local ok, p = pcall(AH.Price, id)
 		if ok and type(p) == "number" and p > 0 then return p end
@@ -1079,6 +1095,139 @@ function PR.Invalidate()
 	wipe(planCache)
 	wipe(srcCache)
 	wipe(specCache)
+end
+
+------------------------------------------------------------------------
+-- Ganhar ouro: o que dá lucro fazer com a profissão (material comprado agora
+-- contra o que o item rende no leilão, já sem os 5%).
+-- Cuidados com preço furado:
+--   * usa o preço de mercado (15% mais baratos das unidades), não o menor anúncio;
+--   * se subiu muito acima do preço de costume (3 dias ou mais), vale o de costume;
+--   * com menos de 3 vendedores, preço velho, material sem preço ou lucro bom
+--     demais com pouca gente vendendo, vai para "Preço duvidoso", fora da lista.
+------------------------------------------------------------------------
+PR.GOLD = { SELLERS = 3, OLD = 48 * 3600, SPIKE = 1.5, TOO_GOOD = 5, TOO_GOOD_SELLERS = 5, MIN = 100, MARGIN = 0.05 }
+
+-- ["id:123"] = true: o que as suas profissões fazem e usam (o histórico de preço guarda)
+function PR.GoldWatch()
+	local now = GetTime and GetTime() or 0
+	if PR.goldWatch and now - PR.goldWatchAt < 60 then return PR.goldWatch end
+	local set = {}
+	for line in pairs(PR.Mine()) do
+		if PD.recipes[line] then
+			for _, r in ipairs(Recipes(line)) do
+				if r.out > 0 then
+					set["id:" .. r.out] = true
+					for _, rg in ipairs(r.reag) do set["id:" .. rg[1]] = true end
+				end
+			end
+		end
+	end
+	PR.goldWatch, PR.goldWatchAt = set, now
+	return set
+end
+
+-- mostrar "Ganhar ouro" nesta profissão? A sua escolha; sem ela, só no nível máximo
+function PR.GoldOn(line, skill)
+	if not PR.Mine()[line] then return false end
+	local v = CharTable("gold")[line]
+	if v == nil then return (skill or 0) >= PR.MAX end
+	return v and true or false
+end
+function PR.SetGold(line, v) CharTable("gold")[line] = v and true or false end
+
+-- a conta de uma receita (com PR.useMarket ligado); nil = sem preço ou sem lucro
+local function GoldEntry(r, q)
+	local G = PR.GOLD
+	local e = { r = r, mats = {}, cost = 0, sellers = q.s, t = q.t }
+	for _, rg in ipairs(r.reag) do
+		local p, how, via = UnitPrice(rg[1])
+		if how == "guess" then e.why, e.whyItem = "nomat", rg[1] end
+		e.mats[#e.mats + 1] = { id = rg[1], q = rg[2], p = p, how = how, via = via }
+		e.cost = e.cost + p * rg[2]
+	end
+	e.sale = q.m
+	if (q.days or 0) >= 3 and q.med and q.m > q.med * G.SPIKE then e.sale, e.spike = q.med, q.m end
+	e.profit = e.sale * r.n * 0.95 - e.cost
+	if e.profit < math.max(G.MIN, e.cost * G.MARGIN) then return nil end
+	-- subindo ou descendo: a venda e o material (só o que se compra no leilão varia)
+	local AH = NS.Leilao
+	if AH.Change then
+		e.salePct = AH.Change(r.out)
+		local was, any = 0, false
+		for _, m in ipairs(e.mats) do
+			local base
+			if m.how == "ah" then m.pct, base = AH.Change(m.id) end
+			if base then any = true end
+			was = was + (base or m.p) * m.q
+		end
+		if any and was > 0 then e.costPct = (e.cost - was) / was end
+	end
+	if e.why then return e end
+	if not q.s then e.why = "count"
+	elseif ((time and time()) or 0) - q.t > G.OLD then e.why = "old"
+	elseif q.s < G.SELLERS then e.why = "few"
+	elseif e.sale * r.n > e.cost * G.TOO_GOOD and q.s < G.TOO_GOOD_SELLERS then e.why = "good" end
+	return e
+end
+
+-- { know = {}, learn = {}, doubt = {}, priced = quantos com preço, counted = quantos com contagem }
+function PR.GoldList(line)
+	local now = GetTime and GetTime() or 0
+	PR.goldCache = PR.goldCache or {}
+	local c = PR.goldCache[line]
+	if c and c.v == (PR.version or 0) and now - c.at < 10 then return c end
+	c = { line = line, v = PR.version or 0, at = now, know = {}, learn = {}, doubt = {}, priced = 0, counted = 0 }
+	local AH = NS.Leilao
+	if not (AH and AH.Quote) then return c end
+	local all = {}
+	priceCache, PR.useMarket = {}, true
+	local ok, err = pcall(function()
+		for _, r in ipairs(Recipes(line)) do
+			local q = r.out > 0 and #r.reag > 0 and ClassOK(r) and AH.Quote(r.out)
+			if q then
+				c.priced = c.priced + 1
+				if q.s then c.counted = c.counted + 1 end
+				all[#all + 1] = GoldEntry(r, q)
+			end
+		end
+	end)
+	priceCache, PR.useMarket = nil, nil
+	if not ok then c.err = err end
+	for _, e in ipairs(all) do
+		local r = e.r
+		e.known = Known(r.s) or r.flags % 4 >= 2
+		e.score = e.profit
+		local list = c.know
+		if not e.known then
+			list = c.learn
+			e.lv, e.est = LearnLevel(r)
+			if not SpecOK(r) then
+				e.how = "blocked"
+			else
+				local how, item, lcost = HowToGet(r)
+				e.how, e.item, e.lcost = how or "drop", item, lcost or 0
+			end
+			-- (a receita também custa: conta como dividida em 10 vendas; a que não dá
+			-- para comprar nem aprender agora vem depois das que dão)
+			e.score = e.profit - (e.lcost or 0) / 10
+			if e.how == "blocked" or e.how == "drop" then e.later = true end
+			if (e.lv or 0) > PR.MAX then list = nil end
+		end
+		if list then
+			if e.why then list = c.doubt end
+			list[#list + 1] = e
+		end
+	end
+	for _, list in ipairs({ c.know, c.learn, c.doubt }) do
+		table.sort(list, function(a, b)
+			if (a.later or false) ~= (b.later or false) then return not a.later end
+			if a.score ~= b.score then return a.score > b.score end
+			return a.r.s < b.r.s
+		end)
+	end
+	PR.goldCache[line] = c
+	return c
 end
 
 -- a linha atual da rota para um nível: o passo, e quantos crafts faltam nele
@@ -2054,6 +2203,252 @@ local function ToolsText(r)
 	return s
 end
 
+-- dinheiro curto: sem cobre acima de 1 de ouro, sem prata acima de 100
+function PR.MoneyShort(c)
+	c = math.floor((c or 0) + 0.5)
+	if c >= 1000000 then c = math.floor(c / 10000 + 0.5) * 10000
+	elseif c >= 10000 then c = math.floor(c / 100 + 0.5) * 100 end
+	return Money(c)
+end
+
+-- como conseguir uma receita que você não tem: texto e o que o botão faz
+-- (texto, "trainer" | "vendor" | "scroll" | "drop" | nil, o pergaminho)
+function PR.GoldHow(e)
+	local r = e.r
+	if e.how == "trainer" then
+		return PR.LearnText({ r = r, how = "trainer", lv = e.lv, est = e.est, lcost = e.lcost }), "trainer"
+	end
+	if e.how == "item" then
+		local txt = PR.LearnText({ r = r, how = "item", item = e.item, lv = e.lv, lcost = e.lcost })
+		return txt, (PR.VendorSells(e.item) and Count(e.item) == 0) and "vendor" or "scroll", e.item
+	end
+	if e.how == "blocked" then
+		local it = r.items[1]
+		local ri = it and PD.recipeItems[it]
+		local spec = ri and (ri[6] or 0) > 0 and not HasSpell(ri[6]) and ri[6]
+		if not it then
+			local ids = PR.TrainerIds(r.line, r)
+			spec = ids and ids[1] and PR.SPEC_SPELL[ids[1]]
+		end
+		if spec then return string.format(L.GOLD_NEED_SPEC, PR.SpellName(spec)), nil, it end
+		if ri and (ri[4] or 0) > 0 then
+			local name
+			local R = C_Reputation
+			if R and R.GetFactionDataByID then
+				local ok, v = pcall(R.GetFactionDataByID, ri[4])
+				name = ok and type(v) == "table" and v.name or nil
+			elseif rawget(_G, "GetFactionInfoByID") then
+				local ok, n = pcall(GetFactionInfoByID, ri[4])
+				name = ok and n or nil
+			end
+			local stand = rawget(_G, "FACTION_STANDING_LABEL" .. ((ri[5] or 0) + 1)) or "?"
+			if type(name) ~= "string" or IsSecret(name) then return string.format(L.GOLD_NEED_REP0, stand), "vendor", it end
+			return string.format(L.GOLD_NEED_REP, stand, name), "vendor", it
+		end
+		return L.GOLD_NO_WAY, nil, it
+	end
+	-- só cai de monstro ou missão: o que o Questie souber
+	local it = r.items[1]
+	if not it then return L.GOLD_NO_WAY, nil end
+	return PR.ItemName(it) .. ": " .. PR.WhereText(it), "drop", it
+end
+function PR.GoldGo(e)
+	local _, act, it = PR.GoldHow(e)
+	if act == "trainer" then return PR.GoTrainer(e.r.line, e.r) end
+	if act == "vendor" then return PR.GoVendor(it) end
+	if act == "scroll" then return PR.ScrollClick(it) end
+	if act == "drop" then return PR.WhereGo(it) end
+end
+-- por que o preço é duvidoso
+function PR.GoldWhy(e)
+	if e.why == "nomat" then return string.format(L.GOLD_WHY_nomat, PR.ItemName(e.whyItem)) end
+	if e.why == "few" or e.why == "good" then return string.format(L["GOLD_WHY_" .. e.why], e.sellers or 0) end
+	return e.why and L["GOLD_WHY_" .. e.why] or nil
+end
+-- sem lista: por quê (nil = tem lista)
+function PR.GoldEmpty(g)
+	if g.priced == 0 then return L.GOLD_NOSCAN end
+	if g.counted == 0 then return L.GOLD_NOCOUNT end
+	if #g.know == 0 and #g.learn == 0 then return L.GOLD_NONE end
+end
+
+-- a parte de baixo da página (opções): igual na rota e em "Ganhar ouro"
+function PR.ViewTail(v, y)
+	y = y + 16
+	if v.optMini then
+		v.optMini:ClearAllPoints(); v.optMini:SetPoint("TOPLEFT", 0, -y)
+		v.optHelp:ClearAllPoints(); v.optHelp:SetPoint("TOPLEFT", 330, -y)
+		y = y + 30
+		if v.optFish then
+			v.optFish:ClearAllPoints(); v.optFish:SetPoint("TOPLEFT", 0, -y)
+			y = y + 44
+		end
+	end
+	v.endMark:ClearAllPoints()
+	v.endMark:SetPoint("TOPLEFT", 0, -(y + 10))
+	v.height = y + 10
+	if v.after then v.after(v) end
+end
+
+-- "Ganhar ouro" na janela: o que você já sabe fazer, o que vale aprender e, fechado
+-- embaixo, o que tem preço duvidoso. Clique abre a conta.
+function PR.GoldView(v, line, y)
+	local body, VW = v.body, v.W
+	v.warn:Hide(); v.unex:Hide()
+	v.shopTitle:SetText("")
+	for _, l in ipairs(v.shop) do l:Hide() end
+	local g = PR.GoldList(line)
+	v.sum:SetText(string.format(L.GOLD_TITLE, PR.Name(line)))
+	v.sum:ClearAllPoints(); v.sum:SetPoint("TOPLEFT", 0, -y)
+	y = y + 22
+	v.money:SetText(PR.GoldEmpty(g) or L.GOLD_NOTE)
+	v.money:ClearAllPoints(); v.money:SetPoint("TOPLEFT", 0, -y)
+	v.money:SetWidth(VW); v.money:Show()
+	y = y + (v.money:GetStringHeight() or 12) + 4
+	local AH = NS.Leilao
+	local last = AH and AH.LastScan and AH.LastScan()
+	v.sub:SetText(last and string.format(L.PROF_PRICES_AH, AH.Ago and AH.Ago(last) or "?") or "")
+	v.sub:ClearAllPoints(); v.sub:SetPoint("TOPLEFT", 0, -y)
+	y = y + 26
+	v.open = v.open or {}
+	local ri = 0
+	local function Row()
+		ri = ri + 1
+		local r = v.rows[ri]
+		if not r then r = NewRow(body); v.rows[ri] = r end
+		if v.dets[ri] then v.dets[ri]:Hide() end
+		r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetWidth(VW); r:Show()
+		r.bg:SetColorTexture(1, 1, 1, 0)
+		r.icon:SetTexture(nil); r.icon:SetDesaturated(false)
+		r.mark:SetText(""); r.name:SetText(""); r.range:SetText(""); r.count:SetText(""); r.cost:SetText("")
+		r:SetScript("OnClick", nil); r:SetScript("OnEnter", nil); r:SetScript("OnLeave", nil)
+		y = y + ROW_H
+		return r
+	end
+	local function Detail(e, idx)
+		local det = v.dets[idx]
+		if not det then det = DetailBox(body); v.dets[idx] = det end
+		det:ClearAllPoints(); det:SetPoint("TOPLEFT", 0, -y); det:SetWidth(VW); det:Show()
+		for _, l in ipairs(det.lines) do l:Hide() end
+		for _, b in ipairs(det.buttons) do b:Hide() end
+		local dy, li = 6, 0
+		local function Line(icon, text, right, click, tip)
+			li = li + 1
+			local l = DLine(det, li)
+			l:ClearAllPoints()
+			l:SetPoint("TOPLEFT", 44, -dy); l:SetPoint("RIGHT", det, "RIGHT", -12, 0)
+			l.icon:SetTexture(icon); l.text:SetText(text); l.right:SetText(right or "")
+			l:SetScript("OnClick", click)
+			l:SetScript("OnEnter", nil); l:SetScript("OnLeave", nil)
+			if tip then Tip(l, tip) end
+			l:Show()
+			dy = dy + 18
+		end
+		local why = PR.GoldWhy(e)
+		if why then Line("Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew", "|cffff9a40" .. why .. "|r") end
+		local act
+		if not e.known then
+			local txt, a, it = PR.GoldHow(e)
+			act = a
+			Line(it and PR.ItemIcon(it) or "Interface\\Icons\\INV_Misc_Book_09", txt, nil,
+				it and function() PR.ScrollClick(it) end or nil, it and function(tt) PR.ScrollTip(tt, it) end or nil)
+			if (e.lcost or 0) > 0 then
+				Line("Interface\\Icons\\INV_Misc_Coin_01", string.format(L.GOLD_PAYS, math.max(1, math.ceil(e.lcost / e.profit))),
+					PR.MoneyShort(e.lcost))
+			end
+		end
+		-- a conta: material, venda, lucro
+		for _, m in ipairs(e.mats) do
+			local id = m.id
+			local src = L["PROF_SRC_" .. m.how] or ""
+			if m.how == "make" and m.via then src = string.format(L.PROF_SRC_make, PR.RecipeName(m.via)) end
+			local have = Count(id)
+			Line(PR.ItemIcon(id), string.format("%s  |cff%s%d/%d|r", PR.ItemName(id), have >= m.q and "6fd36a" or "ff7a5a", have, m.q),
+				src .. "  " .. PR.MoneyShort(m.p * m.q), function() PR.WhereGo(id) end, function(tt)
+					tt:AddLine(PR.ItemName(id), 1, 0.82, 0)
+					PR.WhereTip(tt, id)
+					tt:AddLine(" ")
+					tt:AddLine(L.PROF_W_CLICK, 0.6, 0.6, 0.6, true)
+				end)
+		end
+		local out = e.r.out
+		Line(PR.ItemIcon(out), string.format(e.spike and L.GOLD_SALE_USUAL or L.GOLD_SALE, e.r.n),
+			PR.MoneyShort(e.sale * e.r.n * 0.95), function()
+				local ahf = rawget(_G, "AuctionHouseFrame")
+				if ahf and ahf:IsShown() then PR.SearchAH(PR.ItemName(out)) end
+			end, function(tt)
+				tt:AddLine(PR.ItemName(out), 1, 0.82, 0)
+				tt:AddLine(L.GOLD_SALE_TT, 1, 1, 1, true)
+				if e.spike then tt:AddLine(string.format(L.GOLD_SPIKE_TT, Money(e.spike), Money(e.sale)), 1, 0.62, 0.2, true) end
+			end)
+		if e.r.flags % 2 == 1 then Line("Interface\\Icons\\INV_Misc_PocketWatch_01", L.GOLD_COOLDOWN) end
+		local tools = ToolsText(e.r)
+		if tools then Line("Interface\\Icons\\Trade_BlackSmithing", tools) end
+		if act then
+			local b = DButton(det, 1, 190, act == "trainer" and L.PROF_GO_TRAINER or act == "vendor" and L.PROF_GO_VENDOR
+				or act == "drop" and L.GOLD_GO_DROP or L.GOLD_GO_SCROLL)
+			b:ClearAllPoints(); b:SetPoint("TOPLEFT", 44, -(dy + 4))
+			b:SetScript("OnClick", function() PR.GoldGo(e) end)
+			dy = dy + 28
+		end
+		det:SetHeight(dy + 6)
+		y = y + dy + 8
+	end
+	local function List(title, list, max)
+		if #list == 0 then return end
+		local h = Row()
+		h.icon:SetTexture(nil)
+		h.name:SetText(title); h.name:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+		h.range:SetText(L.GOLD_C_COST); h.count:SetText(L.GOLD_C_SELLERS); h.cost:SetText(L.GOLD_C_PROFIT)
+		for i = 1, math.min(#list, max) do
+			local e = list[i]
+			local r = Row()
+			local idx = ri
+			local key = "g" .. e.r.s
+			r.icon:SetTexture(PR.RecipeIcon(e.r))
+			r.icon:SetDesaturated(e.later or false)
+			r.name:SetText(PR.RecipeName(e.r) .. (e.r.n > 1 and (" x" .. e.r.n) or ""))
+			local col = e.later and C.muted or C.text
+			r.name:SetTextColor(col[1], col[2], col[3])
+			r.range:SetText(PR.MoneyShort(e.cost))
+			r.count:SetText(e.sellers and tostring(e.sellers) or "?")
+			r.cost:SetText((e.why and "|cffff9a40" or "|cff6fd36a") .. "+|r" .. PR.MoneyShort(e.profit))
+			r:SetScript("OnClick", function() v.open[key] = not v.open[key]; PR.Refresh() end)
+			Tip(r, function(tt)
+				tt:AddLine(PR.RecipeName(e.r), 1, 0.82, 0)
+				tt:AddLine(string.format(L.GOLD_ROW_TT, PR.MoneyShort(e.cost), PR.MoneyShort(e.sale * e.r.n * 0.95), PR.MoneyShort(e.profit)), 1, 1, 1, true)
+				if not e.known then tt:AddLine((PR.GoldHow(e)), 0.6, 0.8, 1, true) end
+				local w = PR.GoldWhy(e)
+				if w then tt:AddLine(w, 1, 0.62, 0.2, true) end
+			end)
+			if v.open[key] then
+				r.bg:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.10)
+				Detail(e, idx)
+			end
+		end
+		y = y + 10
+	end
+	List(L.GOLD_KNOW, g.know, 15)
+	List(L.GOLD_LEARN, g.learn, 15)
+	-- duvidosos: fechado (só abre se você quiser ver)
+	if #g.doubt > 0 and g.counted > 0 then
+		local r = Row()
+		r.mark:SetText(v.doubt and "-" or "+")
+		r.mark:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		r.name:SetText(string.format(L.GOLD_DOUBT, #g.doubt))
+		r.name:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+		r:SetScript("OnClick", function() v.doubt = not v.doubt; PR.Refresh() end)
+		Tip(r, function(tt)
+			tt:AddLine(string.format(L.GOLD_DOUBT, #g.doubt), 1, 0.82, 0)
+			tt:AddLine(L.GOLD_DOUBT_TT, 1, 1, 1, true)
+		end)
+		if v.doubt then List("", g.doubt, 20) end
+	end
+	for i = ri + 1, #v.rows do v.rows[i]:Hide() end
+	for i = ri + 1, #v.dets do if v.dets[i] then v.dets[i]:Hide() end end
+	return PR.ViewTail(v, y)
+end
+
 local function LayoutView(v)
 	local body = v.body
 	if not (body and body:IsVisible()) then return end
@@ -2096,19 +2491,38 @@ local function LayoutView(v)
 	end
 	for i = #order + 1, #v.chips do v.chips[i]:Hide() end
 	y = y + 38
-	-- até onde
+	-- até onde (ou "Ganhar ouro": o que dá lucro fazer)
+	local mk = mine[line]
+	local gold = PR.GoldOn(line, mk and mk.rank)
+	if not v.goldBtn then
+		v.goldBtn = UI.Button(body, 110, 26, L.GOLD_BTN, "flat")
+		Tip(v.goldBtn, function(tt)
+			tt:AddLine(L.GOLD_BTN, 1, 0.82, 0)
+			tt:AddLine(L.GOLD_BTN_TT, 1, 1, 1, true)
+		end)
+	end
+	v.goldBtn:SetShown(mk ~= nil)
+	v.goldBtn:ClearAllPoints()
+	v.goldBtn:SetPoint("TOPLEFT", 40 + 4 * 58 + 8, -y)
+	UI.Paint(v.goldBtn.edge, gold and C.gold or C.line)
+	if gold then v.goldBtn.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(v.goldBtn.fill, C.panel) end
+	do
+		local col = gold and C.gold or C.muted
+		v.goldBtn.text:SetTextColor(col[1], col[2], col[3])
+	end
+	v.goldBtn:SetScript("OnClick", function() PR.SetGold(line, true); PR.Refresh() end)
 	v.toLbl:ClearAllPoints()
 	v.toLbl:SetPoint("TOPLEFT", 0, -(y + 6))
 	for i, val in ipairs({ 75, 150, 225, 300 }) do
 		local b = v.tos[i]
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", 40 + (i - 1) * 58, -y)
-		local sel = PR.Target(line) == val
+		local sel = PR.Target(line) == val and not gold
 		UI.Paint(b.edge, sel and C.gold or C.line)
 		if sel then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
 		local col = sel and C.gold or C.muted
 		b.text:SetTextColor(col[1], col[2], col[3])
-		b:SetScript("OnClick", function() PR.SetTarget(line, val) end)
+		b:SetScript("OnClick", function() PR.SetGold(line, false); PR.SetTarget(line, val) end)
 	end
 	if v.winBtn then
 		v.winBtn:ClearAllPoints()
@@ -2116,6 +2530,7 @@ local function LayoutView(v)
 		v.winBtn:SetScript("OnClick", function() PR.OpenRoute(line) end)
 	end
 	y = y + 36
+	if gold then return PR.GoldView(v, line, y) end
 	-- resumo
 	local plan, skill, m = PR.PlanFor(line)
 	local to = PR.Target(line)
@@ -2227,6 +2642,15 @@ local function LayoutView(v)
 				if gs then tt:AddLine(string.format(g.src and L.PROF_GATE_WHO_SRC or L.PROF_GATE_WHO, gs.name, ZName(gs.map)), 0.45, 0.85, 0.45, true) end
 				tt:AddLine(string.format(g.src and L["PROF_GATE_TT_" .. g.src.kind] or L.PROF_GATE_TT, g.need, g.lvl), 1, 1, 1, true)
 				if g.est then tt:AddLine(L.PROF_GATE_EST_TT, 1, 0.62, 0.2, true) end
+				-- (o que a missão pede: tem / precisa)
+				if g.src and g.src.items then
+					tt:AddLine(L.PROF_MINI_MATS, 1, 0.82, 0)
+					for _, it in ipairs(g.src.items) do
+						local have = Count(it[1])
+						local c = have >= it[2] and C.on or C.enemy
+						tt:AddDoubleLine(PR.ItemName(it[1]), have .. "/" .. it[2], 1, 1, 1, c[1], c[2], c[3])
+					end
+				end
 			end)
 			y = y + ROW_H
 		elseif row.gap then
@@ -2437,20 +2861,7 @@ local function LayoutView(v)
 	end
 	for i = si + 1, #v.shop do v.shop[i]:Hide() end
 	-- opções
-	y = y + 16
-	if v.optMini then
-		v.optMini:ClearAllPoints(); v.optMini:SetPoint("TOPLEFT", 0, -y)
-		v.optHelp:ClearAllPoints(); v.optHelp:SetPoint("TOPLEFT", 330, -y)
-		y = y + 30
-		if v.optFish then
-			v.optFish:ClearAllPoints(); v.optFish:SetPoint("TOPLEFT", 0, -y)
-			y = y + 44
-		end
-	end
-	v.endMark:ClearAllPoints()
-	v.endMark:SetPoint("TOPLEFT", 0, -(y + 10))
-	v.height = y + 10
-	if v.after then v.after(v) end
+	return PR.ViewTail(v, y)
 end
 function PR.Layout() return LayoutView(page) end
 PR.LayoutView = LayoutView
@@ -3229,6 +3640,63 @@ local function MiniGather(line, kind)
 	mini:Show()
 end
 
+-- guia pequeno no nível máximo: os 3 melhores que você já sabe fazer e os 2 que
+-- mais vale aprender (clique: a conta inteira na janela; setinha: leva até a receita)
+function PR.GoldMini(line)
+	local g = PR.GoldList(line)
+	mini.icon:Hide(); mini.name:Hide(); mini.left:Hide()
+	mini.barBg:Hide(); mini.bar:Hide(); mini.div2:Hide(); mini.next:SetText("")
+	local y, li = 34, 0
+	mini.matsLbl:ClearAllPoints(); mini.matsLbl:SetPoint("TOPLEFT", 12, -y)
+	mini.matsLbl:SetText(L.GOLD_MINI); mini.matsLbl:Show()
+	y = y + 18
+	local empty = PR.GoldEmpty(g)
+	if empty then
+		mini.learn:SetText(empty)
+		mini.learn:ClearAllPoints(); mini.learn:SetPoint("TOPLEFT", 12, -y); mini.learn:Show()
+		y = y + (mini.learn:GetStringHeight() or 14) + 8
+	else
+		local function Add(list, max)
+			for i = 1, math.min(#list, max) do
+				local e = list[i]
+				li = li + 1
+				local l = MiniLine(li)
+				l.icon:SetTexture(PR.RecipeIcon(e.r))
+				l.text:SetText(PR.RecipeName(e.r) .. (e.r.n > 1 and (" x" .. e.r.n) or ""))
+				l.count:SetText("+" .. PR.MoneyShort(e.profit))
+				l.count:SetTextColor(C.on[1], C.on[2], C.on[3])
+				l.cost:SetText(string.format(L.GOLD_MINI_COST, PR.MoneyShort(e.cost)))
+				l.src:SetText(e.known and L.GOLD_MINI_KNOW or ("|cffffd100" .. L.GOLD_MINI_LEARN .. "|r"))
+				l:SetScript("OnClick", function()
+					PR.SetGold(line, true)
+					PR.OpenRoute(line)
+					route.open["g" .. e.r.s] = true
+					PR.Refresh()
+				end)
+				Tip(l, function(tt)
+					tt:AddLine(PR.RecipeName(e.r), 1, 0.82, 0)
+					tt:AddLine(string.format(L.GOLD_ROW_TT, PR.MoneyShort(e.cost), PR.MoneyShort(e.sale * e.r.n * 0.95), PR.MoneyShort(e.profit)), 1, 1, 1, true)
+					if not e.known then tt:AddLine((PR.GoldHow(e)), 0.6, 0.8, 1, true) end
+					tt:AddLine(L.GOLD_MINI_CLICK, 0.6, 0.6, 0.6, true)
+				end)
+				local _, act = nil, nil
+				if not e.known then _, act = PR.GoldHow(e) end
+				l.go:SetShown(act ~= nil)
+				l.go:SetScript("OnClick", function() PR.GoldGo(e) end)
+				l:ClearAllPoints(); l:SetPoint("TOPLEFT", 12, -y); l:Show()
+				y = y + 32
+			end
+		end
+		Add(g.know, 3)
+		Add(g.learn, 5 - li > 2 and 2 or 5 - li)
+		y = y + 6
+	end
+	mini.open.text:SetText(L.GOLD_MINI_OPEN)
+	mini.open:ClearAllPoints(); mini.open:SetPoint("TOPLEFT", 12, -y)
+	mini:SetHeight(y + 30)
+	mini:Show()
+end
+
 function PR.UpdateMini()
 	if not NS.db then return end
 	local pf = ProfFrame()
@@ -3241,6 +3709,7 @@ function PR.UpdateMini()
 		return
 	end
 	BuildMini()
+	mini.open.text:SetText(L.PROF_OPEN_GUIDE)
 	pcall(mini.SetFrameLevel, mini, (pf:GetFrameLevel() or 1) + 20)
 	mini:ClearAllPoints()
 	-- à direita, depois das abinhas da janela da profissão; com o Mastercraft
@@ -3285,13 +3754,41 @@ function PR.UpdateMini()
 				mini.go:SetScript("OnClick", function() PR.GoTrainer(line, nil, g.cap) end)
 				mini.go:ClearAllPoints(); mini.go:SetPoint("TOPLEFT", 12, -76)
 				mini.go:Show()
-				mini.open:ClearAllPoints(); mini.open:SetPoint("TOPLEFT", 12, -106)
-				mini:SetHeight(136)
+				local gy = 106
+				-- a missão pede itens: tem / precisa e onde achar, como os materiais
+				if src and src.items then
+					mini.matsLbl:ClearAllPoints(); mini.matsLbl:SetPoint("TOPLEFT", 12, -gy)
+					mini.matsLbl:SetText(L.PROF_MINI_MATS); mini.matsLbl:Show()
+					gy = gy + 16
+					for i, it in ipairs(src.items) do
+						local l = MiniLine(i)
+						local id, need, have, bags = it[1], it[2], Count(it[1]), PR.BagCount(it[1])
+						local ok = have >= need
+						local inBank = ok and bags < need
+						local c = inBank and C.gold or (ok and C.on or C.enemy)
+						l.icon:SetTexture(PR.ItemIcon(id))
+						l.text:SetText(PR.ItemName(id))
+						l.count:SetText(string.format("%d/%d", have, need))
+						l.count:SetTextColor(c[1], c[2], c[3])
+						l.src:SetText(inBank and ("|cffffd100" .. string.format(L.PROF_IN_BANK, have - bags) .. "|r")
+							or ok and ("|cff6fd36a" .. L.PROF_SHOP_OK .. "|r") or PR.WhereText(id))
+						l.cost:SetText("")
+						ItemLine(l, id, PR.ItemName(id))
+						l:ClearAllPoints()
+						l:SetPoint("TOPLEFT", 12, -gy)
+						l:Show()
+						gy = gy + 32
+					end
+					gy = gy + 4
+				end
+				mini.open:ClearAllPoints(); mini.open:SetPoint("TOPLEFT", 12, -gy)
+				mini:SetHeight(gy + 30)
 				mini:Show()
 				return
 			end
 		end
 	end
+	if not st and skill >= PR.MAX then return PR.GoldMini(line) end
 	if not st then
 		mini.icon:SetTexture(ICONS[line])
 		mini.name:SetText(skill >= PR.Target(line) and L.PROF_MINI_DONE or L.PROF_MINI_NONE)
@@ -3648,6 +4145,309 @@ local function AHFit(p)
 	return fit
 end
 
+function PR.PaintAHBar(p, n, fit, maxOff)
+	-- barrinha de rolagem (arrastar, clicar na trilha ou a roda do mouse)
+	local sb = p.sb
+	sb:SetShown(maxOff > 0)
+	local trackH = fit * AH_ROW
+	sb:SetHeight(trackH)
+	sb.maxOff, sb.fit, sb.trackH = maxOff, fit, trackH
+	if maxOff > 0 then
+		local th = math.max(20, math.floor(trackH * fit / n))
+		local ty = math.floor((trackH - th) * ah.off / maxOff + 0.5)
+		sb.thumb:SetHeight(th)
+		sb.thumb:ClearAllPoints()
+		sb.thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
+		sb.thumbY, sb.thumbH = ty, th
+	end
+end
+
+------------------------------------------------------------------------
+-- A aba no modo "Ganhar ouro": o que dá lucro fazer, com o preço subindo ou
+-- descendo (contra o de costume) e os últimos 10 dias em barrinhas
+------------------------------------------------------------------------
+PR.GOLD_DAYS = 10
+-- qual modo vale: a mesma escolha da janela da rota (sem escolher: só no nível
+-- máximo); em "Todas", só quando todas já chegaram lá
+function PR.AHGold(mine)
+	if ah.sel ~= 0 then return PR.GoldOn(ah.sel, mine[ah.sel] and mine[ah.sel].rank) end
+	if D().ahGold ~= nil then return D().ahGold and true or false end
+	for _, line in ipairs(PR.LINES) do
+		if mine[line] and (mine[line].rank or 0) < PR.MAX then return false end
+	end
+	return true
+end
+function PR.PaintChip(b, on)
+	UI.Paint(b.edge, on and C.gold or C.line)
+	if on then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
+	local c = on and C.gold or C.text
+	b.text:SetTextColor(c[1], c[2], c[3])
+end
+-- [Compras] [Ganhar ouro] no canto direito; devolve a largura
+function PR.PaintAHMode(p, mine)
+	if not p.modes then
+		p.modes = {}
+		for i, o in ipairs({ { false, L.GOLD_AH_SHOP, L.GOLD_AH_SHOP_TT }, { true, L.GOLD_BTN, L.GOLD_BTN_TT } }) do
+			local b = UI.Button(p, 80, 24, o[2], "flat")
+			b:SetWidth(math.floor((b.text:GetStringWidth() or 60) + 22))
+			b.gold = o[1]
+			b:SetScript("OnClick", function()
+				if ah.sel == 0 then D().ahGold = o[1] else PR.SetGold(ah.sel, o[1]) end
+				ah.off = 0
+				PR.Refresh()
+				PR.PaintAH()
+			end)
+			Tip(b, function(tt)
+				tt:AddLine(o[2], 1, 0.82, 0)
+				tt:AddLine(o[3], 1, 1, 1, true)
+			end)
+			p.modes[i] = b
+		end
+		p.modes[2]:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -56)
+		p.modes[1]:SetPoint("RIGHT", p.modes[2], "LEFT", -4, 0)
+	end
+	local gold = PR.AHGold(mine)
+	for _, b in ipairs(p.modes) do PR.PaintChip(b, b.gold == gold) end
+	return (p.modes[1]:GetWidth() or 80) + (p.modes[2]:GetWidth() or 100) + 4
+end
+
+-- "+12%": verde quando é bom para você (venda subindo, material descendo)
+function PR.PctText(pct, goodUp)
+	if not pct then return "" end
+	local n = math.floor(pct * 100 + (pct >= 0 and 0.5 or -0.5))
+	if pct < 0 then n = math.ceil(pct * 100 - 0.5) end
+	if math.abs(n) < 3 then return "|cff8a8078=|r" end
+	return string.format("|cff%s%+d%%|r", (n > 0) == goodUp and "6fd36a" or "ff7a5a", math.max(-999, math.min(999, n)))
+end
+
+function PR.GoldTip(tt, e)
+	local AH = NS.Leilao
+	tt:AddLine(PR.RecipeName(e.r) .. (e.r.n > 1 and (" x" .. e.r.n) or ""), 1, 0.82, 0)
+	tt:AddLine(PR.Name(e.r.line), 0.6, 0.6, 0.6)
+	if not e.known then tt:AddLine((PR.GoldHow(e)), 0.6, 0.8, 1, true) end
+	if (e.lcost or 0) > 0 then
+		tt:AddLine(string.format(L.GOLD_PAYS, math.max(1, math.ceil(e.lcost / e.profit))) .. "  (" .. PR.MoneyShort(e.lcost) .. ")", 0.6, 0.8, 1, true)
+	end
+	tt:AddLine(" ")
+	for _, m in ipairs(e.mats) do
+		local pct = PR.PctText(m.pct, false)
+		tt:AddDoubleLine(m.q .. "x " .. PR.ItemName(m.id), (pct ~= "" and (pct .. "  ") or "") .. PR.MoneyShort(m.p * m.q), 1, 1, 1, 1, 1, 1)
+	end
+	tt:AddDoubleLine(L.GOLD_C_COST, PR.MoneyShort(e.cost), 1, 0.82, 0, 1, 1, 1)
+	tt:AddDoubleLine(string.format(e.spike and L.GOLD_SALE_USUAL or L.GOLD_SALE, e.r.n), PR.MoneyShort(e.sale * e.r.n * 0.95), 1, 0.82, 0, 1, 1, 1)
+	tt:AddDoubleLine(L.GOLD_C_PROFIT, PR.MoneyShort(e.profit), 1, 0.82, 0, 0.44, 0.83, 0.42)
+	if e.spike then tt:AddLine(string.format(L.GOLD_SPIKE_TT, Money(e.spike), Money(e.sale)), 1, 0.62, 0.2, true) end
+	tt:AddLine(" ")
+	-- o preço de venda nos dias vistos (do mais novo para o mais velho)
+	local days, first = AH.LastDays(e.r.out, 30)
+	local n = 0
+	for i = #days, 1, -1 do
+		if days[i] and n < 6 then
+			if n == 0 then tt:AddLine(L.GOLD_HIST, 1, 0.82, 0) end
+			n = n + 1
+			tt:AddDoubleLine(i == #days and L.UP_T_TODAY or AH.DayLabel(first + i - 1), Money(days[i]), 0.8, 0.8, 0.8, 1, 1, 1)
+		end
+	end
+	if not e.salePct then tt:AddLine(L.GOLD_NOTREND, 0.6, 0.6, 0.6, true) end
+	tt:AddLine(e.known and L.GOLD_AH_CLICK or L.GOLD_AH_CLICK_LEARN, 0.6, 0.6, 0.6, true)
+end
+
+function PR.GoldRow(p, i)
+	local r = ah.grows[i]
+	if r then return r end
+	r = CreateFrame("Button", nil, p)
+	r:SetHeight(AH_ROW)
+	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	local hl = r:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.07)
+	r.icon = r:CreateTexture(nil, "ARTWORK")
+	r.icon:SetSize(18, 18)
+	r.icon:SetPoint("LEFT", 4, 0)
+	r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	local function Text(x, w)
+		local t = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+		t:SetPoint("LEFT", x, 0)
+		if w then t:SetWidth(w); t:SetWordWrap(false) end
+		return t
+	end
+	r.head = UI.Label(r, "", "GameFontNormalSmall", C.gold)
+	r.head:SetPoint("LEFT", 4, -2)
+	r.name = Text(28, 184)
+	r.cost, r.costPct = Text(216), Text(290)
+	r.sale, r.salePct = Text(340), Text(414)
+	r.sellers = Text(560)
+	r.profit = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+	r.profit:SetPoint("RIGHT", -8, 0)
+	r.profit:SetJustifyH("RIGHT")
+	-- os últimos dias, uma barrinha por dia (sem leitura no dia: um tracinho apagado)
+	r.bars = {}
+	for d = 1, PR.GOLD_DAYS do
+		local t = r:CreateTexture(nil, "ARTWORK")
+		t:SetSize(5, 2)
+		t:SetPoint("BOTTOMLEFT", 464 + (d - 1) * 7, 3)
+		r.bars[d] = t
+	end
+	r:SetScript("OnEnter", function(self)
+		if not self.e then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		PR.GoldTip(GameTooltip, self.e)
+		GameTooltip:Show()
+	end)
+	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- clique: procura no leilão (o item, ou a receita que falta); direito: a conta na janela da rota
+	r:SetScript("OnClick", function(self, button)
+		local e = self.e
+		if not e then return end
+		if button == "RightButton" then
+			PR.SetGold(e.r.line, true)
+			PR.OpenRoute(e.r.line)
+			if route then route.open = route.open or {}; route.open["g" .. e.r.s] = true end
+			PR.Refresh()
+		elseif e.known then
+			PR.SearchAH(PR.ItemName(e.r.out))
+		else
+			PR.GoldGo(e)
+		end
+	end)
+	ah.grows[i] = r
+	return r
+end
+function PR.PaintDays(r, id)
+	local days = NS.Leilao.LastDays(id, PR.GOLD_DAYS)
+	local lo, hi
+	for _, v in ipairs(days) do
+		if v then lo, hi = math.min(lo or v, v), math.max(hi or v, v) end
+	end
+	-- (a base fica abaixo do menor: variação pequena aparece pequena)
+	lo = (lo or 0) * 0.7
+	for d, t in ipairs(r.bars) do
+		local v = days[d]
+		t:SetShown(id ~= nil)
+		t:SetHeight(v and math.max(3, math.floor(16 * (v - lo) / math.max(1, hi - lo) + 0.5)) or 1)
+		if not v then t:SetColorTexture(1, 1, 1, 0.12)
+		elseif d == #r.bars then t:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+		else t:SetColorTexture(0.62, 0.56, 0.45, 0.9) end
+	end
+end
+
+-- junta as profissões, na ordem escolhida: "profit" (maior lucro) | "up" (venda em
+-- alta) | "mat" (material em queda)
+PR.GOLD_SORT = { profit = function(e) return e.score end, up = function(e) return e.salePct end,
+	mat = function(e) return e.costPct and -e.costPct end }
+function PR.GoldRows(lines)
+	local rows, info = {}, { doubt = 0, trend = false }
+	local val = PR.GOLD_SORT[D().goldSort or "profit"] or PR.GOLD_SORT.profit
+	local know, learn = {}, {}
+	for _, line in ipairs(lines) do
+		if line ~= 0 and (ah.sel == 0 or ah.sel == line) then
+			local g = PR.GoldList(line)
+			for _, e in ipairs(g.know) do know[#know + 1] = e end
+			for _, e in ipairs(g.learn) do learn[#learn + 1] = e end
+			info.doubt = info.doubt + #g.doubt
+			local why = PR.GoldEmpty(g)
+			if why and (not info.empty or why ~= L.GOLD_NONE) then info.empty = why end
+		end
+	end
+	for _, x in ipairs({ { L.GOLD_KNOW, know }, { L.GOLD_LEARN, learn } }) do
+		table.sort(x[2], function(a, b)
+			if (a.later or false) ~= (b.later or false) then return not a.later end
+			local va, vb = val(a), val(b)
+			if (va ~= nil) ~= (vb ~= nil) then return va ~= nil end
+			if va ~= vb then return va > vb end
+			if a.score ~= b.score then return a.score > b.score end
+			return a.r.s < b.r.s
+		end)
+		if #x[2] > 0 then rows[#rows + 1] = { head = x[1] } end
+		for _, e in ipairs(x[2]) do
+			rows[#rows + 1] = e
+			if e.salePct or e.costPct then info.trend = true end
+		end
+	end
+	return rows, info
+end
+
+function PR.PaintGoldAH(p, lines)
+	local rows, info = PR.GoldRows(lines)
+	local fit = AHFit(p)
+	local maxOff = math.max(0, #rows - fit)
+	ah.off = math.max(0, math.min(ah.off, maxOff))
+	for i = 1, math.max(fit, #ah.grows) do
+		local e = i <= fit and rows[i + ah.off]
+		if e then
+			local r = PR.GoldRow(p, i)
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 12, -(AH_TOP + (i - 1) * AH_ROW))
+			r:SetPoint("RIGHT", p, "RIGHT", maxOff > 0 and -24 or -12, 0)
+			local head = e.head ~= nil
+			r.e = not head and e or nil
+			r.head:SetText(e.head or "")
+			r.icon:SetShown(not head)
+			for _, k in ipairs({ "name", "cost", "costPct", "sale", "salePct", "sellers", "profit" }) do r[k]:SetShown(not head) end
+			for _, t in ipairs(r.bars) do t:SetShown(not head) end
+			r:SetAlpha(e.later and 0.6 or 1)
+			if not head then
+				r.icon:SetTexture(PR.RecipeIcon(e.r))
+				r.name:SetText(PR.RecipeName(e.r) .. (e.r.n > 1 and (" x" .. e.r.n) or ""))
+				r.cost:SetText(PR.MoneyShort(e.cost))
+				r.costPct:SetText(PR.PctText(e.costPct, false))
+				r.sale:SetText(PR.MoneyShort(e.sale * e.r.n))
+				r.salePct:SetText(PR.PctText(e.salePct, true))
+				r.sellers:SetText(tostring(e.sellers or "?"))
+				r.profit:SetText("|cff6fd36a+|r" .. PR.MoneyShort(e.profit))
+				PR.PaintDays(r, e.r.out)
+			end
+			r:Show()
+		elseif ah.grows[i] then
+			ah.grows[i].e = nil
+			ah.grows[i]:Hide()
+		end
+	end
+	PR.PaintAHBar(p, #rows, fit, maxOff)
+	p.empty:SetText(info.empty or L.GOLD_NONE)
+	p.empty:SetShown(#rows == 0)
+	for _, b in ipairs(p.sorts) do PR.PaintChip(b, b.key == (D().goldSort or "profit")) end
+	p.total:SetText(info.doubt > 0 and string.format(L.GOLD_AH_DOUBT, info.doubt) or "")
+	local AH = NS.Leilao
+	local last = AH and AH.LastScan and AH.LastScan()
+	local sub = last and string.format(L.PROF_PRICES_AH, AH.Ago and AH.Ago(last) or "?") or L.PROF_PRICES_NONE
+	if #rows > 0 and not info.trend then sub = sub .. "  ·  " .. L.GOLD_NOTREND_SHORT end
+	p.sub:SetText(sub)
+end
+
+-- cabeçalho e rodapé do modo "Ganhar ouro"
+function PR.BuildGoldAH(p)
+	p.goldUI, p.sorts = {}, {}
+	for _, c in ipairs({ { 16, L.PROF_AH_C_ITEM }, { 228, L.GOLD_C_COST }, { 352, L.GOLD_AH_C_SALE },
+		{ 476, L.GOLD_AH_C_DAYS }, { 572, L.GOLD_C_SELLERS } }) do
+		local h = UI.Label(p, c[2], "GameFontNormalSmall", C.muted)
+		h:SetPoint("TOPLEFT", c[1], -92)
+		p.goldUI[#p.goldUI + 1] = h
+	end
+	local h = UI.Label(p, L.GOLD_C_PROFIT, "GameFontNormalSmall", C.muted)
+	h:SetPoint("TOPRIGHT", -20, -92)
+	p.goldUI[#p.goldUI + 1] = h
+	local prev
+	for i, o in ipairs({ { "profit", L.GOLD_SORT_PROFIT, L.GOLD_SORT_PROFIT_TT }, { "up", L.GOLD_SORT_UP, L.GOLD_SORT_UP_TT },
+		{ "mat", L.GOLD_SORT_MAT, L.GOLD_SORT_MAT_TT } }) do
+		local b = UI.Button(p, 96, 24, o[2], "flat")
+		b:SetWidth(math.floor((b.text:GetStringWidth() or 70) + 24))
+		if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", 14, 8) end
+		b.key = o[1]
+		b:SetScript("OnClick", function()
+			D().goldSort = o[1]
+			ah.off = 0
+			PR.PaintAH()
+		end)
+		Tip(b, function(tt)
+			tt:AddLine(o[2], 1, 0.82, 0)
+			tt:AddLine(o[3], 1, 1, 1, true)
+		end)
+		p.sorts[i], p.goldUI[#p.goldUI + 1] = b, b
+		prev = b
+	end
+end
+
 function PR.PaintAH()
 	local p = ah.panel
 	if not (p and p:IsVisible()) then return end
@@ -3655,7 +4455,16 @@ function PR.PaintAH()
 	local lines = { 0 }
 	for _, line in ipairs(PR.LINES) do if mine[line] then lines[#lines + 1] = line end end
 	if ah.sel ~= 0 and not mine[ah.sel] then ah.sel = 0 end
-	-- escolha da profissão
+	-- escolha da profissão (à direita: Compras / Ganhar ouro). Se não couber, as que não
+	-- estão escolhidas ficam só com o desenho e o nível (o nome vai para a dica)
+	local modeW = PR.PaintAHMode(p, mine)
+	local room = ((p:GetWidth() or 0) > 200 and p:GetWidth() or 790) - 16 - modeW - 24
+	local full = 0
+	for i, line in ipairs(lines) do
+		local b = AHChip(p, i)
+		b.text:SetText(line == 0 and L.PROF_AH_ALL or string.format("%s  %d", PR.Name(line), mine[line].rank))
+		full = full + math.floor((b.text:GetStringWidth() or 60) + 36) + 6
+	end
 	local x = 16
 	for i, line in ipairs(lines) do
 		local b = AHChip(p, i)
@@ -3664,8 +4473,10 @@ function PR.PaintAH()
 			b.text:SetText(L.PROF_AH_ALL)
 		else
 			b.ic:SetTexture(ICONS[line])
-			b.text:SetText(string.format("%s  %d", PR.Name(line), mine[line].rank))
+			b.text:SetText((full > room and ah.sel ~= line) and tostring(mine[line].rank)
+				or string.format("%s  %d", PR.Name(line), mine[line].rank))
 		end
+		Tip(b, function(tt) tt:AddLine(line == 0 and L.PROF_AH_ALL or PR.Name(line), 1, 0.82, 0) end)
 		local w = math.floor((b.text:GetStringWidth() or 60) + 36)
 		b:SetWidth(w)
 		b:ClearAllPoints()
@@ -3680,6 +4491,17 @@ function PR.PaintAH()
 		x = x + w + 6
 	end
 	for i = #lines + 1, #ah.chips do ah.chips[i]:Hide() end
+	local gold = PR.AHGold(mine)
+	for _, w in ipairs(p.shopUI) do w:SetShown(not gold) end
+	for _, w in ipairs(p.goldUI) do w:SetShown(gold) end
+	p.title:SetText(gold and L.GOLD_BTN or L.PROF_AH_TITLE)
+	if gold then
+		for _, r in ipairs(ah.rows) do r.e = nil; r:Hide() end
+		PR.PaintGoldAH(p, lines)
+		PR.PaintBuyBar()
+		return
+	end
+	for _, r in ipairs(ah.grows) do r.e = nil; r:Hide() end
 	-- linhas
 	local scope = AHScope()
 	local rows = PR.ShopRows(ah.sel, scope)
@@ -3723,20 +4545,8 @@ function PR.PaintAH()
 			ah.rows[i]:Hide()
 		end
 	end
-	-- barrinha de rolagem (arrastar, clicar na trilha ou a roda do mouse)
-	local sb = p.sb
-	sb:SetShown(maxOff > 0)
-	local trackH = fit * AH_ROW
-	sb:SetHeight(trackH)
-	sb.maxOff, sb.fit, sb.trackH = maxOff, fit, trackH
-	if maxOff > 0 then
-		local th = math.max(20, math.floor(trackH * fit / #rows))
-		local ty = math.floor((trackH - th) * ah.off / maxOff + 0.5)
-		sb.thumb:SetHeight(th)
-		sb.thumb:ClearAllPoints()
-		sb.thumb:SetPoint("TOP", sb, "TOP", 0, -ty)
-		sb.thumbY, sb.thumbH = ty, th
-	end
+	PR.PaintAHBar(p, #rows, fit, maxOff)
+	p.empty:SetText(L.PROF_AH_EMPTY)
 	p.empty:SetShown(#rows == 0)
 	p.total:SetText(venTotal >= 1 and string.format(L.PROF_AH_TOTAL_SPLIT, Money(total), Money(venTotal))
 		or string.format(L.PROF_AH_TOTAL, Money(total)))
@@ -3930,7 +4740,9 @@ end
 local function BuildAH(holder)
 	local p = CreateFrame("Frame", nil, holder)
 	p:SetAllPoints(holder)
-	ah.panel, ah.chips, ah.rows = p, {}, {}
+	ah.panel, ah.chips, ah.rows, ah.grows = p, {}, {}, {}
+	p.shopUI = {}
+	PR.BuildGoldAH(p)
 	p.title = UI.Label(p, L.PROF_AH_TITLE, "GameFontNormalLarge", C.gold)
 	p.title:SetPoint("TOPLEFT", 72, -12) -- (à direita do retrato do leilão)
 	p.sub = UI.Label(p, "", "GameFontDisableSmall", C.muted)
@@ -3941,6 +4753,7 @@ local function BuildAH(holder)
 	for _, c in ipairs(COLS) do
 		local h = UI.Label(p, c[2], "GameFontNormalSmall", C.muted)
 		h:SetPoint("TOPLEFT", c[1], -92)
+		p.shopUI[#p.shopUI + 1] = h
 	end
 	p.th = UI.Label(p, L.PROF_AH_C_TOTAL, "GameFontNormalSmall", C.muted)
 	p.th:SetPoint("TOPRIGHT", -20, -92)
@@ -3956,6 +4769,8 @@ local function BuildAH(holder)
 	p:SetScript("OnHide", function() PR.PaintBuyBar() end)
 	p.empty = UI.Label(p, L.PROF_AH_EMPTY, "GameFontHighlight", C.muted)
 	p.empty:SetPoint("TOP", 0, -150)
+	p.empty:SetWidth(560)
+	p.empty:SetJustifyH("CENTER")
 	p.total = UI.Label(p, "", "GameFontNormal", C.gold)
 	p.total:SetPoint("BOTTOMRIGHT", -20, 12)
 	p.total:SetJustifyH("RIGHT")
@@ -3985,8 +4800,11 @@ local function BuildAH(holder)
 			tt:AddLine(o[3], 1, 1, 1, true)
 		end)
 		p.scope[i] = b
+		p.shopUI[#p.shopUI + 1] = b
 		prev = b
 	end
+	p.shopUI[#p.shopUI + 1] = p.next
+	p.shopUI[#p.shopUI + 1] = p.th
 	return p
 end
 
@@ -3998,7 +4816,7 @@ function PR.AttachAH()
 	local any = false
 	for _, line in ipairs(PR.LINES) do if mine[line] then any = true end end
 	if not any then return end
-	ah.holder = AH.AddTab("Profissoes", L.PROF_AH_TAB, L.PROF_AH_TITLE, function(h)
+	ah.holder = AH.AddTab("Profissoes", L.PROF_AH_TAB, L.PROF_AH_TAB, function(h)
 		if not ah.panel then BuildAH(h) end
 		ah.panel:Show()
 		-- "Atualizar preços" vem junto, como nas outras abas

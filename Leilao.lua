@@ -162,7 +162,9 @@ function AH.HistSee(key, price, t)
 	local w = up and up.HuntWatch and up.HuntWatch()
 	-- só os itens da Lista e os que você tem (bolsas + banco)
 	local own = NS.Lucro and NS.Lucro.Owned and NS.Lucro.Owned()
-	if not ((w and w[key]) or (own and own[key])) then return end
+	-- (e o que as suas profissões fazem e usam: preço de costume, subindo / descendo)
+	local made = NS.Prof and NS.Prof.GoldWatch and NS.Prof.GoldWatch()
+	if not ((w and w[key]) or (own and own[key]) or (made and made[key])) then return end
 	local h = HistStore()
 	local day = Day(t)
 	local e = type(h[key]) == "table" and h[key] or {}
@@ -225,9 +227,30 @@ local function MarketOf(rows, total)
 end
 AH.MarketOf = MarketOf
 
+-- Quantos vendem (aproximado): donos diferentes, se o jogo disser todos; senão
+-- preços diferentes (uma pessoa só costuma pôr vários anúncios no mesmo preço).
+-- Serve para desconfiar de preço que uma ou duas pessoas inventaram. Só a
+-- contagem é guardada, nunca os nomes. rows = { { preço, quantidade, dono } }
+local function SellersOf(rows)
+	if type(rows) ~= "table" or #rows == 0 then return nil end
+	local owners, prices, no, np, all = {}, {}, 0, 0, true
+	for _, r in ipairs(rows) do
+		local o = r[3]
+		if type(o) == "string" and not IsSecret(o) and o ~= "" then
+			if not owners[o] then owners[o] = true; no = no + 1 end
+		else
+			all = false
+		end
+		local k = math.floor(r[1] + 0.5)
+		if not prices[k] then prices[k] = true; np = np + 1 end
+	end
+	return math.min(99, all and no or np)
+end
+AH.SellersOf = SellersOf
+
 -- guarda um preço visto: p = o menor anúncio, m = o de mercado (quando a
 -- leitura viu os anúncios; a rápida só vê o menor e mantém o m de até 1 dia)
-local function SeePrice(itemID, unit, store, market)
+local function SeePrice(itemID, unit, store, market, sellers)
 	if type(itemID) ~= "number" or type(unit) ~= "number" or IsSecret(unit) or unit <= 0 then return end
 	local s = store or Prices()
 	local old = s[itemID]
@@ -239,7 +262,10 @@ local function SeePrice(itemID, unit, store, market)
 	m = m and math.floor(m + 0.5) or nil
 	local p = math.floor(unit + 0.5)
 	if m == p then m = nil end
-	s[itemID] = { p = p, m = m, mt = m and mt or nil, t = Now() }
+	-- quantos vendem: a leitura rápida não conta; vale a contagem de até 2 dias
+	local n, nt = sellers, Now()
+	if not n and type(old) == "table" and old.s and (Now() - (old.st or 0)) < 2 * 86400 then n, nt = old.s, old.st end
+	s[itemID] = { p = p, m = m, mt = m and mt or nil, t = Now(), s = n, st = n and nt or nil }
 	AH.HistSee("id:" .. itemID, m or p)
 end
 AH.SeePrice = SeePrice
@@ -252,6 +278,48 @@ end
 function AH.Market(itemID)
 	local e = itemID and Prices()[itemID]
 	if type(e) == "table" then return e.m or e.p, e.t, e.p end
+end
+-- tudo o que se sabe do preço de um item: mercado (m), menor (p), quando (t), quantos
+-- vendem (s; nil = nunca contou) e o preço de costume (med: o do meio dos dias vistos,
+-- sem contar hoje; days = quantos dias)
+function AH.Quote(itemID)
+	local e = itemID and Prices()[itemID]
+	if type(e) ~= "table" or type(e.p) ~= "number" then return nil end
+	local q = { m = e.m or e.p, p = e.p, t = e.t or 0, s = e.s }
+	local h, ds, today = AH.Hist("id:" .. itemID), {}, Day()
+	for d, v in pairs(type(h) == "table" and h or {}) do
+		if type(d) == "number" and type(v) == "number" and d < today then ds[#ds + 1] = v end
+	end
+	table.sort(ds)
+	q.days = #ds
+	if #ds > 0 then q.med = ds[math.floor((#ds + 1) / 2)] end
+	return q
+end
+-- subindo ou descendo: o preço de agora contra o de costume (o do meio dos últimos 7
+-- dias vistos, em até 14 dias, sem contar o dia da leitura). Devolve a diferença
+-- (0.12 = +12%), o de costume e quantos dias. nil = sem dia anterior, ou preço velho
+function AH.Change(itemID)
+	local e = itemID and Prices()[itemID]
+	if type(e) ~= "table" or type(e.p) ~= "number" or Now() - (e.t or 0) > 2 * 86400 then return nil end
+	local h, day, ds = AH.Hist("id:" .. itemID), Day(e.t), {}
+	if type(h) ~= "table" then return nil end
+	for d = day - 1, day - 14, -1 do
+		if type(h[d]) == "number" and h[d] > 0 then ds[#ds + 1] = h[d] end
+		if #ds >= 7 then break end
+	end
+	if #ds == 0 then return nil end
+	table.sort(ds)
+	local base = #ds % 2 == 1 and ds[(#ds + 1) / 2] or (ds[#ds / 2] + ds[#ds / 2 + 1]) / 2
+	return ((e.m or e.p) - base) / base, base, #ds
+end
+-- os últimos n dias, do mais velho para hoje: { preço ou false, ... }, e o dia do primeiro
+function AH.LastDays(itemID, n)
+	local h, today, out = AH.Hist("id:" .. itemID), Day(), {}
+	for i = 1, n do
+		local v = type(h) == "table" and h[today - n + i]
+		out[i] = type(v) == "number" and v or false
+	end
+	return out, today - n + 1
 end
 -- alguém vendia esse item (qualquer variante) na leitura da última hora?
 function AH.SeenRecently(itemID)
@@ -482,7 +550,7 @@ function AH.ReadReplicate(perFrame, source)
 		-- (600 por quadro: um pouco mais devagar, mas o jogo não engasga)
 		local stop = math.min(n, i + (perFrame or 600))
 		while i < stop do
-			local ok, _, _, count, quality, _, level, _, _, _, buyout, _, _, _, _, _, _, itemID =
+			local ok, _, _, count, quality, _, level, _, _, _, buyout, _, _, _, owner, _, _, itemID =
 				pcall(C_AuctionHouse.GetReplicateItemInfo, i)
 			if ok and type(itemID) == "number" and type(buyout) == "number" and not IsSecret(buyout) and buyout > 0 then
 				local cnt = math.max(1, tonumber(count) or 1)
@@ -491,7 +559,7 @@ function AH.ReadReplicate(perFrame, source)
 				-- (cada anúncio: para o preço de mercado)
 				local lt = lots[itemID]
 				if not lt then lt = {} lots[itemID] = lt end
-				lt[#lt + 1] = { unit, cnt }
+				lt[#lt + 1] = { unit, cnt, owner }
 				if cnt == 1 and type(quality) == "number" and quality >= 2 and EquipLoc(itemID) then
 					Gear(i, itemID, unit, type(level) == "number" and level or 0, quality)
 				end
@@ -510,7 +578,7 @@ function AH.ReadReplicate(perFrame, source)
 			local last = math.min(#fin, fi + 499)
 			for k = fi, last do
 				local id = fin[k]
-				SeePrice(id, mins[id], finP, MarketOf(lots[id]))
+				SeePrice(id, mins[id], finP, MarketOf(lots[id]), SellersOf(lots[id]))
 				lots[id] = nil
 				got = got + 1
 			end
@@ -637,7 +705,7 @@ local function FromCommodity(itemID)
 			end
 		end
 		local okT, total = pcall(A.GetCommoditySearchResultsQuantity or function() return nil end, itemID)
-		SeePrice(itemID, r.unitPrice, nil, MarketOf(rows, okT and total or nil))
+		SeePrice(itemID, r.unitPrice, nil, MarketOf(rows, okT and total or nil), SellersOf(rows))
 		Fresh(itemID, r.unitPrice, r.containsOwnerItem == true and not IsSecret(r.containsOwnerItem))
 	elseif okN and n == 0 then
 		Fresh(itemID, nil)
@@ -660,7 +728,7 @@ local function FromItemKey(itemKey)
 			end
 		end
 		local okT, total = pcall(A.GetItemSearchResultsQuantity or function() return nil end, itemKey)
-		SeePrice(itemKey.itemID, unit, nil, MarketOf(rows, okT and total or nil))
+		SeePrice(itemKey.itemID, unit, nil, MarketOf(rows, okT and total or nil), SellersOf(rows))
 		Fresh(itemKey.itemID, unit, r.containsOwnerItem == true and not IsSecret(r.containsOwnerItem))
 	elseif okN and n == 0 then
 		Fresh(itemKey.itemID, nil)
@@ -883,6 +951,7 @@ local function QuickFinish(full)
 	end
 	NS.Print(string.format(full and L.AH_QUICK_DONE or L.AH_QUICK_PART, got, pieces))
 	GearTouched()
+	if NS.Prof and NS.Prof.Invalidate then pcall(NS.Prof.Invalidate) end
 	if AH.Changed then AH.Changed() end
 	if AH.UpdateButton then AH.UpdateButton() end
 	if NS.Refresh then NS.Refresh() end

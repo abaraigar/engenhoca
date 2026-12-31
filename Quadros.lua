@@ -458,8 +458,10 @@ local function BuildCast(parent, unit, w, h, comic)
 	if fill then cb.spark:SetPoint("CENTER", fill, "RIGHT", 0, 0) else cb.spark:SetPoint("CENTER", bar, "LEFT") end
 	cb.text = tf:CreateFontString(nil, "OVERLAY")
 	local cfont = comic and "Interface\\AddOns\\Engenhoca\\Media\\Fonts\\Bangers.ttf" or FONT
-	if cb.text:SetFont(cfont, math.max(8, math.floor(h * (comic and 0.85 or 0.72))), "OUTLINE") == false then
-		cb.text:SetFont(FONT, math.max(8, math.floor(h * 0.72)), "OUTLINE")
+	if comic then
+		UF.ComicFont(cb.text, cfont, math.max(8, math.floor(h * 0.85)), "OUTLINE")
+	else
+		cb.text:SetFont(cfont, math.max(8, math.floor(h * 0.72)), "OUTLINE")
 	end
 	cb.text:SetPoint("LEFT", 4, 0)
 	cb.text:SetPoint("RIGHT", -34, 0)
@@ -1652,10 +1654,34 @@ local INK = { 0.06, 0.05, 0.04, 1 }
 local PW, PH, PORT = 252, 62, 60
 local BAR_W = PW - (PORT - 10) - 24
 
+local comicTexts = {} -- [texto] = { arquivo, tamanho, contorno } (para UF.FixComic)
 local function ComicFont(fs, file, size, flags)
+	comicTexts[fs] = { file, size, flags }
 	local ok = fs:SetFont(file, size, flags or "THICKOUTLINE")
 	-- (se a fonte do gibi não carregar, a letra do jogo: senão o texto some sem aviso)
 	if ok == false or not fs:GetFont() then fs:SetFont(FONT, size, "OUTLINE") end
+end
+UF.ComicFont = ComicFont
+-- O jogo lê o arquivo da fonte aos poucos: texto escrito antes de ela chegar fica vazio até
+-- alguém escrever de novo. Os números mudam toda hora e voltam sozinhos; o nome é escrito uma
+-- vez só e sumia até o /reload. Aqui: pede as fontes já ao carregar o addon...
+do
+	local pre = CreateFrame("Frame", nil, UIParent)
+	pre:SetSize(1, 1)
+	pre:SetPoint("BOTTOMLEFT")
+	pre:SetAlpha(0)
+	for _, file in ipairs({ F_TITLE, F_NUM }) do
+		local fs = pre:CreateFontString(nil, "BACKGROUND")
+		fs:SetPoint("BOTTOMLEFT")
+		if pcall(fs.SetFont, fs, file, 13, "OUTLINE") and fs:GetFont() then fs:SetText("Aa1") end
+	end
+end
+-- ...e refaz a letra (troca pela do jogo e volta, senão ele acha que nada mudou)
+function UF.RefreshComicFonts()
+	for fs, c in pairs(comicTexts) do
+		pcall(fs.SetFont, fs, FONT, c[2], "OUTLINE")
+		ComicFont(fs, c[1], c[2], c[3])
+	end
 end
 -- contorno de tinta: "px" linhas pretas, de dentro para fora
 local function Ink(f, px, col)
@@ -2532,6 +2558,25 @@ local function RefreshAll()
 	if cb then CastStart(cb) end
 end
 
+-- Gibi: escreve os nomes de novo depois que a fonte teve tempo de chegar (ver ComicFont)
+function UF.FixComic()
+	local S = Cur()
+	if not (S and S.key == "pulse") then return end
+	UF.RefreshComicFonts()
+	for _, unit in ipairs({ "player", "target", "focus" }) do
+		if unit == "player" or (UnitExists and UnitExists(unit)) then
+			for _, w in ipairs(S[SIDE[unit]] or {}) do
+				if w.name then w.name:SetText("") end
+			end
+			UpdateInfo(unit)
+		end
+	end
+end
+function UF.FixComicSoon()
+	if Style() ~= "pulse" or not (C_Timer and C_Timer.After) then return end
+	for _, t in ipairs({ 0.5, 2, 6, 15 }) do C_Timer.After(t, UF.FixComic) end
+end
+
 ------------------------------------------------------------------------
 -- Lugar, mostrar / esconder, os quadros do jogo
 ------------------------------------------------------------------------
@@ -2940,6 +2985,7 @@ local function OnEvent(_, ev, unit, arg2)
 		if unit == "player" then PET.Update() end
 	elseif ev == "PLAYER_ENTERING_WORLD" then
 		RefreshAll()
+		UF.FixComicSoon()
 	else
 		UpdateInfo(unit)
 	end
@@ -3037,6 +3083,7 @@ function UF.Apply()
 		BuildAuras(S)
 		Events(true)
 		RefreshAll()
+		UF.FixComicSoon()
 	end
 	applied = st
 	-- com um Modelo de interface ligado ele continua; só as peças de você / alvo dele somem
