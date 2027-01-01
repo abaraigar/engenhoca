@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.70
+- Gathering professions at max skill: the small guide no longer shows what to level, but what makes the most gold. Skinning lists the zones where each mob is worth the most (everything it gives, at your auction house prices), with the mobs on the map and the arrow to the best spot; herbalism and mining list what sells for the most. Same in the "Where to get" map panel.
+- Profession guide: fixed the "+10: see all on the map" text that stayed floating below the window.
+
 ## 1.0.69
 - Professions: Darkmoon Faire vendors (Lhara and others) no longer count as regular vendors. Prices and profit use the auction house, the arrow no longer leads to an empty spot, and the tooltip shows when and where the faire opens.
 - Professions: vendors now follow what was really seen in WoW Forever. A vendor that was opened and did not have the item is no longer suggested (Edna Mullby does not sell Rune Thread, for example), the arrow prefers confirmed vendors when the list had mistakes, and the tooltip marks who is not confirmed or may be sold out. The addon now ships with 105 vendors checked in the game.

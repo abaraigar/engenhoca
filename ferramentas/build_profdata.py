@@ -271,7 +271,8 @@ L.append('D.skinOrder = {%s}' % ','.join(str(it) for it, _, _ in sorted(skins, k
 # comerciantes anotados pelos jogadores: não vêm do cliente, ficam como estão no arquivo atual
 if os.path.exists(out):
     old = open(out, encoding='utf-8').read().replace('\r\n', '\n')
-    k = old.find('-- comerciantes do Forever anotados')
+    k = old.find('-- bichos de esfolar do mundo aberto') # (e os comerciantes, logo depois)
+    if k < 0: k = old.find('-- comerciantes do Forever anotados')
     if k >= 0:
         L.append(old[k:].rstrip('\n'))
 with open(out, 'w', encoding='utf-8', newline='\n') as fo:

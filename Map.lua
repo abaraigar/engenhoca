@@ -1403,6 +1403,25 @@ local function FindItems(q)
 end
 Map.FindItems = FindItems
 
+-- coleta no nível máximo: o que dá mais ouro, no mundo todo (esfolar: as zonas; ervas
+-- e minérios: os que valem mais). Devolve "skin" | "item" e quando o preço foi visto;
+-- nil = sem preço do leilão (fica a lista de sempre)
+local function GoldRows(rows, kind, sec)
+	local PR = NS.Prof
+	if not (PR and PR.GatherMaxed and PR.GatherMaxed(kind)) then return nil end
+	if kind == "skin" then
+		local g = PR.SkinGold()
+		for _, z in ipairs(g and g.list or {}) do
+			rows[#rows + 1] = { kind = "skin", map = z.map, key = "k:" .. z.map, icon = PR.ItemIcon(z.icon), sec = sec,
+				text = Map.ZoneName(z.map) .. "  " .. LvText(z.map), sub = PR.SkinSub(z), right = "|cff6fd36a~|r" .. PR.AboutMoney(z.v) }
+		end
+		if g and #g.list > 0 then return "skin", g.t end
+	end
+	local list, t = PR.GatherItems(kind)
+	for _, e in ipairs(list) do ItemRow(rows, e.id, nil, PR.AboutMoney(e.v), sec) end
+	if #list > 0 then return "item", t end
+end
+
 local RowFromKey -- (mais abaixo)
 local function GuideRows(cont, here)
 	local rows, PR = {}, NS.Prof
@@ -1456,7 +1475,9 @@ local function GuideRows(cont, here)
 	-- a coleta que você tem
 	for _, kind in ipairs(GATHER_KINDS) do
 		local S = GatherSkill(kind)
-		if S and Head("g:" .. kind, L["MAP_CO_G_" .. kind] .. "  |cffffffff" .. S .. "|r") then
+		local gold = S and not all and PR.GatherMaxed and PR.GatherMaxed(kind)
+		if S and Head("g:" .. kind, L["MAP_CO_G_" .. kind] .. "  |cffffffff" .. S .. "|r"
+			.. (gold and ("  |cff9a8f7a" .. L.GOLD_BTN .. "|r") or "")) then
 			if kind == "fish" then
 				local list = FishZones(cont, all)
 				local function ZRow(z)
@@ -1481,7 +1502,8 @@ local function GuideRows(cont, here)
 					end
 				end
 				if #list == 0 and not hz then rows[#rows + 1] = { kind = "note", text = L.MAP_CO_FISH_NONE } end
-			else
+			elseif not (gold and GoldRows(rows, kind, "g:" .. kind)) then
+				if gold then rows[#rows + 1] = { kind = "note", text = L.GATHER_NOSCAN } end
 				local list = GatherPick(kind, S, all)
 				for _, e in ipairs(list) do
 					local c = e[2] > S and "|cffff6a50" or "|cff9a8f7a"
@@ -1557,6 +1579,9 @@ function Map.GatherRows(kind, all)
 	local rows = {}
 	local S = GatherSkill(kind)
 	local cont = PlayerContinent()
+	local gold, seen
+	if not all then gold, seen = GoldRows(rows, kind, "g:" .. kind) end
+	if gold then return rows, S, gold, seen end
 	if kind == "fish" then
 		local okH, here = false, nil
 		if C_Map and C_Map.GetBestMapForUnit then okH, here = pcall(C_Map.GetBestMapForUnit, "player") end
@@ -1592,6 +1617,10 @@ function RowFromKey(key)
 	if not v then return nil end
 	if t == "i" and PR then return { kind = "item", id = v, key = key, text = PR.ItemName(v), icon = PR.ItemIcon and PR.ItemIcon(v) or nil } end
 	if t == "z" then return { kind = "zone", map = v, key = key, icon = FISH_ICON, text = Map.ZoneName(v) } end
+	if t == "k" and PR then
+		local z = PR.SkinZone and PR.SkinZone(v)
+		return { kind = "skin", map = v, key = key, icon = PR.ItemIcon and PR.ItemIcon(z and z.icon or 8170) or nil, text = Map.ZoneName(v) }
+	end
 end
 
 ------------------------------------------------------------------------
@@ -1647,6 +1676,8 @@ local function MarkEnter(self)
 	if self.item and PR then
 		GameTooltip:AddLine(PR.ItemName(self.item), 1, 1, 1)
 		if PR.WhereTip then pcall(PR.WhereTip, GameTooltip, self.item, TipMode() == "short") end
+	elseif self.skin and PR then
+		PR.SkinTip(GameTooltip, self.skin)
 	elseif self.zone then
 		Map.ZoneTip(GameTooltip, self.zone)
 	end
@@ -1936,11 +1967,11 @@ function Map.GuideDraw()
 	local world = not cont and IsWorld(map) or false
 	local view = cont or (world and map) or nil
 	local count = {}
-	local function Put(nx, ny, icon, lit, item, zone, tag)
+	local function Put(nx, ny, icon, lit, item, zone, tag, skin)
 		if co.used >= 300 then return end
 		co.used = co.used + 1
 		local m = Mark(co.used)
-		m.nx, m.ny, m.item, m.zone = nx, ny, item, zone
+		m.nx, m.ny, m.item, m.zone, m.skin = nx, ny, item, zone, skin
 		-- (mais de um no centro da mesma zona, no continente/mundo: lado a lado;
 		-- no mapa da zona cada ponto fica no lugar exato dele)
 		local k = (view and zone) and (zone .. (lit and "l" or "")) or nil
@@ -1975,6 +2006,18 @@ function Map.GuideDraw()
 			elseif PR and PR.Spots then
 				local okS, pts = pcall(PR.Spots, r.id, map)
 				for _, p in ipairs(okS and pts or {}) do Put(p[1], p[2], r.icon, lit, r.id, nil) end
+			end
+		elseif r.kind == "skin" then
+			-- onde esfolar: a zona no continente, os bichos no mapa dela
+			if view then
+				local nx, ny = Map.ZoneCenter(r.map, view)
+				if nx then
+					local z = PR and PR.SkinZone(r.map)
+					Put(nx, ny, r.icon, lit, nil, r.map, lit and (Map.ZoneName(r.map) .. "  " .. LvText(r.map)
+						.. (z and ("\n|cffd8d0c0" .. PR.SkinSub(z) .. "|r") or "")) or nil, r.map)
+				end
+			elseif map == r.map and PR then
+				for _, p in ipairs(PR.SkinSpots(map)) do Put(p[1], p[2], r.icon, lit, nil, nil, nil, map) end
 			end
 		elseif r.kind == "zone" then
 			if view then
@@ -2075,7 +2118,7 @@ local function GuideTipRow(r)
 	local p = co.panel
 	local d, PR = r.data, NS.Prof
 	local mode = TipMode()
-	if mode == "off" and (d.kind == "item" or d.kind == "zone") then GameTooltip:Hide() return end
+	if mode == "off" and (d.kind == "item" or d.kind == "zone" or d.kind == "skin") then GameTooltip:Hide() return end
 	GameTooltip:SetOwner(r, "ANCHOR_NONE")
 	GameTooltip:ClearAllPoints()
 	-- do lado que tem espaço (colado na beira da tela, a dica caía por cima do painel)
@@ -2091,6 +2134,10 @@ local function GuideTipRow(r)
 		GameTooltip:AddLine(" ")
 		GameTooltip:AddLine(L.MAP_G_CLICK_ITEM, C.muted[1], C.muted[2], C.muted[3], true)
 		if mode == "short" then GameTooltip:AddLine(L.MAP_TIP_SHIFT, C.muted[1], C.muted[2], C.muted[3], true) end
+	elseif d.kind == "skin" and PR then
+		PR.SkinTip(GameTooltip, d.map)
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(L.MAP_G_CLICK_ZONE, C.muted[1], C.muted[2], C.muted[3], true)
 	elseif d.kind == "zone" then
 		Map.ZoneTip(GameTooltip, d.map)
 		GameTooltip:AddLine(" ")
@@ -2116,7 +2163,7 @@ end
 local function RowEnter(r)
 	if not r.data then return end
 	co.hover = r
-	if r.data.kind == "item" or r.data.kind == "zone" then
+	if r.data.kind == "item" or r.data.kind == "zone" or r.data.kind == "skin" then
 		co.lit = r.data
 		Map.GuideDraw()
 	end
@@ -2141,7 +2188,7 @@ local function RowClick(r, button)
 		Map.GuideFill()
 		return
 	end
-	if d.kind ~= "item" and d.kind ~= "zone" then return end
+	if d.kind ~= "item" and d.kind ~= "zone" and d.kind ~= "skin" then return end
 	if button == "RightButton" then
 		if d.kind == "item" then
 			local PR = NS.Prof

@@ -1222,6 +1222,9 @@ function PR.GoldWatch()
 	if PR.goldWatch and now - PR.goldWatchAt < 60 then return PR.goldWatch end
 	local set = {}
 	for line in pairs(PR.Mine()) do
+		-- (a coleta: o preço de costume do que você pega)
+		local g = PR.GATHER[PR.GatherKind(line) or ""]
+		for _, e in ipairs(g and g.list or {}) do set["id:" .. e[1]] = true end
 		if PD.recipes[line] then
 			for _, r in ipairs(Recipes(line)) do
 				if r.out > 0 then
@@ -2203,6 +2206,261 @@ function PR.Spots(id, map)
 	spotsCache[key] = out
 	return out
 end
+------------------------------------------------------------------------
+-- Coleta no nível máximo: não há mais o que subir, então mostra o que dá ouro.
+-- Esfolar: as zonas onde cada bicho rende mais (tudo o que ele dá x preço do
+-- leilão). Ervas e minérios: os que valem mais.
+------------------------------------------------------------------------
+function PR.GatherMaxed(kind)
+	local M = NS.Map
+	local S = kind ~= "fish" and M and M.GatherSkill and M.GatherSkill(kind)
+	return S and S >= PR.MAX and S or nil
+end
+
+-- quanto você recebe por um: preço de mercado sem os 5% (o de costume, se hoje está em
+-- pico). nil = sem preço, ou quase ninguém vendendo (preço que não dá para confiar)
+function PR.GatherPrice(id)
+	local AH = NS.Leilao
+	local q = AH and AH.Quote and AH.Quote(id)
+	if not q or (q.s and q.s < PR.GOLD.SELLERS) then return nil end
+	local m = q.m
+	if (q.days or 0) >= 3 and q.med and m > q.med * PR.GOLD.SPIKE then m = q.med end
+	return m * 0.95, q.t
+end
+
+local SKIN = { NEAR = 0.8, ELITE = 1.5, MIN = 10, MINELITE = 3, SHOW = 4, CACHE = 60 }
+PR.SKIN = SKIN
+-- D.skinMobs -> { { id, lo, hi, rank, items = { { item, quantidade } } } }
+function PR.SkinMobs()
+	if PR.skinMobs then return PR.skinMobs end
+	local out = {}
+	for line in (PD.skinMobs or ""):gmatch("[^\r\n]+") do
+		local id, lo, hi, rank, rest = line:match("^(%d+) (%d+) (%d+) (%d+) (.+)$")
+		if id then
+			local m = { id = tonumber(id), lo = tonumber(lo), hi = tonumber(hi), rank = tonumber(rank), items = {} }
+			for it, q in rest:gmatch("(%d+):([%d%.]+)") do m.items[#m.items + 1] = { tonumber(it), tonumber(q) } end
+			out[#out + 1] = m
+		end
+	end
+	PR.skinMobs = out
+	return out
+end
+
+-- onde o bicho vive, nome e nível (Questie: os do Forever); false = sem Questie
+function PR.SkinMobInfo(m)
+	if m.zones then return true end
+	local QDB = Mod("QuestieDB")
+	local q = QDB and QDB.QueryNPCSingle
+	if not q then return false end
+	local function Get(k)
+		local ok, v = pcall(q, m.id, k)
+		return ok and v or nil
+	end
+	local name = Get("name")
+	if type(name) ~= "string" then return false end
+	m.name = name
+	m.lo, m.hi = tonumber(Get("minLevel")) or m.lo, tonumber(Get("maxLevel")) or m.hi
+	m.rank = tonumber(Get("rank")) or m.rank
+	local zones = {}
+	local friend = false
+	if QDB.IsFriendlyToPlayer then
+		local ok, v = pcall(QDB.IsFriendlyToPlayer, Get("friendlyToFaction"))
+		friend = ok and v and true or false
+	end
+	if not friend then SpawnZones({ m.id }, false, zones, 1) end
+	m.zones = zones
+	return true
+end
+
+-- { list = as zonas para mostrar, zones = [mapa] = zona, t = quando os preços foram vistos }
+-- zona = { map, v = ouro médio por bicho, n = quantos no mapa, elite, icon = item, mobs = { { m, v, n } } }
+function PR.SkinGold()
+	local S = PR.GatherMaxed("skin")
+	if not S then return nil end
+	local now = GetTime and GetTime() or 0
+	local c = PR.skinGold
+	local _, t = PR.GatherPrice(8170)
+	if c and c.S == S and c.t == t and now - c.at < SKIN.CACHE then return c end
+	c = { S = S, t = t, at = now, list = {}, zones = {}, asked = 0 }
+	local okL, lv = pcall(UnitLevel, "player")
+	local top = math.min(math.floor(S / 5), (okL and tonumber(lv) or 60) + 2)
+	local price, normal, elite = {}, {}, {}
+	for _, m in ipairs(PR.SkinMobs()) do
+		local v = 0
+		for _, e in ipairs(m.items) do
+			if price[e[1]] == nil then price[e[1]] = PR.GatherPrice(e[1]) or 0 end
+			v = v + price[e[1]] * e[2]
+		end
+		if v > 0 and m.hi <= top then table.insert(m.rank == 0 and normal or elite, { m = m, v = v }) end
+	end
+	c.price = price
+	local function ByValue(a, b) if a.v ~= b.v then return a.v > b.v end return a.m.id < b.m.id end
+	table.sort(normal, ByValue)
+	table.sort(elite, ByValue)
+	-- do que vale mais para o que vale menos; para quando já há zonas de sobra (cada
+	-- bicho novo é uma consulta ao Questie, uma vez só)
+	local function Collect(list, isElite, min, want, floor)
+		local zones, good, last = {}, 0, nil
+		for _, e in ipairs(list) do
+			if e.v < floor or (good >= want and e.v < last * SKIN.NEAR) then break end
+			c.asked = c.asked + 1
+			if PR.SkinMobInfo(e.m) and e.m.hi <= top and (e.m.rank ~= 0) == isElite and e.m.rank < 2 then
+				for map, n in pairs(e.m.zones) do
+					local z = zones[map]
+					if not z and n >= 3 then
+						z = { map = map, best = e.v, n = 0, sum = 0, mobs = {}, elite = isElite }
+						zones[map] = z
+					end
+					if z and e.v >= z.best * SKIN.NEAR then
+						z.mobs[#z.mobs + 1] = { m = e.m, v = e.v, n = n }
+						z.sum = z.sum + e.v * n
+						local was = z.n
+						z.n = was + n
+						if was < min and z.n >= min then
+							good = good + 1
+							if good <= want then last = e.v end
+						end
+					end
+				end
+			end
+		end
+		local out = {}
+		for _, z in pairs(zones) do
+			if z.n >= min then
+				z.v = z.sum / z.n
+				out[#out + 1] = z
+			end
+		end
+		table.sort(out, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.map < b.map end)
+		return out
+	end
+	local a = Collect(normal, false, SKIN.MIN, SKIN.SHOW, 0)
+	-- elite só se valer bem mais que os comuns (são poucos, duros e disputados)
+	local b = Collect(elite, true, SKIN.MINELITE, 1, a[1] and a[1].v * SKIN.ELITE or 0)
+	for i, z in ipairs(a) do
+		c.zones[z.map] = z
+		if i <= SKIN.SHOW then c.list[#c.list + 1] = z end
+	end
+	local shown = false
+	for _, z in ipairs(b) do
+		if not c.zones[z.map] then
+			c.zones[z.map] = z
+			if not shown then c.list[#c.list + 1], shown = z, true end
+		end
+	end
+	-- a cara da zona: o que ela tem de especial (se pesa na conta), senão o que mais vale
+	for _, z in pairs(c.zones) do
+		table.sort(z.mobs, function(x, y) if x.n ~= y.n then return x.n > y.n end return x.m.id < y.m.id end)
+		local per = {}
+		for _, e in ipairs(z.mobs) do
+			for _, it in ipairs(e.m.items) do per[it[1]] = (per[it[1]] or 0) + it[2] * e.n / z.n end
+		end
+		z.items = {}
+		for id, q in pairs(per) do z.items[#z.items + 1] = { id = id, q = q, v = q * (price[id] or 0) } end
+		table.sort(z.items, function(x, y) if x.v ~= y.v then return x.v > y.v end return x.id < y.id end)
+		z.icon = z.items[1].id
+		for _, it in ipairs(z.items) do
+			if it.id ~= 8170 and it.id ~= 4304 and it.v >= z.v * 0.25 then z.icon = it.id break end
+		end
+	end
+	PR.skinGold = c
+	return c
+end
+function PR.SkinZone(map)
+	local c = PR.SkinGold()
+	return c and c.zones[map] or nil
+end
+
+-- ouro redondo (a conta é uma média: cobre não diz nada)
+function PR.AboutMoney(v) return PR.MoneyShort(v >= 100 and math.floor(v / 100 + 0.5) * 100 or v) end
+
+-- "66 bichos · Urso Tal"
+function PR.SkinSub(z)
+	local s = string.format(L.GATHER_MOBS, z.n) .. " · " .. z.mobs[1].m.name
+	return z.elite and ("|cffffd100" .. L.GATHER_ELITE .. "|r · " .. s) or s
+end
+
+-- os pontos dos bichos no mapa da zona (0..1)
+function PR.SkinSpots(map)
+	local z = PR.SkinZone(map)
+	if not z then return {} end
+	if z.spots then return z.spots end
+	local out = {}
+	local QDB = Mod("QuestieDB")
+	local q = QDB and QDB.QueryNPCSingle
+	for _, e in ipairs(q and z.mobs or {}) do
+		local ok, spawns = pcall(q, e.m.id, "spawns")
+		for zone, pts in pairs(ok and type(spawns) == "table" and spawns or {}) do
+			if type(zone) == "number" and type(pts) == "table" and ZoneMapOf(zone) == map then
+				for _, pt in ipairs(pts) do
+					if #out < 150 and type(pt) == "table" and type(pt[1]) == "number" and type(pt[2]) == "number" and pt[1] >= 0 then
+						out[#out + 1] = { pt[1] / 100, pt[2] / 100 }
+					end
+				end
+			end
+		end
+	end
+	z.spots = out
+	return out
+end
+
+-- a seta: até onde há mais bichos juntos (serve também vindo do outro continente)
+function PR.SkinGo(map)
+	local T, M = NS.Travel, NS.Map
+	if not (T and T.Go) then return end
+	local pts, best, most = PR.SkinSpots(map), nil, -1
+	for _, a in ipairs(pts) do
+		local n = 0
+		for _, b in ipairs(pts) do
+			local dx, dy = a[1] - b[1], a[2] - b[2]
+			if dx * dx + dy * dy < 0.0049 then n = n + 1 end
+		end
+		if n > most then best, most = a, n end
+	end
+	local z = PR.SkinZone(map)
+	local name = M and M.ZoneName and M.ZoneName(map) or tostring(map)
+	pcall(T.Go, T, { map = map, x = best and best[1] or 0.5, y = best and best[2] or 0.5,
+		label = z and (name .. ": " .. z.mobs[1].m.name) or name })
+end
+
+function PR.SkinTip(tt, map)
+	local z = PR.SkinZone(map)
+	local M = NS.Map
+	tt:AddLine(M and M.ZoneName and M.ZoneName(map) or tostring(map), 1, 0.82, 0)
+	if not z then return end
+	tt:AddLine(L.GATHER_TEN, 0.75, 0.75, 0.75, true)
+	for _, it in ipairs(z.items) do
+		local n = math.floor(it.q * 10 + 0.5)
+		if n >= 1 then
+			tt:AddDoubleLine(n .. " " .. PR.ItemName(it.id), it.v > 0 and PR.AboutMoney(it.v * 10) or L.GATHER_NOPRICE, 1, 1, 1, 1, 1, 1)
+		end
+	end
+	tt:AddDoubleLine(L.GATHER_TOTAL, PR.AboutMoney(z.v * 10), 0.45, 0.85, 0.45, 0.45, 0.85, 0.45)
+	tt:AddLine(" ")
+	for i, e in ipairs(z.mobs) do
+		if i > 5 then break end
+		local lv = e.m.lo ~= e.m.hi and (e.m.lo .. "-" .. e.m.hi) or tostring(e.m.hi)
+		tt:AddDoubleLine(e.m.name .. " (" .. lv .. ")", "x" .. e.n, 1, 1, 1, 0.7, 0.7, 0.7)
+	end
+	if z.elite then tt:AddLine(L.GATHER_ELITE_TT, 1, 0.6, 0.4, true) end
+	tt:AddLine(" ")
+	tt:AddLine(L.GATHER_SRC, 0.6, 0.6, 0.6, true)
+end
+
+-- ervas e minérios (e couros, sem o Questie): os que valem mais. { { id, v } }, quando
+function PR.GatherItems(kind)
+	local g = PR.GATHER[kind]
+	local out, seen = {}, nil
+	for _, e in ipairs(g and g.list or {}) do
+		local v, t = PR.GatherPrice(e[1])
+		if v and #PR.Where(e[1]).zones > 0 then out[#out + 1] = { id = e[1], v = v, t = t } end
+	end
+	table.sort(out, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.id < b.id end)
+	for i = #out, 6, -1 do out[i] = nil end
+	if out[1] then seen = out[1].t end
+	return out, seen
+end
+
 do
 	local inv = PR.Invalidate
 	PR.Invalidate = function(...)
@@ -3550,7 +3808,7 @@ local function BuildMini()
 					if ok then open = cont or z end
 				end
 			elseif r.map then
-				keys[#keys + 1] = "z:" .. r.map
+				keys[#keys + 1] = r.key or ("z:" .. r.map)
 				if not open then open = M.ContinentOf and M.ContinentOf(r.map) or r.map end
 			end
 		end
@@ -3747,10 +4005,10 @@ local MINI_GMAX = 8
 local function MiniGather(line, kind)
 	local M = NS.Map
 	local all = NS.db.map and NS.db.map.guideMode == "all"
-	local rows = {}
+	local rows, gold, seen = {}, nil, nil
 	if M and M.GatherRows then
-		local ok, r = pcall(M.GatherRows, kind, all)
-		if ok and type(r) == "table" then rows = r end
+		local ok, r, _, g, t = pcall(M.GatherRows, kind, all)
+		if ok and type(r) == "table" then rows, gold, seen = r, g, t end
 	end
 	mini.title:SetText(string.format(L.PROF_MINI_TITLE, L["MAP_CO_G_" .. kind] or PR.Name(line)))
 	mini.title:SetWidth(MINI_W - 100)
@@ -3761,6 +4019,9 @@ local function MiniGather(line, kind)
 	mini.icon:Hide(); mini.name:Hide(); mini.left:Hide(); mini.barBg:Hide(); mini.bar:Hide(); mini.matsLbl:Hide()
 	mini.div2:Hide(); mini.next:SetText(""); mini.next:Hide()
 	mini.learn:Hide(); mini.go:Hide(); mini.one:Hide(); mini.all:Hide()
+	-- (no máximo não há o que subir: o botão diz o que a lista é)
+	local maxed = (rank or 0) >= PR.MAX
+	mini.chNow.text:SetText(maxed and (kind == "fish" and L.GATHER_FISH or L.GOLD_BTN) or L.MAP_G_NOW)
 	mini.chNow:Show(); mini.chAll:Show(); mini.chNow.Paint(); mini.chAll.Paint()
 	mini.gRows = rows
 	local y = 58
@@ -3776,6 +4037,16 @@ local function MiniGather(line, kind)
 		local d = r
 		if d.kind == "item" then
 			ItemLine(l, d.id, d.text)
+		elseif d.kind == "skin" then
+			l:SetScript("OnClick", function()
+				if M and M.ShowOnMap then M.ShowOnMap({ d.key }, d.map) end
+			end)
+			l.go:SetScript("OnClick", function() PR.SkinGo(d.map) end)
+			l.go:Show()
+			Tip(l, function(tt)
+				PR.SkinTip(tt, d.map)
+				tt:AddLine(L.GATHER_CLICK, 0.6, 0.6, 0.6, true)
+			end)
 		else
 			l:SetScript("OnClick", function() ShowZone(d.map) end)
 			l.go:SetScript("OnClick", function() GoZone(d.map) end)
@@ -3794,7 +4065,12 @@ local function MiniGather(line, kind)
 	end
 	local note
 	if #rows == 0 then note = kind == "fish" and L.MAP_CO_FISH_NONE or L.MAP_CO_G_NONE
-	elseif #rows > MINI_GMAX then note = string.format(L.PROF_MINI_GMORE, #rows - MINI_GMAX) end
+	elseif #rows > MINI_GMAX then note = string.format(L.PROF_MINI_GMORE, #rows - MINI_GMAX)
+	elseif gold then
+		local AH = NS.Leilao
+		note = string.format(gold == "skin" and L.GATHER_NOTE_SKIN or L.GATHER_NOTE_ITEM, seen and AH and AH.Ago and AH.Ago(seen) or "?")
+	elseif maxed and kind ~= "fish" and not all then note = L.GOLD_NOSCAN end
+	mini.note:SetShown(note ~= nil)
 	if note then
 		mini.note:SetText(note)
 		mini.note:ClearAllPoints(); mini.note:SetPoint("TOPLEFT", 12, -(y + 2))
