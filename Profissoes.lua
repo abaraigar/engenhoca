@@ -2353,7 +2353,7 @@ function PR.GoldView(v, line, y)
 			Line(it and PR.ItemIcon(it) or "Interface\\Icons\\INV_Misc_Book_09", txt, nil,
 				it and function() PR.ScrollClick(it) end or nil, it and function(tt) PR.ScrollTip(tt, it) end or nil)
 			if (e.lcost or 0) > 0 then
-				Line("Interface\\Icons\\INV_Misc_Coin_01", string.format(L.GOLD_PAYS, math.max(1, math.ceil(e.lcost / e.profit))),
+				Line("Interface\\Icons\\INV_Misc_Coin_01", string.format(L.GOLD_RECIPE, math.max(1, math.ceil(e.lcost / e.profit))),
 					PR.MoneyShort(e.lcost))
 			end
 		end
@@ -2381,6 +2381,13 @@ function PR.GoldView(v, line, y)
 				tt:AddLine(L.GOLD_SALE_TT, 1, 1, 1, true)
 				if e.spike then tt:AddLine(string.format(L.GOLD_SPIKE_TT, Money(e.spike), Money(e.sale)), 1, 0.62, 0.2, true) end
 			end)
+		-- falta a receita: quanto sai do bolso para começar, e o que sobra na primeira venda
+		if not e.known and (e.lcost or 0) > 0 then
+			local left = math.floor(e.profit - e.lcost + 0.5)
+			Line("Interface\\Icons\\INV_Misc_Coin_02", L.GOLD_START, PR.MoneyShort(e.cost + e.lcost))
+			Line("Interface\\Icons\\INV_Misc_Coin_01", left >= 0 and L.GOLD_FIRST or L.GOLD_FIRST_NEG,
+				(left >= 0 and "|cff6fd36a+|r" or "|cffff7a5a-|r") .. PR.MoneyShort(math.abs(left)))
+		end
 		if e.r.flags % 2 == 1 then Line("Interface\\Icons\\INV_Misc_PocketWatch_01", L.GOLD_COOLDOWN) end
 		local tools = ToolsText(e.r)
 		if tools then Line("Interface\\Icons\\Trade_BlackSmithing", tools) end

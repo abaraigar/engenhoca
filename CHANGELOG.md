@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.68
+- Chat translator: fixed wrong translations found in real dungeon chats, both ways ("vamos voltar", "estou por vocês", "tem problema pra você?", "desculpa atrapalhar"; "3 bosses left", "after the boss kill", "we gonna pull", "can i join mate?", "full clear?").
+- A group member's name is kept as a name even in lowercase ("esperar o metal" = "Wait for Metal").
+- The translator now warms up right after login, so the first chat message and the first typed letter no longer cause a small hitch.
+- "Make gold": opening a recipe you don't have now shows the total needed to start (materials + recipe) and what is left after the first sale.
+
 ## 1.0.67
 
 - Chat translator, English to Portuguese: rewritten. It now reads the whole sentence with English grammar (who does it, tense, negatives, questions, conditions) and writes it in natural chat Portuguese, instead of swapping word by word. Example: "if he isnt back in two minutes we replace him" becomes "se ele não voltar em dois minutos, a gente troca ele". It also knows many more dungeon expressions.

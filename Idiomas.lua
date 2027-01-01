@@ -199,6 +199,7 @@ bigDriver:SetScript("OnUpdate", function(self)
 		if not a then
 			BIG[dir] = t
 			bigJob[dir] = nil
+			if LG.OnBig then pcall(LG.OnBig, dir) end
 			return
 		end
 		t[k] = v
@@ -1696,6 +1697,7 @@ local function Conj(inf, t, p)
 		return s
 	end
 	local base = Conj(inf, "past", 4):gsub("ram$", "")
+	if t == "fsub" and p ~= 4 then base = base:gsub("í$", "i") end -- ("se eu cair", "se eles caírem")
 	if t == "fsub" then if inf == "ver" then return p == 4 and "verem" or "ver" end return base .. "r" .. (p == 4 and "em" or "") end
 	if t == "isubj" then return base .. "sse" .. (p == 4 and "m" or "") end
 	return inf
@@ -1830,6 +1832,91 @@ local BASEX = W("be have do go get need")
 local function IsBase(n) local f = E.VF(n); return n == "be" or n == "have" or n == "do" or f and f.base and true or false end
 E.IsBase = IsBase
 local PLACEISH = W("here there back in on at inside outside almost all just not still already going so too very really gonna ready done good lost close near stuck dead fine")
+-- acertos de quem escreve rápido, antes de entender a frase
+local PRE1 = W("i we you u he she they it guys")
+local BE_OF = { i = "am", he = "is", she = "is", it = "is" }
+local TYPO = { orge = "ogre", orges = "ogres", iin = "in", incombat = "in combat", chanc = "chance", dungon = "dungeon", dugeon = "dungeon", beofre = "before", waht = "what", wiht = "with", adn = "and", hte = "the", teh = "the" }
+function E.Pre(raw)
+	local function R(i) return raw[i] and not raw[i].item and raw[i].n or nil end
+	local function Put(i, s)
+		local t = {}
+		for w in s:gmatch("%S+") do t[#t + 1] = w end
+		raw[i].n, raw[i].w = t[1], t[1]
+		for k = 2, #t do table.insert(raw, i + k - 1, { w = t[k], n = t[k] }) end
+	end
+	local function Ins(i, w) table.insert(raw, i, { w = w, n = w }) end
+	local i = 1
+	while raw[i] do local x = R(i); if x and TYPO[x] then Put(i, TYPO[x]) end i = i + 1 end
+	local money = false
+	for k = 1, #raw do local x = R(k); if x and (x == "much" or x == "price" or x == "gold" or x == "fee" or x == "free" or x == "money" or x == "tip" or x == "silver" or x:find("^%d+[gs]$")) then money = true end end
+	i = 1
+	while raw[i] do
+		local w, nx, pv, n3 = R(i), R(i + 1), R(i - 1), R(i + 2)
+		if w == "after" and (nx == "this" or nx == "that") and (not n3 or PRE1[n3] or E.FUNC[n3] or n3 == "ill" or n3 == "i'll" or n3 == "we'll" or n3 == "im" or n3 == "i'm") then raw[i].n = "afterthis"; table.remove(raw, i + 1)
+		-- "after the ogre kill" = after killing the ogre
+		elseif (w == "after" or w == "before") and nx then
+			for k = i + 2, math.min(i + 4, #raw) do
+				if (R(k) == "kill" or R(k) == "pull") and R(k - 1) ~= "we" and R(k - 1) ~= "you" and R(k - 1) ~= "i" and R(k - 1) ~= "they" and R(k - 1) ~= "u" and R(k - 1) ~= "to" and R(k - 1) ~= "the" and R(k - 1) ~= "this" and R(k - 1) ~= "that" and (not R(k + 1) or E.FUNC[R(k + 1)] and R(k + 1) ~= "the" and R(k + 1) ~= "it" and R(k + 1) ~= "him") then
+					local x = table.remove(raw, k)
+					local g = x.n == "kill" and "killing" or "pulling"
+					Ins(i + 1, g)
+					if not E.FUNC[R(i + 2)] then Ins(i + 2, "the") end
+					break
+				end
+			end
+		-- "shit is bugged" = this shit is bugged
+		elseif (w == "shit" or w == "crap") and i == 1 and (nx == "is" or nx == "was" or nx == "keeps") then Ins(1, "this")
+		-- "you almost done" = you are almost done
+		elseif w == "almost" and pv and PRE1[pv] and (nx == "done" or nx == "there" or nx == "dead" or nx == "finished" or nx == "ready" or nx == "here") then Ins(i, BE_OF[pv] or "are"); i = i + 1
+			if nx == "done" or nx == "finished" then raw[i + 1].n, raw[i + 1].w = "finishing", "finishing" end
+		-- "we gonna pull" = we are gonna pull
+		elseif (w == "gonna" or w == "gunna") and pv and (PRE1[pv] or E.Noun(pv) and not E.FUNC[pv] or pv == "nobody" or pv == "noone" or pv == "someone" or pv == "anyone" or pv == "everyone") then
+			local pl = pv ~= "guys" and not PRE1[pv] and not (E.Noun(pv) or {}).pl
+			if not (R(i - 2) and (pv ~= "guys" and (R(i - 2) == "are" or R(i - 2) == "is" or R(i - 2) == "am" or R(i - 2) == "was" or R(i - 2) == "were") or R(i - 3) == "are" or R(i - 3) == "is")) then Ins(i, BE_OF[pv] or pl and "is" or "are"); i = i + 1 end
+		-- "like 3 bosses left" = about 3 bosses left
+		elseif w == "like" and raw[i + 1] and (nx and (nx:find("^%d") or E.NUM[nx])) and (i == 1 or not PRE1[pv] and pv ~= "not" and pv ~= "do" and pv ~= "would") then raw[i].n, raw[i].w = "about", "about"
+		-- "charge" de preço x a investida
+		elseif (w == "charge" or w == "charging" or w == "charges" or w == "charged") and (money or nx == "for") then raw[i].n = w:gsub("charge", "bille"):gsub("billeing", "billing"):gsub("charging", "billing"):gsub("^bille$", "bill"):gsub("billes", "bills"):gsub("billed", "billed")
+		-- "any chance i can join" = can i join
+		elseif w == "any" and nx == "chance" and raw[i + 4] then
+			local k = R(i + 2) == "that" and i + 3 or i + 2
+			if PRE1[R(k) or ""] and (R(k + 1) == "can" or R(k + 1) == "could") then
+				local s, a = R(k), R(k + 1)
+				for _ = i, k + 1 do table.remove(raw, i) end
+				Ins(i, s); Ins(i, a)
+			end
+		-- "almost done" = quase acabando
+		elseif w == "almost" and (nx == "done" or nx == "finished") and (not n3 or not (n3 == "with" or n3 == "the" or n3 == "my")) then
+			local b = R(i - 1)
+			if b == "are" or b == "is" or b == "am" or b == "were" or b == "was" or b == "im" or b == "i'm" or b == "we're" or b == "you're" or b == "youre" or b == "they're" or b == "its" or b == "it's" or b == "he's" then raw[i + 1].n, raw[i + 1].w = "finishing", "finishing" end
+		elseif (w == "dps" or w == "tank" or w == "heal" or w == "heals") and i == 1 and nx == "for" then raw[i].n = w == "dps" and "dpser" or w == "tank" and "tanker" or "healer"
+		elseif w == "bar" and pv == "the" and (R(i - 2) == "to" or R(i - 2) == "at" or R(i - 2) == "in" or R(i - 2) == "inside" or R(i - 2) == "from") then raw[i].n = "pubbar"
+		elseif w == "though" and i > 1 and (nx == "atleast" or nx == "at" and n3 == "least") then table.remove(raw, i); i = i - 1
+		elseif w == "back" and i == 1 and nx == "up" and n3 == "to" and raw[4] and E.VF(R(4)) then raw[1].n, raw[1].w = "go", "go"; raw[2].n, raw[2].w = "back", "back"; raw[3].n, raw[3].w = "and", "and"; if raw[5] and not E.FUNC[R(5)] then Ins(5, "the") end
+		elseif w == "left" and i == #raw and pv and (pv:find("^%d+$") or E.NUM[pv] or pv == "more") then raw[i].n = "remaining"
+		elseif w == "my" and nx == "i" then raw[i].n, raw[i].w = "me", "me"
+		elseif w == "this" and i == 1 and (nx == "a" or nx == "an" or nx == "the") then Ins(2, "is")
+		elseif w == "or" and i == #raw and i > 2 then Ins(i + 1, "not")
+		-- "don't forget to get it", "go get it" = pegar (o "get it" de entender é outro)
+		elseif w == "get" and nx == "it" and not n3 and (pv == "to" or pv == "go" or pv == "and" or pv == "will" or pv == "ill" or pv == "i'll" or pv == "can" or pv == "lets" or pv == "let's" or pv == "gonna" or pv == "you" and (R(i - 2) == "can" or R(i - 2) == "could")) then raw[i].n, raw[i].w = "grab", "grab"
+		end
+		i = i + 1
+	end
+	-- "can i join mate?": chamado depois do verbo, não o objeto dele
+	local z, L = #raw, { join = 1, come = 1, go = 1, pull = 1, heal = 1, wait = 1, run = 1, follow = 1, help = 1, here = 1, ready = 1, move = 1, stop = 1, leave = 1, play = 1 }
+	E.call = nil
+	if z > 1 and L[R(z - 1) or ""] and (R(z) == "mate" or R(z) == "bro" or R(z) == "man" or R(z) == "dude" or R(z) == "buddy" or R(z) == "bud") then E.call = R(z); table.remove(raw) end
+end
+-- "when we get to the bar can we do it?": onde a pergunta começa (sem vírgula)
+function E.Cut(raw)
+	local a = raw[1] and raw[1].n
+	if not (a == "when" or a == "if" or a == "after" or a == "once") or #raw < 7 then return nil end
+	for k = 5, #raw - 1 do
+		local w, nx, pv = raw[k].n, raw[k + 1].n, raw[k - 1].n
+		if (w == "can" or w == "could" or w == "should" or w == "will" or w == "would" or w == "do" or w == "are") and (nx == "i" or nx == "we" or nx == "you" or nx == "u" or nx == "someone" or nx == "anyone")
+			and not PRE1[pv] and not E.CONJ[pv] and pv ~= "what" and pv ~= "how" and pv ~= "where" and pv ~= "who" and pv ~= "why" and pv ~= "to" and pv ~= "not" and pv ~= "that" then return k end
+	end
+end
 function E.Tokens(text)
 	local raw = {}
 	local items = {}
@@ -1849,6 +1936,7 @@ function E.Tokens(text)
 	for i = #raw - 1, 1, -1 do
 		if (raw[i].n == "body" or raw[i].n == "face" or raw[i].n == "butt" or raw[i].n == "ass") and raw[i + 1].n:find("^pull") then raw[i].n = "body" .. raw[i + 1].n; raw[i].w = raw[i].n; table.remove(raw, i + 1) end
 	end
+	E.Pre(raw)
 	local out = {}
 	local function Add(n, w, r) out[#out + 1] = { n = n, w = w or n, r = r } end
 	for i, t in ipairs(raw) do
@@ -4296,6 +4384,29 @@ end
 function E.Run(text, q)
 	E.Build()
 	T = E.Tokens(text); N = #T
+	if E.call then st.last = ({ mate = "parceiro", bro = "mano", man = "cara", dude = "cara", buddy = "amigo", bud = "amigo" })[E.call] end
+	-- "about 3 bosses left" = faltam uns 3 bosses
+	if N > 1 and N < 7 and (n(N) == "left" or n(N) == "remaining") and (T[1].num or E.NUM[n(1)] or (n(1) == "only" or n(1) == "just" or n(1) == "about") and T[2] and (T[2].num or E.NUM[n(2)])) then
+		local only = n(1) == "only" or n(1) == "just"
+		local o = E.NP(only and 2 or 1, "obj")
+		if o and o.j == N then
+			local x = PT(o)
+			local one = x:match("^%S+") == "1" or x:find("^um ") or x:find("^uma ") or x:find("^mais uma?$")
+			return E.Fix((only and "só " or "") .. (one and "falta " or "faltam ") .. x), st.pen, total or N, st.unk
+		end
+	end
+	local cut = E.Cut(E.raw)
+	if cut then
+		local a, b = {}, {}
+		for k, x in ipairs(E.raw) do local t = k < cut and a or b; t[#t + 1] = x.w end
+		local r1, p1, n1, u1 = E.Run(table.concat(a, " "), false)
+		local r2, p2, n2, u2 = E.Run(table.concat(b, " "), true)
+		if r1 and r2 then
+			for _, x in ipairs(u2) do u1[#u1 + 1] = x end
+			return r1 .. ", " .. r2, p1 + p2, n1 + n2, u1
+		end
+		T = E.Tokens(text); N = #T
+	end
 	st = { pen = 0, unk = {}, q = q }
 	E.T, E.N, E.st, E.N0 = T, N, st, N
 	local total = N
@@ -4341,11 +4452,11 @@ return E
 end
 
 -- o motor em um trecho: a tradução, ou nil quando ele não está seguro
-local motor, early
+local motor
 function LG.EnToPt(text, q)
 	if motor == false then return nil end
-	-- (o dicionário grande chega aos poucos: o que o motor não achou antes disso não vale)
-	if not BIG.en_pt then early = true; LG.PrepBig("en_pt") elseif early then early = nil; motor = nil end
+	-- (o dicionário grande chega aos poucos, em 1 ou 2 segundos: até lá vale o palavra por palavra)
+	if not BIG.en_pt then LG.PrepBig("en_pt") return nil end
 	if not motor then
 		local ok, m = pcall(LG.MakeENPT)
 		motor = ok and m or false
@@ -5085,7 +5196,7 @@ local function KnownNames()
 	local now = GetTime and GetTime() or 0
 	if now - namesAt < 30 then return namesList end
 	namesAt = now
-	local seen, list = {}, {}
+	local seen, list, group = {}, {}, {}
 	local function Add(n)
 		if type(n) ~= "string" or not Plain(n) then return end
 		n = n:gsub("%-.*$", "")
@@ -5096,7 +5207,11 @@ local function KnownNames()
 	if GetNumGroupMembers and UnitName then
 		pcall(function()
 			local raid = IsInRaid and IsInRaid()
-			for k = 1, GetNumGroupMembers() do Add((UnitName((raid and "raid" or "party") .. k))) end
+			for k = 1, GetNumGroupMembers() do
+				local n = UnitName((raid and "raid" or "party") .. k)
+				Add(n)
+				if type(n) == "string" and Plain(n) and #n >= 3 then group[#group + 1] = n end
+			end
 		end)
 	end
 	if IsInGuild and GetNumGuildMembers and GetGuildRosterInfo then
@@ -5108,6 +5223,7 @@ local function KnownNames()
 	-- (o mais comprido primeiro: "Tio Ed" antes de "Tio")
 	table.sort(list, function(a, b) return #a > #b end)
 	namesList = list
+	LG.groupNames = group
 	return list
 end
 LG.KnownNames = KnownNames
@@ -5794,6 +5910,7 @@ function E.NP(st, i, opt, depth)
 			elseif det == "a" and other then np.s = "another " .. body:gsub("^other ", "")
 			elseif det == "the" and e and e.t and body:find("^next ") then np.s = body
 			else np.s = det .. " " .. body end
+		elseif e and e.p and np.num == 1 and i < st.e and #adjs == 0 and not num and not quant and ({ esposa = 1, marido = 1, namorada = 1, namorado = 1, mulher = 1 })[n or ""] and ({ para = 1, com = 1, de = 1 })[Tn(st, i - 1) or "de"] then np.s = "my " .. body; np.det = "my"
 		elseif other and np.num == 1 then np.s = "another " .. body:gsub("^other ", "")
 		elseif opt.bare and not np.artless and np.num == 1 and not num and not quant and not np.link and e and not e.m and not e.z and not np.unk then
 			np.s = "a " .. body
@@ -5870,7 +5987,10 @@ function E.Genitive(st, np, j, opt, depth, det, num)
 	end
 	if two.link then np.s = np.s .. (np.person and " of " or " from ") .. two.s
 	elseif w1 == "way" then np.s = np.s .. " to " .. two.s
-	elseif rel then np.s = np.s .. " of " .. two.s
+	elseif rel then
+		if (w1:find("^pack") or w1:find("^bunch") or w1:find("^stack")) and bare and two.num == 1 and two.e and not two.mass and not two.e.z then two.s = E.Plural(two.s) end
+		np.s = np.s .. " of " .. two.s
+	elseif two.e and two.e.a and two.det == "the" and np.e and not np.place and not np.e.q then np.s = np.s .. " at " .. two.s
 	elseif two.e and two.e.place then
 		if np.person or np.place or np.e and (np.e.k or np.e.m) then np.s = np.s .. (np.person and " from " or np.key == "portal" and " to " or " in ") .. two.s
 		else np.s = pre .. two.s .. " " .. np.body end
@@ -5895,7 +6015,10 @@ function E.Genitive(st, np, j, opt, depth, det, num)
 		np.s = (pre ~= "" and pre or "the ") .. lead .. mod .. " " .. hd
 		np.s = np.s:gsub("^the (%d)", "%1")
 	elseif (two.det == "my" or two.det == "your" or two.det == "our") and two.person then np.s = two.s .. "'s " .. np.body
-	else np.s = np.s .. " of " .. two.s end
+	else
+		if np.e and np.e.q and bare and two.num == 1 and two.e and not two.mass and not two.e.z and two.key and not two.s:find("s$") and not E.VA(two.key) then two.s = E.Plural(two.s) end
+		np.s = np.s .. " of " .. two.s
+	end
 	np.j = two.j
 end
 E.FW = Set("e ou mas de em a o os as para por com sem que se nao porque quando enquanto como ja so ainda eh esta estao estou sou ser ter aqui ali la ai agora depois me te lhe ate sobre entre muito mais menos tambem quem onde cade")
@@ -6047,6 +6170,7 @@ function E.NonFin(ch, k, f)
 	if nx then
 		if v.l == "poder" or v.l == "conseguir" then return adv .. E.Form("be able to ", f) .. E.NonFin(ch, k + 1, "base") end
 		if v.l == "ir" and nx.t == "inf" then return adv .. E.Form("go ", f) .. E.NonFin(ch, k + 1, "base") end
+		if v.begin then return adv .. E.Form("start ", f) .. E.NonFin(ch, k + 1, "ing") end
 		if (v.l == "ir" or v.l == "ficar" or v.l == "continuar" or v.l == "seguir" or v.l == "viver" or v.l == "andar") and nx.t == "ger" then return adv .. E.Form("keep ", f) .. E.NonFin(ch, k + 1, "ing") end
 		if v.l == "estar" and nx.t == "ger" then
 			if nx.d.s then return E.NonFin(ch, k + 1, f) end
@@ -6192,7 +6316,8 @@ function E.ReadVG(st, i, C)
 	-- presente ou passado? ("terminamos", "matamos") e "vamos"
 	if a.p == 4 and a.t == "pres" and (not a.irr or a.l == "perder" or a.l == "pedir" or a.l == "dormir" or a.l == "seguir" or a.l == "conseguir" or a.l == "sair") then
 		local v = LemmaV(a.l)
-		if Pick(E.VA(n), "pret") and not (v and v.s) and not C.sub then a = Pick(E.VA(n), "pret") end
+		local plan = st.cs > st.s and (Tn(st, st.cs - 1) == "dai" or Tn(st, st.cs - 1) == "ai" or Tn(st, st.cs - 1) == "depois" or Tn(st, st.cs - 1) == "entao") and not E.Past(st, j + 1)
+		if Pick(E.VA(n), "pret") and not (v and v.s) and not C.sub and not plan then a = Pick(E.VA(n), "pret") end
 	end
 	if a.l == "ser" and (a.t == "pret" or a.t == "isubj" or a.t == "fsub") then
 		-- "foi para", "fui no", "foram embora" = ir
@@ -6224,6 +6349,9 @@ function E.ReadVG(st, i, C)
 			local np = nx and not a2 and E.NP(st, j, { obj = true })
 			if nx == "que" or a2 and a2.p ~= 0 or np and E.StartsClause(st, j, np) or np and (np.key == "isso") or not nx and a.t == "pres" and a.p == 1 then last.d = { en = "think", h = true, k = true, n = true } end
 		elseif l == "chamar" and C.subj and ({ mulher = 1, esposa = 1, mae = 1, pai = 1, filho = 1, filha = 1, chefe = 1, patrao = 1, marido = 1, namorada = 1, namorado = 1 })[(C.subj.key or "")] then last.d = { en = "call", o = true }
+		elseif l == "chamar" and a.p == 1 and nx == "voces" and j + 1 > st.e - 1 then last.d = { en = "call", o = true }
+		elseif l == "atrapalhar" and nx and j <= st.e and not E.Match(st, j, C_ADV) and not E.Match(st, j, C_CONJ) and not ({para=1,em=1,de=1,por=1,com=1,sem=1,ate=1})[nx] then last.d = { en = (PRON[nx] or nx == "a" and Tn(st, j + 1) == "gente") and "bother" or "mess up", o = true }
+		elseif l == "jogar" and vg.refl then last.d = { en = "jump down", n = true }
 		elseif l == "equipar" and vg.refl then last.d = { en = "gear up" }
 		elseif l == "arrumar" and not vg.cl then last.d = { en = "fix", o = true }
 		elseif l == "tirar" and (nx == "ele" or nx == "ela" or nx == "eles") then last.d = { en = "kick", o = true }
@@ -6245,6 +6373,7 @@ function E.ReadVG(st, i, C)
 					if not ok then break end
 					if Tn(st, jj + k - 1) ~= x.w[k] then ok = false end
 				end
+				if ok and last.l == "ter" and #x.w == 1 and x.w[1] == "problema" and not C.subj and not vg.neg then ok = false end
 				-- (a preposição no fim só conta se não for o começo de outro verbo)
 				if ok then hit = x; j = jj + #x.w break end
 			end
@@ -6306,6 +6435,8 @@ function E.ReadVG(st, i, C)
 		if last.l == "poder" and pk.t == "ger" then pk = { l = pk.l, t = "inf", p = 0 } end
 		last = Push(pk, adv)
 		if pk.l == "chamar" and C.subj and (C.subj.s:find("wife") or C.subj.s:find("mom") or C.subj.s:find("dad") or C.subj.s:find("son$") or C.subj.s:find("daughter") or C.subj.s:find("girlfriend") or C.subj.s:find("husband") or C.subj.s:find("boyfriend") or C.subj.s:find("boss")) then last.d = { en = "call", o = true } end
+		if pk.l == "jogar" and refl then last.d = { en = "jump down", n = true } end
+		if pk.l == "atrapalhar" and Tn(st, k + 1) and not E.Match(st, k + 1, C_ADV) and not E.Match(st, k + 1, C_CONJ) and not ({para=1,em=1,de=1,por=1,com=1,sem=1,ate=1})[Tn(st, k + 1)] then last.d = { en = (PRON[Tn(st, k + 1)] or Tn(st, k + 1) == "a" and Tn(st, k + 2) == "gente") and "bother" or "mess up", o = true } end
 		if pk.l == "equipar" and (refl or c2 == "se") then last.d = { en = "gear up" } end
 		j = k + 1
 	end
@@ -6337,6 +6468,14 @@ function E.WriteVG(st, C, vg)
 	local subj, per = C.subj and C.subj.s, C.subj and C.subj.per
 	local d = v1.d
 	local out
+	-- "vamos voltar", "temos que voltar": quem está junto volta pra lá, não "vem de volta"
+	if p == 4 and last.l == "voltar" and last.d.en == "come back" and (#ch > 1) then last.d = setmetatable({ en = "go back" }, { __index = last.d }) end
+	-- "podemos ir limpando", "querem ir matando": começar já, não "continuar"
+	for k = 2, #ch - 1 do if ch[k].l == "ir" and ch[k].t == "inf" and ch[k + 1].t == "ger" then ch[k].begin = true end end
+	if v1.l == "ir" and ch[2] and ch[2].t == "ger" and t == "pres" and (p == 1 or p == 4) then
+		v1.t, v1.d = t, { en = "start", n = true }
+		v1.l = "comecar"
+	end
 	if vg.just then return E.Obj(st, C, vg, (q and "do we just " or "you just have to ") .. E.NonFin(vg.just.ch, 1, "base")) end
 	-- sem conjugação: "pra tentar", "tomando banho"
 	if t == "inf" or t == "ger" or t == "pp" and not subj then
@@ -6349,6 +6488,13 @@ function E.WriteVG(st, C, vg)
 	end
 	-- ordem: "puxa o boss", "não puxa", "espera"
 	local imper = false
+	if v1.l == "vir" and not ch[2] and p == 3 and t == "pres" and not subj and not C.wh and not C.rel and (Tn(st, vg.j) == "mais" or Tn(st, vg.j) == "outro" or Tn(st, vg.j) == "outra") then
+		local np = E.NP(st, vg.j, {})
+		if np and np.key and ({ boss = 1, mob = 1, mobs = 1, bicho = 1, pack = 1, packs = 1, patrulha = 1, add = 1, adds = 1, bosses = 1, elite = 1, bichos = 1 })[np.key] then
+			local s = E.Exist(st, C, vg)
+			return s .. (C.sub and E.Match(st, vg.j, C_ADV) and "" or " coming")
+		end
+	end
 	if not subj and not C.sub and not q and not C.inherit and (t == "pres" and p == 3 or t == "subj" and (p == 3 or p == 6) or t == "pres" and p == 6 and false) and not vg.adv2 then
 		local nl = v1.l
 		if not d.n and not (v1.x and v1.d.n) and not vg.ja then imper = true end
@@ -6501,6 +6647,7 @@ function E.WriteVG(st, C, vg)
 			if vg.me and not q and (v1.l == "dar" or v1.l == "passar") then subj, per = "they", 6 end
 		end
 	end
+	if null and v1.l == "poder" and p == 3 and not q and Tn(st, st.cs - 1) == "senao" then subj, per = "it", 3; v1.t = "impf"; t = "impf" end
 	if null and v1.l == "querer" and p == 3 and t == "pres" and not q and not C.sub and not vg.neg and #st.out == 0 and not C.wh and not C.rel and not vg.cl and not C.inherit then
 		return E.Obj(st, C, vg, E.NonFin(ch, 1, "base"))
 	end
@@ -6617,6 +6764,18 @@ function E.WriteVG(st, C, vg)
 	C.lastsubj = subj
 	return E.Obj(st, C, vg, out)
 end
+-- há outro verbo no passado na frase? ("aí puxamos e morremos" é história, "aí puxamos" é combinado)
+function E.Past(st, j)
+	for k = 1, #st.T do
+		local n = st.T[k].n
+		if n == "ontem" or n == "antes" then return true end
+		if n and k ~= j - 1 and st.T[k].word then
+			local a = E.VA(n)
+			if a and not E.Noun(n) and not E.Adj(n) and a[1].p ~= 0 and (Pick(a, "pret", "impf")) then return true end
+		end
+	end
+	return false
+end
 function E.HasForMe(st, j)
 	for k = j, st.e - 1 do local n, x = Tn(st, k), Tn(st, k + 1); if n == "para" and (x == "mim" or x == "nohs" or x == "a" and Tn(st, k + 2) == "gente" or x == "eu") then return true end end
 	return false
@@ -6631,6 +6790,15 @@ local OBJ_START = Set("o a os as um uma uns umas esse essa este esses essas isso
 function E.Obj(st, C, vg, s)
 	local d, l = vg.last.d, vg.last.l
 	local cl = vg.cl
+	if s:find("_me_know", 1, true) then
+		-- "me avisa", "aviso vocês", "avisa o grupo"
+		local who = cl and cl ~= "" and cl
+		if not who and vg.j <= st.e and Tn(st, vg.j) and not E.Match(st, vg.j, C_CONJ) and not E.Match(st, vg.j, C_ADV) then
+			local np = E.NP(st, vg.j, { obj = true })
+			if np and (np.kind == "pro" or np.person or np.key == "grupo" or np.key == "guild" or np.link) and not E.VerbHere(st, np.j, false, true) then who = np.o or np.s; vg.j = np.j end
+		end
+		if who then s = s:gsub("_me_know", " " .. who .. " know"); cl, vg.cl = nil, nil; C.lastV = vg.last; return s end
+	end
 	if cl == "me" and C.lastper == 1 and not vg.me2 then cl = nil end -- (eu me perdi)
 	if vg.last.t ~= "inf" and vg.ch[1].p == 1 and vg.me and not vg.me2 then cl = nil end
 	if cl and cl ~= "" and l == "guiar" then s = s:gsub("lead the way", "guide"):gsub("leading the way", "guiding") end
@@ -6661,6 +6829,7 @@ function E.Obj(st, C, vg, s)
 		elseif (l == "comprar" or l == "fazer" or l == "trazer" or l == "pegar" or l == "vender" or l == "trocar") then obj = np and cl or "it for " .. cl
 		elseif l == "dizer" or l == "falar" then s = s:gsub("say", "tell"):gsub("said", "told"):gsub("talk$", "tell"):gsub("talked$", "told"):gsub("saying", "telling"); obj = cl
 		else obj = cl end
+	elseif l == "querer" and j > st.e and (vg.ch[1].t == "fsub" or C.sub and vg.ch[1].p == 1) then obj = vg.ch[1].t ~= "fsub" and "to" or nil
 	elseif d.o and not vg.pass and not np and not C.rel and not C.noit and not (C.wh and C.whobj) and not vg.refl and not ((l == "puxar" or l == "jogar" or l == "rolar") ) then
 		-- depois vem outro complemento? ("precisa ir" já foi tratado)
 		if not ((n == "para" or n == "de") and Tn(st, j + 1) == "onde" or n == "que" or n == "se" or n == "como" or n == "onde" or n == "quem" or n == "quando" or n == "por" and l == "trocar") then
@@ -6701,6 +6870,16 @@ function E.Exist(st, C, vg)
 			C.ask = true
 			if vg.neg and not q then return E.Obj(st, C, vg, "there's no way to " .. E.NonFin(vg2.ch, 1, "base")) end
 			return E.Obj(st, C, vg, (past and "could you " or "can you ") .. E.NonFin(vg2.ch, 1, "base"))
+		end
+	end
+	if q and not past and n == "problema" and j < st.e then
+		-- "tem problema se eu entrar?", "tem problema pra você?"
+		local x = Tn(st, j + 1)
+		if x == "se" or x == "para" and (PRON[Tn(st, j + 2) or ""] or Tn(st, j + 2) == "a") or x == "em" and Pick(E.VA(Tn(st, j + 2) or ""), "inf") then
+			vg.j = j + 1; C.noit = true; C.lastV = vg.last
+			if x == "para" then vg.j = j + 2; return "is that ok with" end
+			if x == "em" then vg.j = j + 1 end
+			return "is it ok"
 		end
 	end
 	local np = E.NP(st, j, { obj = true, bare = true, any = q, neg = vg.neg, nopost = q })
@@ -6819,7 +6998,7 @@ function E.PrepNP(st, C, p, i)
 		elseif np.time or e.t then lead = "for"
 		elseif np.key == "masmorra" or np.key == "raid" or np.key == "dg" or np.key == "dungeon" then lead = "for"
 		elseif not V and not C.moving and not np.place0 and not (np.e and np.key == "casa") then lead = "for"
-		elseif np.place and not (V and (V.d.o and not V.d.m and V.l ~= "levar" and V.l ~= "mandar" and V.l ~= "convidar" and V.l ~= "chamar")) or motion then lead = "to"
+		elseif np.place and not (V and (V.d.o and not V.d.m and V.l ~= "levar" and V.l ~= "puxar" and V.l ~= "trazer" and V.l ~= "empurrar" and V.l ~= "mandar" and V.l ~= "convidar" and V.l ~= "chamar")) or motion then lead = "to"
 		elseif np.place and np.e and np.e.place then lead = "to"
 		elseif V and V.d.d then lead = "to"
 		else lead = "for" end
@@ -6970,7 +7149,18 @@ function E.Segment(st, s, e, q)
 		if not done and not (n == "bora" and i < st.e and (Pick(E.VA(Tn(st, i + 1) or ""), "inf") or Tn(st, i + 1) == "para" or E.NounAt(st, i + 1) and Tn(st, i + 1) ~= "a" and not E.Match(st, i + 1, C_VOC))) and atStart and not C.sub and not C.subj and not C.v then
 			local m, k = E.Match(st, i, C_INT)
 			local v, vk = E.Match(st, i, C_VOC)
-			if v and i > s and #out > 0 and vk >= (k or 0) and i + vk <= st.e and not E.VerbHere(st, i + vk, false, true) and not PREP1[Tn(st, i + vk)] and not E.Adj(Tn(st, i + vk) or "") and Tn(st, i + vk) ~= "que" then
+			if (n == "desculpa" or n == "desculpe" or n == "desculpem" or n == "perdao" or n == "foi" and Tn(st, i + 1) == "mal") and i < st.e then
+				local k2 = i + (n == "foi" and 2 or 1)
+				if Tn(st, k2) == "por" then k2 = k2 + 1 end
+				local vi = Pick(E.VA(Tn(st, k2) or ""), "inf") and E.ReadVG(st, k2, { subj = nil })
+				if vi then
+					Emit("sorry for " .. E.Obj(st, { sub = true }, vi, E.NonFin(vi.ch, 1, "ing"))); i = vi.j; done = true
+					C.v, C.lastV, C.lead = true, vi.last, nil
+					m = nil
+				end
+			end
+			if done then
+			elseif v and i > s and #out > 0 and vk >= (k or 0) and i + vk <= st.e and not E.VerbHere(st, i + vk, false, true) and not PREP1[Tn(st, i + vk)] and not E.Adj(Tn(st, i + vk) or "") and Tn(st, i + vk) ~= "que" then
 				Emit(v.v); i = i + vk; done = true; C.lead = true
 			elseif m and (i + k > st.e or k >= 2 or not (E.Noun(n) or E.Adj(n) or n ~= "desculpe" and n ~= "desculpa" and E.VerbHere(st, i, false) or MIDADV[n] or n == "nao" or n == "bem" or n == "tipo" or n == "certo" or n == "entao" or n == "isso" or n == "olha" and Tn(st, i + 1) == "para")) then
 				local nxv = Tn(st, i + k)
@@ -7009,7 +7199,18 @@ function E.Segment(st, s, e, q)
 			if m and (n == "ai" and k == 1) and not (atStart and i < st.e and E.HasVerb(st, i + 1)) then m = nil end
 			if m and n == "entao" and i == st.e then Finish(); Emit("then"); i = i + 1; done = true; m = nil end
 			if m and n == "quando" and (q and atStart and not C.lead or C.lastV and C.lastV.d.k and C.lastV.l ~= "ver") then m = nil end
-			if m and n == "desde" and false then m = nil end
+			if m and m.v.en == "I wonder if" then
+				-- "será que a gente tenta ...?" = "should we try to ...?"; "será que ele vem?" = "do you think he'll come?"
+				local g = Tn(st, i + k) == "a" and Tn(st, i + k + 1) == "gente" and i + k + 2 or Tn(st, i + k) == "nohs" and i + k + 1 or nil
+				local a = g and E.VerbHere(st, g, false, true)
+				if a and a.t == "pres" and a.l ~= "conseguir" and a.l ~= "poder" and a.l ~= "ter" and a.l ~= "ser" and a.l ~= "estar" and a.l ~= "ir" and a.l ~= "precisar" then
+					local vg = E.ReadVG(st, g, { subj = { s = "we", o = "us", per = 4, num = 2, kind = "pro" } })
+					if vg and not vg.neg then
+						Finish(); Emit(E.Obj(st, C, vg, "should we " .. E.NonFin(vg.ch, 1, "base"))); i = vg.j; done = true
+						C.v, C.lastV, C.lead, C.wh = true, vg.last, nil, true; st.addq = true; m = nil
+					end
+				end
+			end
 			if m then
 				local per, p, subj = C.lastper, C.lastp, C.lastsubj
 				local coord = (n == "e" or n == "ou" or n == "mas") and k == 1
@@ -7259,7 +7460,7 @@ function E.Segment(st, s, e, q)
 				if #vg.ch == 1 and vg.ch[1].t == "pp" and (E.Adj(n) or C.subj) and not vg.neg then vg = nil end
 			end
 			-- "matar ele é fácil": infinitivo que é o sujeito
-			if vg and vg.ch[1].t == "inf" and atStart and not C.sub and E.HasFinite(st, vg.j) then C.ing = true end
+			if vg and vg.ch[1].t == "inf" and atStart and not C.sub and E.HasFinite(st, vg.j) and not (E.Noun(Tn(st, st.e) or "") and DET[Tn(st, st.e - 1) or ""] and not E.HasFinite({ T = st.T, s = st.s, e = st.e - 1, cs = st.cs, C = st.C }, vg.j)) then C.ing = true end
 			if vg and C.subj and not C.wh and not C.rel and not q and C.subj.per == 3 or vg and C.subj and C.subj.per == 6 and not C.wh and not C.rel and not q then
 				-- "5 minutos to ai": o verbo é de "eu", o que veio antes não é o sujeito
 				local v1 = vg.ch[1]
@@ -7586,7 +7787,13 @@ function E.Run(text)
 	local t = text:gsub("|c%x%x%x%x%x%x%x%x|H.-|h.-|h|r", Keep):gsub("|cn[^:]*:|H.-|h.-|h|r", Keep):gsub("|H.-|h.-|h", Keep)
 	t = t:gsub("%b[]", Keep):gsub("%b{}", Keep):gsub("<[^<>]+>", Keep)
 	t = t:gsub("[%w]+%.[%w%./]*%a%a", function(u) if u:find("%.%a%a") and (u:find("^www") or u:find("%.com") or u:find("%.gg") or u:find("/")) then return Keep(u) end end)
-	for _, n in ipairs(KnownNames()) do
+	local known = KnownNames()
+	-- "espera o metal", "vai com o metal": quem está no seu grupo é nome mesmo em minúscula, e sem o artigo
+	local ART = { o = "", a = "", ["do"] = "de ", da = "de ", no = "em ", na = "em ", pro = "pra ", pra = "pra ", com = "com ", pelo = "por ", pela = "por " }
+	for _, n in ipairs(LG.groupNames or {}) do
+		t = (" " .. t):gsub("( )([%a]+) (" .. NamePattern(n) .. ")", function(s, art) local x = ART[art:lower()]; return x and s .. x .. Keep(n) or nil end):gsub("^ ", "")
+	end
+	for _, n in ipairs(known) do
 		-- (nome que também é palavra comum só vale com maiúscula: "metal" x "Metal")
 		t = t:gsub(NamePattern(n), function(x)
 			if x:find("^%l") and E.Known(Norm(x)) then return nil end
@@ -7723,7 +7930,7 @@ function E.Resolve(T)
 			if x == "devia" or x == "deve" or x == "deveria" or x == "devem" or x == "pode" or x == "poderia" or x == "podia" or x == "vai" or x == "vou" or x == "vao" then T[i].n = "estar" end
 		end
 		if n == "e" then
-			if (pv == "isso" or pv == "ele" or pv == "ela" or pv == "voce" or pv == "qual" or pv == "onde" or pv == "quem" or pv == "quanto" or pv == "isto" or pv == "nao" or pv == "esse" or pv == "essa" or pv == "tudo")
+			if not (pv == "tudo" and nx and Pick(E.VA(nx), "inf")) and (pv == "isso" or pv == "ele" or pv == "ela" or pv == "voce" or pv == "qual" or pv == "onde" or pv == "quem" or pv == "quanto" or pv == "isto" or pv == "nao" or pv == "esse" or pv == "essa" or pv == "tudo")
 				and nx and not PRON[nx] and not ((nx == "o" or nx == "a") and pv ~= "qual" and pv ~= "quem" and pv ~= "onde") then T[i].n = "eh"
 			elseif (nx == "muito" or nx == "bem" or nx == "so" or nx == "que" or nx and E.Adj(nx) or nx == "um" or nx == "uma") and pv and not PREP1[pv] then
 				-- "o healer e muito bom": sem outro verbo no trecho, é "é"
@@ -7773,6 +7980,7 @@ end
 
 -- acabamento: jeitos de falar que só dá para ver com a frase pronta
 local POL = {
+	{ "hoever wants you can ", "hoever wants to can " }, { " to to ", " to " }, { "(o you guys want to .-) any packs? of ", "%1 some packs of " }, { "(o you want to .-) any packs? of ", "%1 some packs of " },
 	{ "(H?h?)ow much does (.-) cost to ([^%?]+)%?", "%1ow much does %2 to %3 cost?" },
 	{ "(ow much do you want) in ", "%1 for " }, { "(I'll give you %d+ gold for) h[ei][rm]%f[%A]", "%1 it" }, { "(I'll give you %d+[gs] for) h[ei][rm]%f[%A]", "%1 it" },
 	{ "Do you do a portal", "Can you make a portal" }, { "do you do a portal", "can you make a portal" }, { "Do you guys do a portal", "Can you guys make a portal" }, { "do you guys do a portal", "can you guys make a portal" }, { "Do you do portal%f[%A]", "Can you make a portal" }, { "do you do portal%f[%A]", "can you make a portal" },
@@ -8278,6 +8486,27 @@ function LG.HookPreview(eb)
 	eb:HookScript("OnEditFocusLost", Later)
 	eb:HookScript("OnHide", Later)
 end
+
+-- Aquece o tradutor logo depois de entrar no jogo: o dicionário entra aos pedaços e as
+-- regras são montadas ali, e não na primeira mensagem ou na primeira letra digitada
+-- (era um engasgo de uns 20 a 30 ms no meio do jogo).
+function LG.OnBig(dir)
+	if not (C_Timer and C_Timer.After) then return end
+	if dir == "en_pt" and LG.EnToPt then C_Timer.After(0.3, function() pcall(LG.EnToPt, "ok then guys", false) end)
+	elseif dir == "pt_en" and LG.PTEN then C_Timer.After(0.6, function() pcall(LG.PTEN.Load) end) end
+end
+LG.warm = CreateFrame("Frame")
+LG.warm:RegisterEvent("PLAYER_ENTERING_WORLD")
+LG.warm:SetScript("OnEvent", function(self)
+	self:UnregisterAllEvents()
+	if not (C_Timer and C_Timer.After) then return end
+	C_Timer.After(5, function()
+		local d = NS.db and NS.db.chat
+		if not d or NS.LANG ~= "pt" then return end
+		if d.gloss then LG.PrepBig("en_pt") end
+		if PLang() == "en" then C_Timer.After(3, function() LG.PrepBig("pt_en") end) end
+	end)
+end)
 
 -- a escolha da língua (do botão da caixa): Nada · English · Español · Português
 local picker
