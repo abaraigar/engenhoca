@@ -1,5 +1,11 @@
 # Engenhoca
 
+## 1.0.69
+- Professions: Darkmoon Faire vendors (Lhara and others) no longer count as regular vendors. Prices and profit use the auction house, the arrow no longer leads to an empty spot, and the tooltip shows when and where the faire opens.
+- Professions: vendors now follow what was really seen in WoW Forever. A vendor that was opened and did not have the item is no longer suggested (Edna Mullby does not sell Rune Thread, for example), the arrow prefers confirmed vendors when the list had mistakes, and the tooltip marks who is not confirmed or may be sold out. The addon now ships with 105 vendors checked in the game.
+- "Make gold": recipes that need a camp station (Sewing Machine, Tanning Rack, Spinning Wheel, Loom, Master Forge) now include its price in the cost and tell you to buy it at the auction house.
+- New "My profit" view in the auction house Professions tab, next to "Make gold": what you really crafted and sold, with average profit, the profit expected when you crafted it, the trend and what is still unsold. It records by itself, from now on, when you craft and when you take the auction money from the mail.
+
 ## 1.0.68
 - Chat translator: fixed wrong translations found in real dungeon chats, both ways ("vamos voltar", "estou por vocês", "tem problema pra você?", "desculpa atrapalhar"; "3 bosses left", "after the boss kill", "we gonna pull", "can i join mate?", "full clear?").
 - A group member's name is kept as a name even in lowercase ("esperar o metal" = "Wait for Metal").

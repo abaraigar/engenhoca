@@ -287,9 +287,20 @@ end
 function PR.VendorRec(npc)
 	local v = PR.VendorDB()[npc]
 	if type(v) == "table" then return v end
-	local seed = PD.vendorSeed
-	v = type(seed) == "table" and seed[npc] or nil
-	return type(v) == "table" and v or nil
+	return PR.SeedRec(npc)
+end
+-- da base: "item:preço[:estoque] ..." vira a tabela i na primeira vez que precisa
+function PR.SeedRec(npc)
+	local v = type(PD.vendorSeed) == "table" and PD.vendorSeed[npc]
+	if type(v) ~= "table" then return nil end
+	if not v.i then
+		v.i = {}
+		for id, p, st in (v[1] or ""):gmatch("(%d+):(%d+):?(%d*)") do
+			v.i[tonumber(id)] = { tonumber(p), tonumber(st) or -1 }
+		end
+		v[1] = nil
+	end
+	return v
 end
 -- [item] = { npc, ... } de todos os anotados (refeito quando anota)
 function PR.VendorIndex()
@@ -306,10 +317,68 @@ function PR.VendorIndex()
 	end
 	for npc, v in pairs(PR.VendorDB()) do Add(npc, v) end
 	if type(PD.vendorSeed) == "table" then
-		for npc, v in pairs(PD.vendorSeed) do Add(npc, v) end
+		for npc in pairs(PD.vendorSeed) do Add(npc, PR.SeedRec(npc)) end
 	end
 	PR.vendorIdx = idx
 	return idx
+end
+-- Comerciantes da Feira de Negraluna: só uma semana por mês, com poucas unidades. Não
+-- contam como comerciante (nem no preço, nem na seta): a Lhara "vende" Couro Encantado a
+-- 20 de prata, e a seta levava a um lugar vazio. Aparecem à parte na dica, com a data.
+PR.FAIRE = { [14846] = true, [14844] = true, [14845] = true, [14847] = true, [14860] = true, [14828] = true }
+PR.FAIRE_SPOT = { [0] = { map = 1412, x = 0.37, y = 0.38 }, [1] = { map = 1429, x = 0.42, y = 0.70 } }
+-- de evento, e o evento não está acontecendo? (o Questie sabe dos outros: Véu de Inverno...)
+function PR.EventVendor(npc)
+	if PR.FAIRE[npc] then return true end
+	local QC = Mod("QuestieCorrections")
+	local bl = QC and QC.questNPCBlacklist
+	return type(bl) == "table" and bl[npc] == true
+end
+-- a feira de agora ou a próxima: { open, map, x, y, d, m (começa ou termina) }. Abre na segunda
+-- depois do primeiro fim de semana inteiro do mês, às 4h, por 7 dias; mês ímpar na Floresta
+-- de Elwynn, mês par em Mulgore (a mesma regra que o Questie usa no Forever)
+function PR.Faire(now)
+	if not now and C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime then
+		local ok, c = pcall(C_DateAndTime.GetCurrentCalendarTime)
+		if ok and type(c) == "table" and type(c.monthDay) == "number" and type(c.weekday) == "number" then now = c end
+	end
+	if not now then
+		if not date then return nil end
+		local t = date("*t")
+		now = { year = t.year, month = t.month, monthDay = t.day, weekday = t.wday, hour = t.hour }
+	end
+	-- (dia da semana do dia 1, com domingo = 1)
+	local function Start(first) return ({ 9, 8, 7, 6, 5, 4, 10 })[first] end
+	local first = (now.weekday - now.monthDay) % 7 + 1
+	local st, day, h = Start(first), now.monthDay, now.hour or 12
+	local function Out(open, d, m, fair)
+		local p = PR.FAIRE_SPOT[fair % 2]
+		return { open = open, d = d, m = m, map = p.map, x = p.x, y = p.y }
+	end
+	if day < st or day == st and h < 4 then return Out(false, st, now.month, now.month) end
+	if day < st + 7 or day == st + 7 and h < 4 then return Out(true, st + 7, now.month, now.month) end
+	local days = ({ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 })[now.month]
+	if now.month == 2 and now.year % 4 == 0 then days = 29 end
+	local nm = now.month % 12 + 1
+	return Out(false, Start((first - 1 + days) % 7 + 1), nm, nm)
+end
+-- quem vende este item na feira: o nome, ou nil
+function PR.FaireSeller(id)
+	local s = PR.Sources(id)
+	local npc = s and s.faire
+	if not npc then return nil end
+	local rec = PR.VendorRec(npc)
+	if rec and rec.n then return rec.n end
+	local QDB = Mod("QuestieDB")
+	if QDB and QDB.QueryNPCSingle then
+		local ok, n = pcall(QDB.QueryNPCSingle, npc, "name")
+		if ok and type(n) == "string" then return n end
+	end
+	return "?"
+end
+function PR.FaireText(f)
+	return (string.format(f.open and L.PROF_FAIRE_OPEN or L.PROF_FAIRE_NEXT, NS.Map and NS.Map.ZoneName and NS.Map.ZoneName(f.map) or "?")
+		:gsub("{d}", string.format("%02d", f.d)):gsub("{m}", string.format("%02d", f.m)))
 end
 -- os anotados que vendem o item e atendem a sua facção
 function PR.LearnedVendors(id)
@@ -317,9 +386,30 @@ function PR.LearnedVendors(id)
 	local mine = UnitFactionGroup and UnitFactionGroup("player")
 	for _, npc in ipairs(PR.VendorIndex()[id] or {}) do
 		local v = PR.VendorRec(npc)
-		if v and (not v.f or v.f == mine) and type(v.i[id]) == "table" then out[#out + 1] = npc end
+		if v and (not v.f or v.f == mine) and type(v.i[id]) == "table" and not PR.EventVendor(npc) then out[#out + 1] = npc end
 	end
 	return out
+end
+-- O comerciante já foi aberto no Forever e NÃO tinha o item (o Questie às vezes erra: a Edna
+-- "vendia" Fio Rúnico)? "no" = não vende; "out" = pode só estar esgotado (estoque limitado
+-- some da lista quando acaba, e armas/armaduras/receitas o filtro da janela esconde);
+-- nil = vende, ou ninguém abriu ainda
+function PR.VendorLacks(npc, id)
+	local rec = PR.VendorRec(npc)
+	if not rec or type(rec.i) ~= "table" or rec.i[id] then return nil end
+	if rec.part then return "out" end
+	local getI = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+	if getI then
+		local ok, _, _, _, _, _, class = pcall(getI, id)
+		if ok and (class == 2 or class == 4 or class == 9) then return "out" end
+	end
+	-- (sem fim em outro comerciante = nunca esgota: se não está na lista, não vende)
+	for _, n in ipairs(PR.VendorIndex()[id] or {}) do
+		local o = PR.VendorRec(n)
+		local e = o and type(o.i) == "table" and o.i[id]
+		if type(e) == "table" and (tonumber(e[2]) or -1) < 0 then return "no" end
+	end
+	return "out"
 end
 -- o menor preço anotado (com desconto de reputação, se tiver)
 function PR.VendorPrice(id)
@@ -338,7 +428,8 @@ function PR.VendorLimited(id)
 	for _, npc in ipairs(s.vendors) do
 		local v = PR.VendorRec(npc)
 		local e = v and v.i[id]
-		if type(e) ~= "table" or (tonumber(e[2]) or -1) < 0 then return false end
+		-- (já aberto e sem o item: esgotado)
+		if not PR.VendorLacks(npc, id) and (type(e) ~= "table" or (tonumber(e[2]) or -1) < 0) then return false end
 	end
 	return true
 end
@@ -367,7 +458,7 @@ function PR.ReadMerchant()
 	if n <= 0 then return end
 	local db = PR.VendorDB()
 	local prev = type(db[npc]) == "table" and db[npc] or nil
-	local items, got = {}, 0
+	local items, got, part = {}, 0, nil
 	for i = 1, n do
 		local okI, id = pcall(GetMerchantItemID, i)
 		local price, qty, avail, ext
@@ -381,6 +472,8 @@ function PR.ReadMerchant()
 			local ok, _, _, p, q, a, _, _, e = pcall(GetMerchantItemInfo, i)
 			if ok then price, qty, avail, ext = p, q, a, e end
 		end
+		-- (algum item não deu para ler: a lista não serve de prova de que ele não vende algo)
+		if not (okI and Plain(id) and type(id) == "number" and Plain(price) and type(price) == "number") then part = true end
 		-- (só o que se compra com dinheiro; ficha/medalha/honra fica de fora)
 		if okI and Plain(id) and type(id) == "number" and Plain(price) and type(price) == "number" and price > 0
 			and not (Plain(ext) and ext) then
@@ -398,7 +491,7 @@ function PR.ReadMerchant()
 		end
 	end
 	if got == 0 then return end
-	local rec = { i = items, t = time and time() or 0 }
+	local rec = { i = items, t = time and time() or 0, part = part }
 	local okU, name = pcall(UnitName, "npc")
 	rec.n = (okU and Plain(name) and type(name) == "string") and name or (prev and prev.n) or nil
 	local okF, fac = pcall(UnitFactionGroup, "npc")
@@ -423,14 +516,15 @@ function PR.ReadMerchant()
 	if PR.Invalidate then PR.Invalidate() end
 	if PR.WipeWhere then PR.WipeWhere() end
 end
--- { vendors = { npc... }, drop = bool, quest = bool } ou nil (sem Questie)
+-- { vendors = { npc... }, wrong = quantos do Questie não vendem, drop = bool, quest = bool }
+-- ou nil (sem Questie)
 function PR.Sources(id)
 	local c = srcCache[id]
 	if c ~= nil then return c or nil end
 	local QDB = Mod("QuestieDB")
 	local q = QDB and QDB.QueryItemSingle
 	local learned = PR.LearnedVendors(id)
-	if not q and #learned == 0 then srcCache[id] = false return nil end
+	if not q and #learned == 0 and not PR.VendorIndex()[id] then srcCache[id] = false return nil end
 	local function Get(k)
 		if not q then return nil end
 		local ok, v = pcall(q, id, k)
@@ -439,9 +533,10 @@ function PR.Sources(id)
 	local function Has(v) return type(v) == "table" and next(v) ~= nil end
 	local v = Get("vendors")
 	-- (só vendedores da sua facção)
-	local list = {}
+	local list, faire, wrong = {}, nil, 0
 	for _, npc in ipairs(type(v) == "table" and v or {}) do
 		local friendly = true
+		if PR.FAIRE[npc] then faire = npc end
 		if QDB.QueryNPCSingle and QDB.IsFriendlyToPlayer then
 			local okF, fac = pcall(QDB.QueryNPCSingle, npc, "friendlyToFaction")
 			if okF then
@@ -449,15 +544,18 @@ function PR.Sources(id)
 				if okI then friendly = yes and true or false end
 			end
 		end
-		if friendly then list[#list + 1] = npc end
+		if friendly and not PR.EventVendor(npc) then
+			if PR.VendorLacks(npc, id) == "no" then wrong = wrong + 1 else list[#list + 1] = npc end
+		end
 	end
+	for _, npc in ipairs(PR.VendorIndex()[id] or {}) do if PR.FAIRE[npc] then faire = npc end end
 	-- os que você (ou a base da Engenhoca) já viu vendendo isso, no próprio Forever
 	local has = {}
 	for _, npc in ipairs(list) do has[npc] = true end
 	for _, npc in ipairs(learned) do
 		if not has[npc] then list[#list + 1] = npc; has[npc] = true end
 	end
-	local out = { vendors = list }
+	local out = { vendors = list, faire = faire, wrong = wrong }
 	out.drop = Has(Get("npcDrops")) or Has(Get("objectDrops")) or Has(Get("itemDrops"))
 	out.quest = Has(Get("questRewards"))
 	srcCache[id] = out
@@ -1108,6 +1206,16 @@ end
 ------------------------------------------------------------------------
 PR.GOLD = { SELLERS = 3, OLD = 48 * 3600, SPIKE = 1.5, TOO_GOOD = 5, TOO_GOOD_SELLERS = 5, MIN = 100, MARGIN = 0.05 }
 
+-- Bancadas que nenhuma cidade tem: são itens de acampamento, feitos por jogadores, postos
+-- perto de uma fogueira e gastos ao colocar. [lugar que a receita pede] = item
+PR.STATION = {
+	[2264] = 279945, -- Máquina de Costura
+	[2249] = 279941, -- Cavalete de Curtimento
+	[2250] = 279943, -- Roca
+	[2265] = 279959, -- Tear
+	[2261] = 279955, -- Forja Mestre
+}
+
 -- ["id:123"] = true: o que as suas profissões fazem e usam (o histórico de preço guarda)
 function PR.GoldWatch()
 	local now = GetTime and GetTime() or 0
@@ -1119,6 +1227,7 @@ function PR.GoldWatch()
 				if r.out > 0 then
 					set["id:" .. r.out] = true
 					for _, rg in ipairs(r.reag) do set["id:" .. rg[1]] = true end
+					if PR.STATION[r.focus] then set["id:" .. PR.STATION[r.focus]] = true end
 				end
 			end
 		end
@@ -1145,6 +1254,18 @@ local function GoldEntry(r, q)
 		if how == "guess" then e.why, e.whyItem = "nomat", rg[1] end
 		e.mats[#e.mats + 1] = { id = rg[1], q = rg[2], p = p, how = how, via = via }
 		e.cost = e.cost + p * rg[2]
+	end
+	-- a bancada entra inteira no custo (a conta é de UM item feito; fazendo vários seguidos
+	-- com a mesma, sobra mais). Sem preço dela, fica de fora e a conta avisa
+	local st = PR.STATION[r.focus]
+	if st then
+		local p, how, via = UnitPrice(st)
+		if how == "guess" then e.noStation = st
+		else
+			e.station = st
+			e.mats[#e.mats + 1] = { id = st, q = 1, p = p, how = how, via = via }
+			e.cost = e.cost + p
+		end
 	end
 	e.sale = q.m
 	if (q.days or 0) >= 3 and q.med and q.m > q.med * G.SPIKE then e.sale, e.spike = q.med, q.m end
@@ -1368,16 +1489,28 @@ function PR.GoVendor(item)
 	local F = T and T.Find
 	local spots = PR.VendorSpots(item)
 	local label = PR.ItemName(item)
+	local ids = s.vendors
+	if F and F.NearestOf then
+		-- o Questie já errou neste item: só os confirmados, se tem um neste continente.
+		-- Senão, todos menos os que estavam sem ele quando foram abertos.
+		if s.wrong > 0 and #spots > 0 and F.NearestOf({}, nil, spots) then
+			ids = {}
+		else
+			local ok = {}
+			for _, npc in ipairs(ids) do if not PR.VendorLacks(npc, item) then ok[#ok + 1] = npc end end
+			if #ok > 0 and #ok < #ids and F.NearestOf(ok, nil, spots) then ids = ok end
+		end
+	end
 	-- neste continente não tem quem venda: a seta leva até o de outro continente
 	-- (o guia de viagem planeja o barco/voo até lá)
-	if F and F.NearestOf and T.Go and not F.NearestOf(s.vendors, nil, spots) then
+	if F and F.NearestOf and T.Go and not F.NearestOf(ids, nil, spots) then
 		local spot = spots[1] or PR.TrainerSpot(s.vendors)
 		if spot and spot.map then
 			return T:Go({ map = spot.map, x = spot.x, y = spot.y, label = (label or "?") .. ": " .. (spot.name or "?") })
 		end
 	end
-	if #spots > 0 and F and F.GoIds then return F.GoIds(s.vendors, label, nil, spots) end
-	return GoIds(s.vendors, label)
+	if #spots > 0 and F and F.GoIds then return F.GoIds(ids, label, nil, spots) end
+	return GoIds(ids, label)
 end
 function PR.HasQuestie() return Mod("QuestieDB") ~= nil end
 
@@ -1660,7 +1793,13 @@ function PR.Where(id)
 	if w.vendor then
 		local here = NS.Map and NS.Map.ContinentOf and C_Map and C_Map.GetBestMapForUnit
 			and NS.Map.ContinentOf(C_Map.GetBestMapForUnit("player"))
-		for i, npc in ipairs(PR.Sources(id).vendors) do
+		local all, late = {}, {}
+		for _, npc in ipairs(PR.Sources(id).vendors) do
+			local rec = PR.VendorRec(npc)
+			table.insert(rec and rec.i[id] and all or late, npc)
+		end
+		for _, npc in ipairs(late) do all[#all + 1] = npc end
+		for i, npc in ipairs(all) do
 			if i > 30 then break end
 			-- (anotado no Forever: nome, mapa e estoque de verdade; senão, o do Questie)
 			local rec = PR.VendorRec(npc)
@@ -1679,7 +1818,7 @@ function PR.Where(id)
 				end
 			end
 			w.vendors[#w.vendors + 1] = { id = npc, name = name or "?", map = zmap,
-				stock = e and tonumber(e[2]) or nil, seen = e and 1 or 0,
+				stock = e and tonumber(e[2]) or nil, seen = e and 1 or PR.VendorLacks(npc, id) and -1 or 0,
 				near = (here and zmap and NS.Map.ContinentOf(zmap) == here) and 1 or 0 }
 		end
 		table.sort(w.vendors, function(a, b)
@@ -1858,12 +1997,13 @@ function PR.WhereTip(tt, id, short)
 			tt:AddLine(L.PROF_W_VENDORS, 1, 0.82, 0)
 			for i = 1, math.min(5, #w.vendors) do
 				local v = w.vendors[i]
-				-- (estoque: só de quem você já abriu; os outros, sem saber)
+				-- (estoque: só de quem já foi aberto no Forever; os outros, só o Questie diz)
 				local st = ""
 				if v.stock then
 					st = v.stock < 0 and (" · |cff6fd36a" .. L.PROF_W_STOCK_INF .. "|r")
 						or (" · |cffff9a40" .. string.format(L.PROF_W_STOCK_LIM, v.stock) .. "|r")
-				end
+				elseif v.seen < 0 then st = " · |cffff9a40" .. L.PROF_W_SOLDOUT .. "|r"
+				else st = " · |cff808080" .. L.PROF_W_UNSEEN .. "|r" end
 				tt:AddDoubleLine("  " .. v.name, (v.map and ZName(v.map) or "") .. st, 1, 1, 1, 0.6, 0.6, 0.6)
 			end
 		end
@@ -1900,6 +2040,14 @@ function PR.WhereTip(tt, id, short)
 		tt:AddLine(" ")
 		tt:AddLine(string.format(L.PROF_W_AH_TT, Money(p)), 0.45, 0.85, 0.45)
 	end
+	-- também na Feira de Negraluna (não conta no preço)
+	local who = PR.FaireSeller(id)
+	local f = who and PR.Faire()
+	if f then
+		tt:AddLine(" ")
+		tt:AddLine(string.format(L.PROF_FAIRE, who), 1, 0.82, 0, true)
+		tt:AddLine(PR.FaireText(f), f.open and 0.45 or 0.7, f.open and 0.85 or 0.7, f.open and 0.45 or 0.7, true)
+	end
 end
 
 -- clique: leilão aberto = procura; senão leva até lá (comerciante, veio/erva
@@ -1912,6 +2060,13 @@ function PR.WhereGo(id)
 	local T = NS.Travel
 	local F = T and T.Find
 	if w.vendor then return PR.GoVendor(id) end
+	local who = w.kind == "none" and PR.FaireSeller(id)
+	local f = who and PR.Faire()
+	if f then
+		if f.open and T and T.Go then return T:Go({ map = f.map, x = f.x, y = f.y, label = (name or "?") .. ": " .. who }) end
+		NS.Print(string.format(L.PROF_FAIRE_GO, name or "?", who) .. " " .. PR.FaireText(f))
+		return false
+	end
 	if F and F.GoIds then
 		if w.objs and not w.byLevel and #w.zones > 0 then return F.GoIds(w.objs, name, true) end
 		if (w.kind == "drop" or w.skinned) and #w.npcs > 0 then
@@ -2265,6 +2420,12 @@ function PR.GoldWhy(e)
 	if e.why == "few" or e.why == "good" then return string.format(L["GOLD_WHY_" .. e.why], e.sellers or 0) end
 	return e.why and L["GOLD_WHY_" .. e.why] or nil
 end
+-- a bancada de acampamento que a receita pede: o aviso (nil = não pede)
+function PR.GoldStation(e)
+	local id = e.station or e.noStation
+	if not id then return nil end
+	return string.format(e.station and L.GOLD_STATION or L.GOLD_STATION_NOPRICE, PR.ItemName(id)), id
+end
 -- sem lista: por quê (nil = tem lista)
 function PR.GoldEmpty(g)
 	if g.priced == 0 then return L.GOLD_NOSCAN end
@@ -2391,6 +2552,13 @@ function PR.GoldView(v, line, y)
 		if e.r.flags % 2 == 1 then Line("Interface\\Icons\\INV_Misc_PocketWatch_01", L.GOLD_COOLDOWN) end
 		local tools = ToolsText(e.r)
 		if tools then Line("Interface\\Icons\\Trade_BlackSmithing", tools) end
+		local stTxt, stId = PR.GoldStation(e)
+		if stTxt then
+			Line(PR.ItemIcon(stId), "|cffffd100" .. stTxt .. "|r", nil, function() PR.WhereGo(stId) end, function(tt)
+				tt:AddLine(PR.ItemName(stId), 1, 0.82, 0)
+				tt:AddLine(L.GOLD_STATION_TT, 1, 1, 1, true)
+			end)
+		end
 		if act then
 			local b = DButton(det, 1, 190, act == "trainer" and L.PROF_GO_TRAINER or act == "vendor" and L.PROF_GO_VENDOR
 				or act == "drop" and L.GOLD_GO_DROP or L.GOLD_GO_SCROLL)
@@ -4190,16 +4358,20 @@ function PR.PaintChip(b, on)
 	local c = on and C.gold or C.text
 	b.text:SetTextColor(c[1], c[2], c[3])
 end
--- [Compras] [Ganhar ouro] no canto direito; devolve a largura
+-- [Compras] [Ganhar ouro] [Meu lucro] no canto direito; devolve a largura
 function PR.PaintAHMode(p, mine)
 	if not p.modes then
 		p.modes = {}
-		for i, o in ipairs({ { false, L.GOLD_AH_SHOP, L.GOLD_AH_SHOP_TT }, { true, L.GOLD_BTN, L.GOLD_BTN_TT } }) do
+		for i, o in ipairs({ { false, L.GOLD_AH_SHOP, L.GOLD_AH_SHOP_TT }, { true, L.GOLD_BTN, L.GOLD_BTN_TT },
+			{ "mine", L.MINE_BTN, L.MINE_BTN_TT } }) do
 			local b = UI.Button(p, 80, 24, o[2], "flat")
 			b:SetWidth(math.floor((b.text:GetStringWidth() or 60) + 22))
 			b.gold = o[1]
 			b:SetScript("OnClick", function()
-				if ah.sel == 0 then D().ahGold = o[1] else PR.SetGold(ah.sel, o[1]) end
+				D().ahMine = o[1] == "mine" or nil
+				if o[1] ~= "mine" then
+					if ah.sel == 0 then D().ahGold = o[1] else PR.SetGold(ah.sel, o[1]) end
+				end
 				ah.off = 0
 				PR.Refresh()
 				PR.PaintAH()
@@ -4210,12 +4382,14 @@ function PR.PaintAHMode(p, mine)
 			end)
 			p.modes[i] = b
 		end
-		p.modes[2]:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -56)
+		p.modes[3]:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -56)
+		p.modes[2]:SetPoint("RIGHT", p.modes[3], "LEFT", -4, 0)
 		p.modes[1]:SetPoint("RIGHT", p.modes[2], "LEFT", -4, 0)
 	end
-	local gold = PR.AHGold(mine)
-	for _, b in ipairs(p.modes) do PR.PaintChip(b, b.gold == gold) end
-	return (p.modes[1]:GetWidth() or 80) + (p.modes[2]:GetWidth() or 100) + 4
+	local mode = PR.MineOn() and "mine" or PR.AHGold(mine)
+	local w = 8
+	for _, b in ipairs(p.modes) do PR.PaintChip(b, b.gold == mode); w = w + (b:GetWidth() or 90) end
+	return w
 end
 
 -- "+12%": verde quando é bom para você (venda subindo, material descendo)
@@ -4244,6 +4418,11 @@ function PR.GoldTip(tt, e)
 	tt:AddDoubleLine(string.format(e.spike and L.GOLD_SALE_USUAL or L.GOLD_SALE, e.r.n), PR.MoneyShort(e.sale * e.r.n * 0.95), 1, 0.82, 0, 1, 1, 1)
 	tt:AddDoubleLine(L.GOLD_C_PROFIT, PR.MoneyShort(e.profit), 1, 0.82, 0, 0.44, 0.83, 0.42)
 	if e.spike then tt:AddLine(string.format(L.GOLD_SPIKE_TT, Money(e.spike), Money(e.sale)), 1, 0.62, 0.2, true) end
+	local stTxt = PR.GoldStation(e)
+	if stTxt then
+		tt:AddLine(stTxt, 1, 0.82, 0, true)
+		tt:AddLine(L.GOLD_STATION_TT, 0.8, 0.8, 0.8, true)
+	end
 	tt:AddLine(" ")
 	-- o preço de venda nos dias vistos (do mais novo para o mais velho)
 	local days, first = AH.LastDays(e.r.out, 30)
@@ -4455,6 +4634,461 @@ function PR.BuildGoldAH(p)
 	end
 end
 
+------------------------------------------------------------------------
+-- "Meu lucro": o que você fabricou e vendeu de verdade (o "Ganhar ouro" é previsão).
+--  * ao fabricar, grava o custo dos materiais naquele momento (preço de mercado, não o que
+--    você pagou) e o lucro previsto;
+--  * ao pegar no correio o dinheiro de uma venda do leilão, grava quanto veio (sem a taxa
+--    e sem o depósito devolvido) e acerta com o que foi fabricado primeiro.
+-- Por reino e facção (fabricar num personagem e vender em outro conta). Fica em
+-- EngenhocaDB.ledger, fora das opções ("restaurar padrão" não apaga). Nomes de
+-- compradores nunca são guardados.
+-- ledger[reino] = { since, placed = { [bancada] = quando }, items = { [item] = {
+--   l = profissão, n = nome, made, used (usados em outra receita ou guardados), sold,
+--   net, cost, pred, predq, guess,
+--   b = { { quando, quantos, custo de 1, lucro previsto de 1 | false } },   (em estoque)
+--   s = { { quando, quantos, recebeu, custo } } } } }                       (últimas 30)
+------------------------------------------------------------------------
+PR.LED = { BATCH = 40, SALES = 30, PLACED = 16 * 60 }
+function PR.Ledger()
+	local db = rawget(_G, "EngenhocaDB")
+	if type(db) ~= "table" then return nil end
+	db.ledger = type(db.ledger) == "table" and db.ledger or {}
+	local k = tostring(GetRealmName and GetRealmName() or "?") .. "-" .. tostring(UnitFactionGroup and UnitFactionGroup("player") or "?")
+	local g = type(db.ledger[k]) == "table" and db.ledger[k] or { since = time and time() or 0 }
+	db.ledger[k] = g
+	g.items = type(g.items) == "table" and g.items or {}
+	g.placed = type(g.placed) == "table" and g.placed or {}
+	return g
+end
+function PR.LedgerStock(rec)
+	local n, cost = 0, 0
+	for _, b in ipairs(rec.b) do n, cost = n + b[2], cost + b[2] * b[3] end
+	return n, cost
+end
+-- tira q do estoque, do mais velho para o mais novo: quantos saíram, o custo, a soma do
+-- previsto e quantos tinham previsão
+function PR.LedgerTake(rec, q)
+	local got, cost, pred, predq = 0, 0, 0, 0
+	while q > 0 and rec.b[1] do
+		local b = rec.b[1]
+		local n = math.min(q, b[2])
+		got, cost, q = got + n, cost + n * b[3], q - n
+		if b[4] then pred, predq = pred + n * b[4], predq + n end
+		b[2] = b[2] - n
+		if b[2] <= 0 then table.remove(rec.b, 1) end
+	end
+	return got, cost, pred, predq
+end
+-- saiu do estoque sem ser venda: virou material de outra receita, ou você guardou
+function PR.LedgerUse(id, q)
+	local g = PR.Ledger()
+	local rec = g and g.items[id]
+	if not rec then return 0 end
+	local n = PR.LedgerTake(rec, q)
+	rec.used = (rec.used or 0) + n
+	if rec.made - rec.used <= 0 and (rec.sold or 0) == 0 then g.items[id] = nil end
+	return n
+end
+-- fabricou uma vez esta receita
+function PR.LedgerCraft(r)
+	local g = PR.Ledger()
+	if not (g and r and r.out > 0 and #r.reag > 0) then return end
+	local now = time and time() or 0
+	local cost, guess, sale = 0, false, nil
+	priceCache, PR.useMarket = {}, true
+	pcall(function()
+		for _, rg in ipairs(r.reag) do
+			local p, how = UnitPrice(rg[1])
+			if how == "guess" then guess = true end
+			cost = cost + p * rg[2]
+		end
+		-- a bancada que você colocou agora há pouco: a primeira peça feita nela paga
+		local st = PR.STATION[r.focus]
+		local at = st and g.placed[st]
+		if at then
+			g.placed[st] = nil
+			if now - at <= PR.LED.PLACED then
+				local p, how = UnitPrice(st)
+				if how ~= "guess" then cost = cost + p end
+			end
+		end
+		local AH = NS.Leilao
+		local q = AH and AH.Quote and AH.Quote(r.out)
+		if q then
+			sale = q.m
+			if (q.days or 0) >= 3 and q.med and q.m > q.med * PR.GOLD.SPIKE then sale = q.med end
+		end
+	end)
+	priceCache, PR.useMarket = nil, nil
+	for _, rg in ipairs(r.reag) do PR.LedgerUse(rg[1], rg[2]) end
+	local rec = g.items[r.out]
+	if not rec then
+		rec = { made = 0, used = 0, sold = 0, net = 0, cost = 0, pred = 0, predq = 0, b = {}, s = {} }
+		g.items[r.out] = rec
+	end
+	rec.l, rec.n, rec.made = r.line, PR.ItemName(r.out), rec.made + r.n
+	if guess then rec.guess = true end
+	local unit = math.floor(cost / r.n + 0.5)
+	local pred = sale and math.floor(sale * 0.95 - cost / r.n + 0.5) or false
+	local last = rec.b[#rec.b]
+	if last and last[3] == unit and last[4] == pred then
+		last[1], last[2] = now, last[2] + r.n
+	else
+		rec.b[#rec.b + 1] = { now, r.n, unit, pred }
+		-- (muitos lotes: junta os dois mais velhos pela média)
+		if #rec.b > PR.LED.BATCH then
+			local a, b = rec.b[1], table.remove(rec.b, 2)
+			local n = a[2] + b[2]
+			a[3] = (a[3] * a[2] + b[3] * b[2]) / n
+			a[4] = a[4] and b[4] and (a[4] * a[2] + b[4] * b[2]) / n or false
+			a[1], a[2] = b[1], n
+		end
+	end
+end
+-- vendeu no leilão q de um item com este nome e recebeu net (já sem a taxa). Só conta o
+-- que foi fabricado: o resto da pilha (comprado, farmado) fica de fora
+function PR.LedgerSale(name, q, net)
+	local g = PR.Ledger()
+	if not (g and type(name) == "string" and name ~= "" and q > 0 and net > 0) then return nil end
+	for id, rec in pairs(g.items) do
+		if rec.b[1] and (rec.n == name or PR.ItemName(id) == name) then
+			local n, cost, pred, predq = PR.LedgerTake(rec, q)
+			local part = math.floor(net * n / q + 0.5)
+			rec.sold, rec.net, rec.cost = rec.sold + n, rec.net + part, rec.cost + cost
+			rec.pred, rec.predq = rec.pred + pred, rec.predq + predq
+			rec.s[#rec.s + 1] = { time and time() or 0, n, part, cost }
+			if #rec.s > PR.LED.SALES then table.remove(rec.s, 1) end
+			return id, n, part, cost
+		end
+	end
+end
+-- lucro subindo ou descendo: as 3 últimas vendas contra as de antes (precisa de 4);
+-- "up" | "down" | "same" | nil
+function PR.LedgerTrend(rec)
+	local n = #rec.s
+	if n < 4 then return nil end
+	local function Avg(a, b)
+		local q, pr, net = 0, 0, 0
+		for i = a, b do local s = rec.s[i]; q, pr, net = q + s[2], pr + s[3] - s[4], net + s[3] end
+		return pr / q, net / q
+	end
+	local new = Avg(n - 2, n)
+	local old, was = Avg(math.max(1, n - 12), n - 3)
+	local d = (new - old) / math.max(1, was)
+	return d > 0.03 and "up" or d < -0.03 and "down" or "same"
+end
+
+-- o correio: cada carta conta uma vez. A carta não tem número: a mesma posição, o mesmo
+-- assunto, o mesmo dinheiro e o mesmo total de cartas = a mesma carta (clique repetido
+-- enquanto o servidor não responde)
+function PR.MailSnap()
+	PR.mailSnap = {}
+	if not (GetInboxNumItems and GetInboxHeaderInfo) then return end
+	local ok, n, total = pcall(GetInboxNumItems)
+	if not (ok and type(n) == "number") then return end
+	PR.mailSnap.n, PR.mailSnap.total = n, total or n
+	for i = 1, n do PR.mailSnap[i] = PR.ReadSaleMail(i) end
+end
+-- carta de venda do leilão: { name, q, net, subject, money } ou nil
+function PR.ReadSaleMail(i)
+	local ok, _, _, _, subject, money = pcall(GetInboxHeaderInfo, i)
+	if not (ok and Plain(money) and type(money) == "number" and money > 0 and Plain(subject) and type(subject) == "string") then return nil end
+	local kind, name, bid, dep, cut, count
+	if GetInboxInvoiceInfo then
+		local okI, k, nm, _, b, _, d, c, _, _, _, cnt = pcall(GetInboxInvoiceInfo, i)
+		if okI and Plain(k) then kind, name, bid, dep, cut, count = k, nm, b, d, c, cnt end
+	end
+	if kind and kind ~= "seller" then return nil end
+	if type(name) ~= "string" or name == "" then
+		-- (o jogo ainda não trouxe a nota: pelo assunto, "Leilão bem-sucedido: %s")
+		local fmt = rawget(_G, "AUCTION_SOLD_MAIL_SUBJECT")
+		if type(fmt) ~= "string" or not fmt:find("%s", 1, true) then return nil end
+		local a, b = fmt:match("^(.-)%%s(.*)$")
+		if #a + #b == 0 or subject:sub(1, #a) ~= a or (#b > 0 and subject:sub(-#b) ~= b) then return nil end
+		name = subject:sub(#a + 1, #subject - #b)
+	end
+	if type(name) ~= "string" then return nil end
+	local base, inName = name:match("^(.-)%s*%((%d+)%)$")
+	if base and base ~= "" then name = base end
+	count = tonumber(count) or 0
+	if count < 1 then count = tonumber(inName) or tonumber(subject:match("%((%d+)%)%s*$")) or 1 end
+	local net = money - (tonumber(dep) or 0)
+	if type(bid) == "number" and bid > 0 and type(cut) == "number" and bid - cut > 0 and bid - cut <= money then net = bid - cut end
+	if net <= 0 then net = money end
+	return { name = name, q = count, net = net, subject = subject, money = money }
+end
+function PR.OnTakeMail(i)
+	if type(i) ~= "number" then return end
+	local ok, n, total = pcall(GetInboxNumItems)
+	n, total = ok and n or 0, ok and total or 0
+	local snap = PR.mailSnap
+	-- (se o jogo já zerou o dinheiro da carta, vale a foto de antes, com a mesma quantidade de cartas)
+	local m = PR.ReadSaleMail(i) or (snap and snap.n == n and snap.total == (total or n) and snap[i]) or nil
+	if not m then return end
+	local key = table.concat({ i, n, total or n, m.money, m.subject }, "|")
+	PR.mailDone = PR.mailDone or {}
+	if PR.mailDone[key] then return end
+	PR.mailDone[key] = true
+	if PR.LedgerSale(m.name, m.q, m.net) then PR.PaintAH() end
+end
+
+-- as bancadas na bolsa: sumiu uma sem janela de venda/correio/banco aberta = foi colocada
+function PR.WatchStations()
+	local was = PR.stationBag
+	local now = {}
+	for _, id in pairs(PR.STATION) do now[id] = PR.BagCount(id) end
+	PR.stationBag = now
+	if not was then return end
+	for _, f in ipairs({ "AuctionHouseFrame", "MailFrame", "SendMailFrame", "BankFrame", "MerchantFrame", "TradeFrame", "GuildBankFrame" }) do
+		local w = rawget(_G, f)
+		if w and w.IsShown and w:IsShown() then return end
+	end
+	for id, n in pairs(now) do
+		if n < (was[id] or 0) then
+			local g = PR.Ledger()
+			if g then g.placed[id] = time and time() or 0 end
+			PR.LedgerUse(id, was[id] - n)
+		end
+	end
+end
+
+do
+	local ev = CreateFrame("Frame")
+	for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED",
+		"BAG_UPDATE_DELAYED", "PLAYER_ENTERING_WORLD" }) do
+		pcall(ev.RegisterEvent, ev, e)
+	end
+	pcall(ev.RegisterUnitEvent or ev.RegisterEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
+	ev:SetScript("OnEvent", function(_, event, unit, _, spell)
+		if event == "UNIT_SPELLCAST_SUCCEEDED" then
+			-- (a lista só existe depois de abrir a janela da profissão: em combate não custa nada)
+			local r = PR.craftBy and Plain(unit) and unit == "player" and Plain(spell) and PR.craftBy[spell]
+			if r and NS.db then pcall(PR.LedgerCraft, r); pcall(PR.PaintAH) end
+			return
+		end
+		if not NS.db then return end
+		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_ENTERING_WORLD" then pcall(PR.WatchStations) return end
+		if event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
+			PR.mailDone, PR.mailSnap = nil, nil
+			if event == "MAIL_SHOW" then
+				-- (só na primeira vez; quem abre tudo de uma vez também passa por estas funções)
+				if not PR.mailHook and hooksecurefunc then
+					PR.mailHook = true
+					for _, fn in ipairs({ "TakeInboxMoney", "AutoLootMailItem" }) do
+						if type(rawget(_G, fn)) == "function" then
+							pcall(hooksecurefunc, fn, function(i) pcall(PR.OnTakeMail, i) end)
+						end
+					end
+				end
+				pcall(PR.MailSnap)
+			end
+			return
+		end
+		if event == "MAIL_INBOX_UPDATE" then pcall(PR.MailSnap) return end
+		if not PR.craftBy then
+			local by, any = {}, false
+			for line in pairs(PR.Mine()) do
+				if PD.recipes[line] then
+					for _, r in ipairs(Recipes(line)) do
+						if r.out > 0 and #r.reag > 0 then by[r.s] = r; any = true end
+					end
+				end
+			end
+			if any then PR.craftBy = by end
+		end
+	end)
+end
+
+-- A tela: terceiro modo da aba Profissões do leilão
+function PR.MineOn() return D().ahMine and true or false end
+-- "+8o 40p" verde / "-1o" vermelho
+function PR.Signed(c, guess)
+	c = math.floor((c or 0) + 0.5)
+	return (guess and "~" or "") .. (c >= 0 and "|cff6fd36a+|r" or "|cffff7a5a-|r") .. PR.MoneyShort(math.abs(c))
+end
+function PR.LedgerRows()
+	local rows, sum = {}, { profit = 0, sold = 0, stock = 0 }
+	local g = PR.Ledger()
+	if not g then return rows, sum end
+	sum.since = g.since
+	for id, rec in pairs(g.items) do
+		if type(id) == "number" and (ah.sel == 0 or rec.l == ah.sel) then
+			local n, cost = PR.LedgerStock(rec)
+			local e = { id = id, rec = rec, left = n, stock = cost, made = rec.made - (rec.used or 0), sold = rec.sold, total = rec.net - rec.cost }
+			if rec.sold > 0 then
+				e.avg = e.total / rec.sold
+				if rec.predq > 0 then e.pred = rec.pred / rec.predq end
+			else
+				-- (nada vendido ainda: o previsto do que está parado)
+				local p, q = 0, 0
+				for _, b in ipairs(rec.b) do if b[4] then p, q = p + b[4] * b[2], q + b[2] end end
+				if q > 0 then e.pred = p / q end
+			end
+			sum.profit, sum.sold, sum.stock = sum.profit + e.total, sum.sold + rec.sold, sum.stock + cost
+			rows[#rows + 1] = e
+		end
+	end
+	-- o que já vendeu primeiro (mais lucro em cima); depois o que está parado (mais dinheiro em cima)
+	table.sort(rows, function(a, b)
+		if (a.sold > 0) ~= (b.sold > 0) then return a.sold > 0 end
+		local va, vb = a.sold > 0 and a.total or a.stock, b.sold > 0 and b.total or b.stock
+		if va ~= vb then return va > vb end
+		return a.id < b.id
+	end)
+	return rows, sum
+end
+function PR.LedgerTip(tt, e)
+	local rec = e.rec
+	local AH = NS.Leilao
+	tt:AddLine(PR.ItemName(e.id), 1, 0.82, 0)
+	if rec.l then tt:AddLine(PR.Name(rec.l), 0.6, 0.6, 0.6) end
+	tt:AddLine(" ")
+	if e.sold > 0 then
+		tt:AddDoubleLine(L.MINE_T_NET, PR.MoneyShort(rec.net / rec.sold), 1, 1, 1, 1, 1, 1)
+		tt:AddDoubleLine(L.MINE_T_COST, PR.MoneyShort(rec.cost / rec.sold), 1, 1, 1, 1, 1, 1)
+		tt:AddDoubleLine(L.MINE_C_AVG, PR.Signed(e.avg, rec.guess), 1, 0.82, 0, 1, 1, 1)
+		tt:AddDoubleLine(string.format(L.MINE_T_TOTAL, e.sold), PR.Signed(e.total, rec.guess), 1, 0.82, 0, 1, 1, 1)
+	end
+	if e.left > 0 then tt:AddDoubleLine(string.format(L.MINE_T_LEFT, e.left), PR.MoneyShort(e.stock), 0.8, 0.8, 0.8, 1, 1, 1) end
+	if rec.s[1] then
+		tt:AddLine(" ")
+		tt:AddLine(L.MINE_T_LAST, 1, 0.82, 0)
+		for i = #rec.s, math.max(1, #rec.s - 5), -1 do
+			local s = rec.s[i]
+			tt:AddDoubleLine(AH.DayLabel(AH.Day(s[1])) .. (s[2] > 1 and ("  x" .. s[2]) or "") .. "  " .. PR.MoneyShort(s[3]),
+				PR.Signed(s[3] - s[4]), 0.8, 0.8, 0.8, 1, 1, 1)
+		end
+	end
+	tt:AddLine(" ")
+	if rec.guess then tt:AddLine(L.MINE_T_GUESS, 1, 0.62, 0.2, true) end
+	tt:AddLine(e.left > 0 and L.MINE_CLICK_KEEP or L.MINE_CLICK, 0.6, 0.6, 0.6, true)
+end
+function PR.LedgerRow(p, i)
+	local r = ah.mrows[i]
+	if r then return r end
+	r = CreateFrame("Button", nil, p)
+	r:SetHeight(AH_ROW)
+	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	if i % 2 == 0 then
+		local z = r:CreateTexture(nil, "BACKGROUND")
+		z:SetAllPoints()
+		z:SetColorTexture(1, 1, 1, 0.025)
+	end
+	local hl = r:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.07)
+	r.icon = r:CreateTexture(nil, "ARTWORK")
+	r.icon:SetSize(18, 18)
+	r.icon:SetPoint("LEFT", 4, 0)
+	r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	local function Text(x, w)
+		local t = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+		t:SetPoint("LEFT", x, 0)
+		if w then t:SetWidth(w); t:SetWordWrap(false) end
+		return t
+	end
+	r.name = Text(28, 204)
+	r.made, r.sold, r.avg, r.pred, r.trend = Text(240), Text(300), Text(366), Text(476), Text(586)
+	r.total = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+	r.total:SetPoint("RIGHT", -8, 0)
+	r.total:SetJustifyH("RIGHT")
+	r:SetScript("OnEnter", function(self)
+		if not self.e then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		PR.LedgerTip(GameTooltip, self.e)
+		GameTooltip:Show()
+	end)
+	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- clique: procura no leilão; direito: o que está parado é para você, não para vender
+	r:SetScript("OnClick", function(self, button)
+		local e = self.e
+		if not e then return end
+		if button == "RightButton" then
+			if e.left <= 0 then return end
+			local n = PR.LedgerUse(e.id, e.left)
+			NS.Print(string.format(L.MINE_KEPT, n, PR.ItemName(e.id)))
+			GameTooltip:Hide()
+			PR.PaintAH()
+		else
+			PR.SearchAH(PR.ItemName(e.id))
+		end
+	end)
+	ah.mrows[i] = r
+	return r
+end
+function PR.PaintLedgerAH(p)
+	local rows, sum = PR.LedgerRows()
+	local fit = AHFit(p)
+	local maxOff = math.max(0, #rows - fit)
+	ah.off = math.max(0, math.min(ah.off, maxOff))
+	for i = 1, math.max(fit, #ah.mrows) do
+		local e = i <= fit and rows[i + ah.off]
+		if e then
+			local r = PR.LedgerRow(p, i)
+			r.e = e
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 12, -(AH_TOP + (i - 1) * AH_ROW))
+			r:SetPoint("RIGHT", p, "RIGHT", maxOff > 0 and -24 or -12, 0)
+			r.icon:SetTexture(PR.ItemIcon(e.id))
+			r.name:SetText(PR.ItemName(e.id))
+			r.made:SetText(tostring(e.made))
+			r.sold:SetText(tostring(e.sold))
+			r.avg:SetText(e.avg and PR.Signed(e.avg, e.rec.guess) or "|cff8a8078-|r")
+			r.pred:SetText(e.pred and PR.Signed(e.pred) or "|cff8a8078-|r")
+			local t = PR.LedgerTrend(e.rec)
+			r.trend:SetText(t == "up" and ("|cff6fd36a" .. L.MINE_UP .. "|r") or t == "down" and ("|cffff7a5a" .. L.MINE_DOWN .. "|r")
+				or ("|cff8a8078" .. (t and L.MINE_SAME or "-") .. "|r"))
+			r.total:SetText(e.sold > 0 and PR.Signed(e.total, e.rec.guess) or ("|cff8a8078" .. L.MINE_WAIT .. "|r"))
+			r:Show()
+		elseif ah.mrows[i] then
+			ah.mrows[i].e = nil
+			ah.mrows[i]:Hide()
+		end
+	end
+	PR.PaintAHBar(p, #rows, fit, maxOff)
+	p.mineEmpty:SetShown(#rows == 0)
+	p.empty:Hide()
+	p.total:SetText(#rows > 0 and (string.format(L.MINE_SUM, PR.Signed(sum.profit), sum.sold)
+		.. (sum.stock > 0 and ("  ·  " .. string.format(L.MINE_SUM_LEFT, PR.MoneyShort(sum.stock))) or "")) or "")
+	local AH = NS.Leilao
+	p.sub:SetText(string.format(L.MINE_SUB, AH.DayLabel(AH.Day(sum.since))))
+end
+function PR.BuildLedgerAH(p)
+	p.mineUI, ah.mrows = {}, {}
+	local function Head(x, text, tip, right)
+		local b = CreateFrame("Frame", nil, p)
+		b:SetHeight(14)
+		local h = UI.Label(b, text, "GameFontNormalSmall", C.muted)
+		b:SetWidth(math.floor((h:GetStringWidth() or 50) + 4))
+		if right then
+			b:SetPoint("TOPRIGHT", -20, -91); h:SetPoint("RIGHT")
+		else
+			b:SetPoint("TOPLEFT", x, -91); h:SetPoint("LEFT")
+		end
+		if tip then
+			b:EnableMouse(true)
+			Tip(b, function(tt)
+				tt:AddLine(text, 1, 0.82, 0)
+				tt:AddLine(tip, 1, 1, 1, true)
+			end)
+		end
+		p.mineUI[#p.mineUI + 1] = b
+	end
+	Head(16, L.PROF_AH_C_ITEM)
+	Head(252, L.MINE_C_MADE, L.MINE_C_MADE_TT)
+	Head(312, L.MINE_C_SOLD, L.MINE_C_SOLD_TT)
+	Head(378, L.MINE_C_AVG, L.MINE_C_AVG_TT)
+	Head(488, L.MINE_C_PRED, L.MINE_C_PRED_TT)
+	Head(598, L.MINE_C_TREND, L.MINE_C_TREND_TT)
+	Head(nil, L.MINE_C_TOTAL, L.MINE_C_TOTAL_TT, true)
+	p.mineEmpty = UI.Label(p, L.MINE_EMPTY, "GameFontHighlight", C.muted)
+	p.mineEmpty:SetPoint("TOP", 0, -170)
+	p.mineEmpty:SetWidth(520)
+	p.mineEmpty:SetJustifyH("CENTER")
+	p.mineEmpty:Hide()
+end
+
 function PR.PaintAH()
 	local p = ah.panel
 	if not (p and p:IsVisible()) then return end
@@ -4498,9 +5132,21 @@ function PR.PaintAH()
 		x = x + w + 6
 	end
 	for i = #lines + 1, #ah.chips do ah.chips[i]:Hide() end
-	local gold = PR.AHGold(mine)
-	for _, w in ipairs(p.shopUI) do w:SetShown(not gold) end
+	local my = PR.MineOn()
+	local gold = not my and PR.AHGold(mine)
+	for _, w in ipairs(p.shopUI) do w:SetShown(not gold and not my) end
 	for _, w in ipairs(p.goldUI) do w:SetShown(gold) end
+	for _, w in ipairs(p.mineUI) do w:SetShown(my) end
+	if my then
+		p.title:SetText(L.MINE_BTN)
+		for _, r in ipairs(ah.rows) do r.e = nil; r:Hide() end
+		for _, r in ipairs(ah.grows) do r.e = nil; r:Hide() end
+		PR.PaintLedgerAH(p)
+		PR.PaintBuyBar()
+		return
+	end
+	p.mineEmpty:Hide()
+	for _, r in ipairs(ah.mrows) do r.e = nil; r:Hide() end
 	p.title:SetText(gold and L.GOLD_BTN or L.PROF_AH_TITLE)
 	if gold then
 		for _, r in ipairs(ah.rows) do r.e = nil; r:Hide() end
@@ -4750,6 +5396,7 @@ local function BuildAH(holder)
 	ah.panel, ah.chips, ah.rows, ah.grows = p, {}, {}, {}
 	p.shopUI = {}
 	PR.BuildGoldAH(p)
+	PR.BuildLedgerAH(p)
 	p.title = UI.Label(p, L.PROF_AH_TITLE, "GameFontNormalLarge", C.gold)
 	p.title:SetPoint("TOPLEFT", 72, -12) -- (à direita do retrato do leilão)
 	p.sub = UI.Label(p, "", "GameFontDisableSmall", C.muted)
