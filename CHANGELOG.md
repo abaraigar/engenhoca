@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.67
+
+- Chat translator, English to Portuguese: rewritten. It now reads the whole sentence with English grammar (who does it, tense, negatives, questions, conditions) and writes it in natural chat Portuguese, instead of swapping word by word. Example: "if he isnt back in two minutes we replace him" becomes "se ele não voltar em dois minutos, a gente troca ele". It also knows many more dungeon expressions.
+- Chat translator, Portuguese to English: a few more everyday sentences fixed.
+
 ## 1.0.66
 
 - Chat translator, Portuguese to English: rewritten. It now follows English grammar (questions, tenses, negatives, word order) instead of swapping word by word, knows more than 2,500 extra words and expressions, understands chat slang, typos and swear words, and the "Use" preview now shows up whenever you type Portuguese.
