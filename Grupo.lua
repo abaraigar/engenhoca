@@ -1,10 +1,10 @@
--- Engenhoca - Quadros de grupo da Engenhoca (só grupo de 5: você + 4)
+-- Engenhoca - Quadros de grupo (você + 4) e de raide (até 40) da Engenhoca
 -- Opção da aba Quadros > Grupo: "Quadros de grupo: do jogo / da Engenhoca".
 -- Da Engenhoca: os quadros de grupo do jogo saem (só fora de combate) e
 -- aparecem os nossos, no estilo HealBot/HealForever: barras lado a lado no
 -- meio da tela, embaixo, com nome, vida (%), mana só de quem usa mana,
 -- apagado fora de alcance, morto/desconectado e borda no seu alvo. Os
--- cliques de cura da aba Cliques valem neles. Raide fica com o jogo.
+-- cliques de cura da aba Cliques valem neles. Raide: bloco próprio, mais abaixo.
 -- Quando aparecem: sempre em grupo, ou só quando a sua especialização é de
 -- cura. Quem decide é o próprio jogo (condição de macro no quadro seguro),
 -- então vale em combate; a condição só muda fora de combate.
@@ -526,7 +526,7 @@ local function UpdateHealth(b)
 	b.health:SetStatusBarColor(r, g, bl)
 	b.hpText:SetTextColor(1, 1, 1)
 	-- % da vida e/ou quanto tem: o jogo faz a conta mesmo com o valor secreto
-	local mode = D().hpMode or "pct"
+	local mode = (b.raid and NS.db.raid.hpMode) or D().hpMode or "pct"
 	local curve = UnitHealthPercent and PercentCurve()
 	local abbr = rawget(_G, "AbbreviateNumbers")
 	local done
@@ -789,7 +789,7 @@ end
 -- (o lugar dele só muda fora de combate: o quadro do jogo não deixa mexer em combate)
 function G.TotemLayout(b)
 	local fs = b.tfs or 11
-	local on = D().totems ~= false and IsShaman()
+	local on = not b.raid and D().totems ~= false and IsShaman()
 	local function Put(list)
 		local k = 0
 		for _, f in ipairs(list) do
@@ -937,6 +937,10 @@ end
 -- mana só de quem usa mana (tipo secreto ou desconhecido = mostra)
 local function UpdatePower(b)
 	local u = b.unit
+	if b.raid and not NS.db.raid.mana then
+		if b.hasMana then LayoutBars(b, false) end
+		return
+	end
 	local ok, pt = pcall(UnitPowerType, u)
 	local known = ok and type(pt) == "number" and not IsSecret(pt)
 	local mana = not (known and pt ~= 0)
@@ -1041,19 +1045,17 @@ local function Pos()
 	return G.DefaultPos()
 end
 
-local function NewButton(i)
-	local b = CreateFrame("Button", "EngenhocaPartyButton" .. i, anchor, "SecureUnitButtonTemplate")
+-- botão seguro de uma pessoa (usado no grupo e na raide)
+local function BaseButton(name, parent, unit, raid)
+	local b = CreateFrame("Button", name, parent, "SecureUnitButtonTemplate")
 	b:RegisterForClicks("AnyUp")
 	b:SetAttribute("useOnKeyDown", false) -- (o cliente age no "apertar"; sem isto o clique não faz nada)
-	b:SetAttribute("unit", UNITS[i])
+	b:SetAttribute("unit", unit)
 	b:SetAttribute("*type1", "target")
 	b:SetAttribute("*type2", "togglemenu")
-	b.unit = UNITS[i]
+	b.unit, b.raid = unit, raid
 	BuildVisual(b)
 	LayoutBars(b, true)
-	pcall(DispelWatch, b)
-	pcall(DebuffIcon, b)
-	pcall(BuffIcons, b)
 	b:SetScript("OnEnter", function(self)
 		if not GameTooltip_SetDefaultAnchor then return end
 		GameTooltip_SetDefaultAnchor(GameTooltip, self)
@@ -1067,6 +1069,24 @@ local function NewButton(i)
 	-- só aparece quando a pessoa existe (o jogo decide, também em combate)
 	if RegisterUnitWatch then pcall(RegisterUnitWatch, b) end
 	return b
+end
+
+local function NewButton(i)
+	local b = BaseButton("EngenhocaPartyButton" .. i, anchor, UNITS[i])
+	pcall(DispelWatch, b)
+	pcall(DebuffIcon, b)
+	pcall(BuffIcons, b)
+	return b
+end
+
+-- os cliques da aba Cliques valem nos nossos botões também
+local function ShareClicks()
+	if not NS.Clicks then return end
+	local list = {}
+	for _, b in ipairs(buttons) do list[#list + 1] = b end
+	for _, b in ipairs(G.Raid and G.Raid.buttons or {}) do list[#list + 1] = b end
+	NS.Clicks.extraFrames = list
+	if NS.Clicks.Apply then NS.Clicks.Apply() end
 end
 
 
@@ -1114,11 +1134,7 @@ local function Build()
 	anchor = CreateFrame("Frame", "EngenhocaPartyFrame", UIParent, "SecureHandlerStateTemplate")
 	anchor:SetFrameStrata("MEDIUM")
 	for i = 1, #UNITS do buttons[i] = NewButton(i) end
-	-- os cliques da aba Cliques valem nos nossos botões também
-	if NS.Clicks then
-		NS.Clicks.extraFrames = buttons
-		if NS.Clicks.Apply then NS.Clicks.Apply() end
-	end
+	ShareClicks()
 	return true
 end
 
@@ -1192,6 +1208,10 @@ G.CombatBox = CombatBox
 -- caixa que some em combate) ou nil (voltam ao pai de antes); só fora de combate
 local function Stash(f, mode)
 	if not f then return end
+	if not hider then
+		hider = CreateFrame("Frame")
+		hider:Hide()
+	end
 	local want = (mode == "hide" and hider) or (mode == "combat" and CombatBox()) or nil
 	local cur = f:GetParent()
 	if want then
@@ -1215,10 +1235,6 @@ local function GameFramesMode()
 end
 
 local function GameFrames(oursActive)
-	if not hider then
-		hider = CreateFrame("Frame")
-		hider:Hide()
-	end
 	local m = GameFramesMode()
 	local eff
 	if oursActive then
@@ -1246,6 +1262,7 @@ function G.RefreshStyle()
 	if not NS.db then return end
 	for _, b in ipairs(buttons) do ApplyStyle(b) end
 	for _, b in ipairs(demo) do ApplyStyle(b) end
+	for _, b in ipairs(G.Raid and G.Raid.buttons or {}) do ApplyStyle(b) end
 end
 
 -- onde está a fileira de quadros (horizontal) agora: esquerda, direita, topo, em
@@ -1569,7 +1586,7 @@ local function PaintFake(f, fk, i, game)
 		local max = fk.max or (UnitHealthMax and UnitHealthMax("player")) or 3000
 		if type(max) ~= "number" or IsSecret(max) then max = 3000 end
 		local num = Short(max * fk.hp)
-		local mode = D().hpMode or "pct"
+		local mode = (f.raid and NS.db.raid.hpMode) or D().hpMode or "pct"
 		f.hpText:SetText(mode == "num" and num or (mode == "both" and (pct .. "%  ·  " .. num) or (pct .. "%")))
 	end
 	f.hpText:SetPoint("CENTER", f.health, "CENTER", 0, -2)
@@ -1592,7 +1609,7 @@ local function PaintFake(f, fk, i, game)
 	end
 	if f.fakeTot then
 		-- exemplo: todos com Terra e Água; o 4º longe do totem de Ar (apagado)
-		local tot = ours and IsShaman() and D().totems ~= false
+		local tot = ours and not f.raid and IsShaman() and D().totems ~= false
 		for k, tx in ipairs(f.fakeTot) do
 			tx:SetShown(tot and true or false)
 			local far = (i == 4 and k == 3)
@@ -1749,6 +1766,559 @@ if NS.Movers then
 end
 
 ------------------------------------------------------------------------
+-- Raide e campos de batalha (até 40): o mesmo desenho dos quadros de grupo.
+-- 40 botões fixos (raid1..raid40), e não o molde de raide do jogo: o molde lê os
+-- nomes, que são secretos nos campos de batalha, e daria erro em execução de addon.
+-- Cada botão mostra sempre a mesma vaga; quem existe aparece (o jogo decide, também
+-- em combate). Fora de combate cada um vai para a coluna do seu grupo; as vagas
+-- vazias ficam nos espaços livres, então quem entra no meio da luta nunca cai em cima
+-- de outro. Cor, estilo, nome e ícones vêm da aba Grupo.
+------------------------------------------------------------------------
+NS.DEFAULTS.raid = {
+	kind = "game",   -- "game" = quadros do jogo | "tio" = da Engenhoca
+	orient = "cols", -- cada grupo numa coluna ("cols") ou numa linha ("rows")
+	width = 88,
+	height = 34,
+	gap = 2,
+	hpMode = "pct",  -- "pct" | "num" | "both"
+	mana = false,    -- barra de mana de quem usa mana
+	numbers = true,  -- número de cada grupo
+	-- pos = { x, y } do centro do espaço de 40 pessoas; sem pos = canto de cima, à esquerda
+}
+do
+	local R = {}
+	G.Raid = R
+	local MAX, LABEL = 40, 12
+	local btns, fakes, nums, byRaid = {}, {}, {}, {}
+	R.buttons, R.fakes = btns, fakes
+	local box, fakeBox
+	local late, lateFull, lastSig, live = false, false, nil, false
+	local dirty, dirtyAll = {}, {}
+
+	local function RD() return NS.db.raid end
+	function R.On() return NS.db ~= nil and RD().kind == "tio" end
+	local function RSize() return Clamp(RD().width, 60, 140), Clamp(RD().height, 28, 60) end
+	local function RGap() return Clamp(RD().gap == nil and 2 or RD().gap, 0, 12) end
+	local function Rows() return RD().orient == "rows" end
+
+	-- tamanho com os 8 grupos (e o passo de um grupo para o outro)
+	function R.FullSize()
+		local w, h = RSize()
+		local g = RGap()
+		if Rows() then return 5 * w + 4 * g, 8 * h + 7 * (g + 4), h + g + 4 end
+		return 8 * w + 7 * (g + 4), 5 * h + 4 * g, w + g + 4
+	end
+	function R.Pos()
+		local p = RD().pos
+		if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then
+			if NS.ScreenPos then return NS.ScreenPos(p) end
+			return p.x, p.y
+		end
+		local W, H = R.FullSize()
+		return math.floor(-(UIParent:GetWidth() or 1366) / 2 + 30 + W / 2), math.floor((UIParent:GetHeight() or 768) / 2 - 50 - H / 2)
+	end
+
+	-- vaga de cada um: grupo g, k-ésimo = (g - 1) * 5 + k. Grupos com gente primeiro;
+	-- os botões sem ninguém ficam com as vagas que sobram
+	function R.Slots(count, groupOf)
+		local size, slot = {}, {}
+		for i = 1, math.min(count, MAX) do
+			local g = groupOf(i)
+			if type(g) ~= "number" or IsSecret(g) or g < 1 or g > 8 then g = math.ceil(i / 5) end
+			local k = (size[g] or 0) + 1
+			if k <= 5 then
+				size[g] = k
+				slot[i] = (g - 1) * 5 + k
+			end
+		end
+		local order, used = {}, 0
+		for g = 1, 8 do if size[g] then used = used + 1; order[used] = g end end
+		for g = 1, 8 do if not size[g] then order[#order + 1] = g end end
+		local taken, free = {}, {}
+		for _, s in pairs(slot) do taken[s] = true end
+		for _, g in ipairs(order) do
+			for k = 1, 5 do
+				local s = (g - 1) * 5 + k
+				if not taken[s] then free[#free + 1] = s end
+			end
+		end
+		local f = 0
+		for i = 1, MAX do
+			if not slot[i] then f = f + 1; slot[i] = free[f] end
+		end
+		return slot, order, used
+	end
+
+	-- com menos de 8 grupos, encosta no lado da tela em que os quadros estão (no meio, centraliza)
+	local function Align()
+		local x, y = R.Pos()
+		if Rows() then return y >= 0 and "start" or "end" end
+		local W = R.FullSize()
+		local room = (UIParent:GetWidth() or 1366) / 2 - W / 2
+		local left, right = room + x, room - x -- distância até cada borda da tela
+		return (left < right * 0.6 and "start") or (right < left * 0.6 and "end") or "center"
+	end
+	-- deslocamento de cada grupo dentro do espaço cheio
+	function R.Offsets(order, used)
+		local _, _, step = R.FullSize()
+		local how = Align()
+		if used == 0 then used = 8 end
+		local off = {}
+		for j, g in ipairs(order) do
+			local col = j - 1
+			if how == "end" then
+				col = (j <= used) and (8 - used + j - 1) or (j - used - 1)
+			elseif how == "center" then
+				col = col + (8 - used) / 2
+			end
+			off[g] = col * step
+		end
+		return off
+	end
+	local function PutAt(f, rel, s, off)
+		local w, h = RSize()
+		local g, k = math.ceil(s / 5), (s - 1) % 5
+		f:ClearAllPoints()
+		if Rows() then
+			f:SetPoint("TOPLEFT", rel, "TOPLEFT", k * (w + RGap()), -off[g])
+		else
+			f:SetPoint("TOPLEFT", rel, "TOPLEFT", off[g], -k * (h + RGap()))
+		end
+	end
+	-- número dos grupos: em cima da coluna ou à esquerda da linha; o seu em dourado
+	local function PutNumbers(list, rel, order, used, off, mine)
+		for g = 1, 8 do
+			if not list[g] then
+				list[g] = rel:CreateFontString(nil, "OVERLAY")
+				list[g]:SetFont(FONT, 10, "OUTLINE")
+				list[g]:SetText(tostring(g))
+			end
+			list[g]:Hide()
+		end
+		if RD().numbers == false then return end
+		local w, h = RSize()
+		for j = 1, used do
+			local g = order[j]
+			local n = list[g]
+			n:ClearAllPoints()
+			if Rows() then
+				n:SetPoint("RIGHT", rel, "TOPLEFT", -4, -off[g] - h / 2)
+			else
+				n:SetPoint("BOTTOM", rel, "TOPLEFT", off[g] + w / 2, 2)
+			end
+			if g == mine then n:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) else n:SetTextColor(0.7, 0.7, 0.7) end
+			n:Show()
+		end
+	end
+
+	-- debuff que você tira: um quadro de efeitos só, com uma cor por tipo (no grupo são
+	-- quatro quadros por pessoa; com 40 pessoas pesaria)
+	local function Tint(b)
+		if b.dispel or Locked() then return end
+		b.dispel = {}
+		local load = (C_AddOns and C_AddOns.LoadAddOn) or rawget(_G, "LoadAddOn")
+		if load then pcall(load, "Blizzard_AuraContainer") end
+		local okC, c = pcall(CreateFrame, "AuraContainer", nil, b.content, "CustomAuraContainerTemplate")
+		if not (okC and c) then return end
+		local ok = pcall(function()
+			c:SetAllPoints(b.health)
+			c:SetFrameLevel(b.health:GetFrameLevel() + 3)
+			if c.SetEditModePreviewEnabled then c:SetEditModePreviewEnabled(false) end
+			c:SetUnit(b.unit)
+			for _, dtype in ipairs(DISPEL_ORDER) do
+				local col = DISPEL[dtype]
+				local f = c:AddAuraSlot(dtype, "HARMFUL|RAID", { candidateFilters = { includeDispelTypes = { [dtype] = true } } })
+				f:SetAllPoints(c)
+				if f.EnableMouse then pcall(f.EnableMouse, f, false) end
+				local bar = CreateFrame("StatusBar", nil, f)
+				bar:SetAllPoints(f)
+				f:SetApplicationBar(bar, { minApplications = 0, maxApplications = 1 })
+				local tint = bar:CreateTexture(nil, "ARTWORK")
+				tint:SetAllPoints()
+				tint:SetColorTexture(col[1], col[2], col[3], 0.55)
+				UI.Border(bar, { col[1], col[2], col[3], 1 }, 0, "OVERLAY")
+			end
+			if c.EnableMouse then pcall(c.EnableMouse, c, false) end
+			b.dispel.all = c
+		end)
+		if not ok then pcall(c.Hide, c) end
+	end
+
+	local function RaidBuild()
+		if box or Locked() then return box ~= nil end
+		box = CreateFrame("Frame", "EngenhocaRaidFrame", UIParent, "SecureHandlerStateTemplate")
+		box:SetFrameStrata("MEDIUM")
+		R.box = box
+		for i = 1, MAX do
+			local b = BaseButton("EngenhocaRaidButton" .. i, box, "raid" .. i, true)
+			btns[i] = b
+			byRaid[b.unit] = b
+			pcall(Tint, b)
+			pcall(DebuffIcon, b)
+			pcall(BuffIcons, b)
+		end
+		ShareClicks()
+		return true
+	end
+
+	local function Look(b, h)
+		ApplyStyle(b)
+		Fonts(b, h)
+		if b.debuffBox then b.debuffBox:SetShown(D().debuffIcon ~= false) end
+		if b.buffBox then
+			local on = D().myBuffs == true
+			if b.buffBox.SetEnabled then pcall(b.buffBox.SetEnabled, b.buffBox, on) end
+			b.buffBox:SetShown(on)
+		end
+	end
+
+	function R.UpdateAll()
+		if not (box and live) then return end
+		for _, b in ipairs(btns) do
+			if b:IsShown() then UpdateButton(b) end
+		end
+	end
+
+	-- avisos do jogo: só ligados dentro de uma raide. Com 40 pessoas eles vêm às centenas
+	-- por segundo, então juntamos e redesenhamos cada um no máximo 10 vezes por segundo
+	local uev = CreateFrame("Frame")
+	uev:Hide()
+	local UNIT_EV = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_HEAL_PREDICTION", "UNIT_NAME_UPDATE", "UNIT_CONNECTION",
+		"UNIT_FLAGS", "UNIT_IN_RANGE_UPDATE", "PLAYER_TARGET_CHANGED" }
+	local POWER_EV = { "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }
+	local LIGHT = { UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_HEAL_PREDICTION = true }
+	local function Listen(on)
+		for _, e in ipairs(UNIT_EV) do pcall(on and uev.RegisterEvent or uev.UnregisterEvent, uev, e) end
+		for _, e in ipairs(POWER_EV) do pcall((on and RD().mana) and uev.RegisterEvent or uev.UnregisterEvent, uev, e) end
+		live = on
+		uev:SetShown(on)
+		if not on then wipe(dirty); wipe(dirtyAll) end
+	end
+	uev:SetScript("OnEvent", function(_, event, unit)
+		if event == "PLAYER_TARGET_CHANGED" then
+			for _, b in ipairs(btns) do if b:IsShown() then pcall(UpdateTarget, b) end end
+			return
+		end
+		if IsSecret(unit) or type(unit) ~= "string" then return end
+		local b = byRaid[unit]
+		if not b then return end
+		if event == "UNIT_IN_RANGE_UPDATE" then pcall(UpdateRange, b)
+		elseif LIGHT[event] then dirty[b] = true
+		else dirtyAll[b] = true end
+	end)
+	local wait, turn = 0, 0
+	uev:SetScript("OnUpdate", function(_, e)
+		wait = wait + e
+		if wait < 0.1 then return end
+		wait = 0
+		for b in pairs(dirtyAll) do
+			dirtyAll[b] = nil
+			dirty[b] = nil
+			UpdateButton(b)
+		end
+		for b in pairs(dirty) do
+			dirty[b] = nil
+			pcall(UpdateHealth, b)
+			pcall(UpdateHeal, b)
+		end
+		-- alcance e ameaça: 8 pessoas de cada vez (todas a cada meio segundo)
+		for _ = 1, 8 do
+			turn = turn % MAX + 1
+			local b = btns[turn]
+			if b and b:IsShown() then
+				pcall(UpdateRange, b)
+				pcall(UpdateThreat, b)
+			end
+		end
+	end)
+
+	-- full = tamanho, estilo e lugar; sem full = só confere quem está em cada grupo
+	function R.Layout(full)
+		if not NS.db then return end
+		if Locked() then
+			late, lateFull = true, lateFull or full
+			return
+		end
+		late, lateFull = false, false
+		local ours = R.On()
+		if ours and not RaidBuild() then return end
+		Stash(_G.CompactRaidFrameContainer, ours and "hide" or nil)
+		if not ours then
+			if box then
+				if RegisterStateDriver then RegisterStateDriver(box, "visibility", "hide") end
+				Listen(false)
+			end
+			return
+		end
+		local inRaid = IsInRaid and IsInRaid() and true or false
+		local count = inRaid and GetNumGroupMembers and GetNumGroupMembers() or 0
+		if type(count) ~= "number" or IsSecret(count) then count = 0 end
+		local sub = {}
+		for i = 1, math.min(count, MAX) do
+			local ok, _, _, g = pcall(GetRaidRosterInfo, i)
+			sub[i] = ok and g or nil
+		end
+		local slot, order, used = R.Slots(count, function(i) return sub[i] end)
+		local me = inRaid and UnitInRaid and UnitInRaid("player")
+		local mine
+		if type(me) == "number" and not IsSecret(me) and slot[me] then mine = math.ceil(slot[me] / 5) end
+		local sig = table.concat(slot, ",") .. ":" .. used .. ":" .. tostring(mine)
+		if full or sig ~= lastSig then
+			lastSig = sig
+			local w, h = RSize()
+			local off = R.Offsets(order, used)
+			if full then
+				local W, H = R.FullSize()
+				local x, y = R.Pos()
+				box:SetSize(W, H)
+				box:ClearAllPoints()
+				box:SetPoint("CENTER", UIParent, "CENTER", x, y)
+			end
+			for i, b in ipairs(btns) do
+				if full then
+					b:SetSize(w, h)
+					Look(b, h)
+				end
+				PutAt(b, box, slot[i], off)
+			end
+			PutNumbers(nums, box, order, used, off, mine)
+		end
+		if full and RegisterStateDriver then RegisterStateDriver(box, "visibility", "[group:raid] show; hide") end
+		if full or inRaid ~= live then Listen(inRaid) end
+		R.UpdateAll()
+	end
+
+	local queued = false
+	local rev = CreateFrame("Frame")
+	for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_ROLES_ASSIGNED" }) do
+		pcall(rev.RegisterEvent, rev, e)
+	end
+	rev:SetScript("OnEvent", function(_, event)
+		if not R.On() then
+			if late and event == "PLAYER_REGEN_ENABLED" then R.Layout(lateFull) end
+			return
+		end
+		if event == "PLAYER_REGEN_ENABLED" then
+			if late then R.Layout(lateFull) end
+			return
+		end
+		-- (ao entrar num campo de batalha vem um aviso por pessoa: junta num só)
+		if queued then return end
+		queued = true
+		local function Run()
+			queued = false
+			R.Layout(false)
+			if Locked() then
+				-- em combate os lugares não mudam, mas quem está em cada vaga pode ter mudado
+				if not live and box and IsInRaid and IsInRaid() then Listen(true) end
+				R.UpdateAll()
+			end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(0.3, Run) else Run() end
+	end)
+
+	-- raide de mentira (40 pessoas, por 8 segundos)
+	local CLS = { "WARRIOR", "PRIEST", "ROGUE", "MAGE", "SHAMAN", "HUNTER", "DRUID", "PALADIN", "WARLOCK" }
+	local NAMES = { "Liria Luz", "Vexis Sombra", "Aldren Gelo", "Grommash Brado", "Toruk Pedra", "Elara Flecha", "Nemo Galho", "Darian Alvor", "Morga Cinza" }
+	local HAS_MANA = { PRIEST = true, MAGE = true, SHAMAN = true, HUNTER = true, DRUID = true, PALADIN = true, WARLOCK = true }
+	local LIFE = { 1, 0.85, 0.62, 1, 0.94, 0.35, 1, 0.78, 0.5, 1, 0.97 }
+	local function FakeMan(i)
+		local c = CLS[(i - 1) % #CLS + 1]
+		local m = { hp = LIFE[(i * 7) % #LIFE + 1], cls = c, mana = RD().mana and HAS_MANA[c], name = NAMES[(i * 4) % #NAMES + 1], max = 2400 + (i * 137) % 2600 }
+		if i == 14 or i == 33 then m.dead, m.hp = true, 0 end
+		if i == 8 or i == 27 then m.dispel, m.debuff = "Poison", "Interface\\Icons\\Spell_Nature_CorrosiveBreath" end
+		if i == 21 then m.dispel, m.debuff = "Magic", "Interface\\Icons\\Spell_Frost_FrostNova" end
+		if i % 11 == 0 then m.far = true end
+		if i == 12 then m.inc, m.incAll = 0.2, 0.3 end
+		return m
+	end
+	R.FakeMan = FakeMan
+	function R.DemoShown() return fakeBox ~= nil and fakeBox:IsShown() end
+	function R.PaintDemo()
+		local W, H = R.FullSize()
+		local x, y = R.Pos()
+		local w, h = RSize()
+		fakeBox:SetSize(W, H)
+		fakeBox:ClearAllPoints()
+		fakeBox:SetPoint("CENTER", UIParent, "CENTER", x, y)
+		local slot, order, used = R.Slots(MAX, function(i) return math.ceil(i / 5) end)
+		local off = R.Offsets(order, used)
+		for i = 1, MAX do
+			local f = fakes[i]
+			if not f then
+				f = CreateFrame("Frame", nil, fakeBox)
+				f.raid = true
+				BuildVisual(f)
+				fakes[i] = f
+			end
+			local fk = FakeMan(i)
+			f:SetSize(w, h)
+			ApplyStyle(f)
+			Fonts(f, h)
+			PaintFake(f, fk, i + 100, false)
+			f.targetFrame:SetShown(i == 7)
+			f.name:SetText(NameText(fk.name))
+			PutAt(f, fakeBox, slot[i], off)
+		end
+		fakeBox.nums = fakeBox.nums or {}
+		PutNumbers(fakeBox.nums, fakeBox, order, used, off, 1)
+	end
+	function R.ShowDemo()
+		if not NS.db then return end
+		if not fakeBox then
+			fakeBox = CreateFrame("Frame", nil, UIParent)
+			fakeBox:SetFrameStrata("DIALOG")
+		end
+		R.PaintDemo()
+		fakeBox:Show()
+		local untilT = GetTime() + 8
+		fakeBox.untilT = untilT
+		if C_Timer and C_Timer.After then
+			C_Timer.After(8, function() if fakeBox.untilT == untilT then fakeBox:Hide() end end)
+		end
+	end
+	function R.HideDemo() if fakeBox then fakeBox:Hide() end end
+
+	local function Moved()
+		R.Layout(true)
+		if R.DemoShown() then R.PaintDemo() end
+	end
+	if NS.Movers then
+		NS.Movers.Register({
+			key = "raid", name = L.MV_RAID, order = 61,
+			active = function() return R.On() end,
+			size = function() local W, H = R.FullSize() return W, H end,
+			get = R.Pos,
+			set = function(x, y)
+				RD().pos = { x = x, y = y }
+				if NS.StampPos then NS.StampPos(RD().pos) end
+				Moved()
+			end,
+			reset = function() RD().pos = nil Moved() end,
+		})
+	end
+
+	--------------------------------------------------------------------
+	-- Página Raide (dentro de Quadros)
+	--------------------------------------------------------------------
+	-- exemplo: a raide em miniatura, com as cores e a direção escolhidas
+	local function RaidPreview(card)
+		local p = UI.Preview(card)
+		local cells = {}
+		for i = 1, MAX do
+			local t = { bg = UI.Tex(p, "ARTWORK", { 0.12, 0.02, 0.02, 1 }), hp = UI.Tex(p, "OVERLAY", { 0, 1, 0, 1 }) }
+			t.hp:SetPoint("TOPLEFT", t.bg)
+			t.hp:SetPoint("BOTTOMLEFT", t.bg)
+			cells[i] = t
+		end
+		local info = UI.Label(p, "", "GameFontHighlightSmall", C.muted)
+		info:SetPoint("BOTTOM", 0, 38)
+		info:SetWidth(NS.PREV_W - 16)
+		UI.track[#UI.track + 1] = { Update = function()
+			local ours, rows = R.On(), Rows()
+			local cw, ch = rows and 30 or 20, rows and 9 or 15
+			for i, t in ipairs(cells) do
+				local g, k = math.ceil(i / 5) - 1, (i - 1) % 5
+				local fk = FakeMan(i)
+				t.bg:ClearAllPoints()
+				t.bg:SetSize(cw, ch)
+				if rows then
+					t.bg:SetPoint("TOPLEFT", p, "TOPLEFT", 21 + k * (cw + 2), -24 - g * (ch + 3))
+				else
+					t.bg:SetPoint("TOPLEFT", p, "TOPLEFT", 9 + g * (cw + 3), -30 - k * (ch + 2))
+				end
+				t.hp:SetWidth(math.max(0.1, cw * fk.hp))
+				local r, gr, bl = 0, 0.6, 0
+				if ours then r, gr, bl = HealthColor(nil, fk.cls) end
+				t.hp:SetVertexColor(r, gr, bl, 1)
+				t.hp:SetShown(not fk.dead)
+			end
+			info:SetText(ours and L.RAID_PV_TIO or L.PARTY_PV_GAME)
+		end }
+		UI.PreviewButton(p, L.RAID_DEMO, R.ShowDemo)
+	end
+
+	NS.AddPage({
+		key = "raid", order = 10.45, title = L.RAID_TAB, sub = L.RAID_SUB, group = "frames", short = L.RAID_SHORT,
+		icon = "Interface\\Icons\\Spell_Holy_PrayerofSpirit", desc = L.RAID_DESC,
+		build = function(body)
+			local function Changed()
+				if Locked() then NS.Print(L.PARTY_NOCOMBAT) end
+				R.Layout(true)
+				if NS.Refresh then NS.Refresh() end
+				if R.DemoShown() then R.PaintDemo() end
+			end
+			local function Row(card, y, label, w, options, key)
+				UI.Label(card, label, "GameFontHighlightSmall", C.muted):SetPoint("TOPLEFT", 14, y - 8)
+				UI.Chips(card, 90, y, w, options, function() return RD()[key] end, function(v) RD()[key] = v Changed() end)
+			end
+			local card = NS.CardAt(body, L.SEC_RAID, 0, 196)
+			Row(card, -36, L.PARTY_KIND, 130, { { "game", L.PARTY_KIND_GAME }, { "tio", L.PARTY_KIND_TIO } }, "kind")
+			local how = UI.Label(card, L.RAID_HOW, "GameFontHighlightSmall", C.muted)
+			how:SetPoint("TOPLEFT", 14, -76)
+			how:SetPoint("RIGHT", card, "RIGHT", NS.PREV_R, 0)
+			how:SetSpacing(2)
+			RaidPreview(card)
+
+			local show = NS.CardAt(body, L.SEC_PARTY_SHOW, -206, 176)
+			local inn = CreateFrame("Frame", nil, show)
+			inn:SetAllPoints()
+			Row(inn, -36, L.RAID_ORIENT, 110, { { "cols", L.RAID_OR_COLS }, { "rows", L.RAID_OR_ROWS } }, "orient")
+			Row(inn, -68, L.PARTY_HP, 110, { { "pct", L.PARTY_HP_PCT }, { "num", L.PARTY_HP_NUM }, { "both", L.PARTY_HP_BOTH } }, "hpMode")
+			UI.Check(inn, L.RAID_NUM, function() return RD().numbers ~= false end, function(v)
+				RD().numbers = v and true or false
+				Changed()
+			end):SetPoint("TOPLEFT", 14, -108)
+			UI.Check(inn, L.RAID_MANA, function() return RD().mana == true end, function(v)
+				RD().mana = v and true or false
+				Changed()
+			end):SetPoint("TOPLEFT", 14, -138)
+
+			local pos = NS.CardAt(body, L.SEC_PARTY_SIZE, -392, 220)
+			local sz = CreateFrame("Frame", nil, pos)
+			sz:SetAllPoints()
+			local function Dim(label, key, min, max, step, right, y)
+				local s = UI.Slider(sz, label, min, max, step, function()
+					local w, h = RSize()
+					return (key == "width" and w) or (key == "height" and h) or RGap()
+				end, function(v) RD()[key] = v Changed() end, function(v) return v .. " px" end)
+				if right then
+					s:SetPoint("TOPLEFT", sz, "TOP", 12, y)
+					s:SetPoint("RIGHT", sz, "RIGHT", -14, 0)
+				else
+					s:SetPoint("TOPLEFT", 14, y)
+					s:SetPoint("RIGHT", sz, "CENTER", -12, 0)
+				end
+			end
+			Dim(L.PARTY_WIDTH, "width", 60, 140, 2, false, -36)
+			Dim(L.PARTY_HEIGHT, "height", 28, 60, 2, true, -36)
+			Dim(L.PARTY_GAP, "gap", 0, 12, 1, false, -80)
+			if NS.Movers and NS.Movers.PosSliders then NS.Movers.PosSliders(sz, "raid", -124, 0, -14) end
+			local move = UI.Button(sz, 170, 24, L.EDIT_BTN)
+			move:SetPoint("TOPLEFT", 14, -180)
+			move:SetScript("OnClick", function() if NS.Movers then NS.Movers.Start() end end)
+			local back = UI.Button(sz, 170, 24, L.PARTY_RESET)
+			back:SetPoint("LEFT", move, "RIGHT", 10, 0)
+			back:SetScript("OnClick", function() RD().pos = nil Changed() end)
+
+			local off1 = UI.Label(show, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
+			off1:SetPoint("TOPLEFT", 14, -40)
+			off1:SetPoint("RIGHT", show, "RIGHT", -14, 0)
+			local off2 = UI.Label(pos, L.PARTY_SHOW_OFF, "GameFontHighlightSmall", C.muted)
+			off2:SetPoint("TOPLEFT", 14, -40)
+			off2:SetPoint("RIGHT", pos, "RIGHT", -14, 0)
+			UI.track[#UI.track + 1] = { Update = function()
+				local on = R.On()
+				inn:SetShown(on)
+				sz:SetShown(on)
+				off1:SetShown(not on)
+				off2:SetShown(not on)
+			end }
+		end,
+	})
+end
+
+------------------------------------------------------------------------
 -- Página Grupo (dentro de Quadros)
 ------------------------------------------------------------------------
 -- Exemplo 1: os 5 quadrinhos (vida, mana só de quem usa, um longe, um
@@ -1859,6 +2429,7 @@ NS.AddPage({
 		local function Changed()
 			if Locked() then NS.Print(L.PARTY_NOCOMBAT) end
 			G.Layout()
+			if G.Raid.On() then G.Raid.Layout(true) end -- (a raide usa a mesma aparência)
 			NS.Refresh()
 			if DemoShown() then G.ShowDemo() end -- (os de mentira mostram a escolha na hora)
 		end
@@ -1931,7 +2502,7 @@ NS.AddPage({
 		swatch:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		UI.track[#UI.track + 1] = {
 			Update = function()
-				local tio = D().kind == "tio"
+				local tio = D().kind == "tio" or G.Raid.On()
 				colorLabel:SetShown(tio)
 				for _, ch in ipairs(chips) do ch:SetShown(tio) end
 				local custom = tio and D().color == "custom"
@@ -1973,7 +2544,7 @@ NS.AddPage({
 		ag:HookScript("OnLeave", function() GameTooltip:Hide() end)
 		UI.track[#UI.track + 1] = { Update = function()
 			local tio = D().kind == "tio"
-			ag:SetShown(tio)
+			ag:SetShown(tio or G.Raid.On())
 			gfChips[1]:SetShown(tio) -- "Esconder" só faz sentido quando os quadros da Engenhoca estão ativos
 		end }
 		PartyPreview(card)
@@ -2029,7 +2600,7 @@ NS.AddPage({
 		off:SetPoint("TOPLEFT", 14, -40)
 		off:SetPoint("RIGHT", show, "RIGHT", -14, 0)
 		UI.track[#UI.track + 1] = { Update = function()
-			local tio = D().kind == "tio"
+			local tio = D().kind == "tio" or G.Raid.On()
 			showIn:SetShown(tio)
 			off:SetShown(not tio)
 		end }
@@ -2128,4 +2699,5 @@ local prevLogin = NS.OnLogin
 NS.OnLogin = function()
 	if prevLogin then prevLogin() end
 	G.Layout()
+	G.Raid.Layout(true)
 end

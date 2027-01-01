@@ -1,5 +1,8 @@
 # Engenhoca
 
+## 1.0.72
+- Raid frames: new "Raid" tab under Frames. Raid and battleground frames (up to 40 players) with Engenhoca's look: heal clicks, removable debuffs, range, target and aggro. Groups in columns or rows, size, spacing and position of your choice ("Move pieces on screen"). Off by default; the game's raid frames stay until you pick Engenhoca's.
+
 ## 1.0.71
 - Battlegrounds: fixed the error that repeated non-stop about 30 seconds after entering. The addon's chat features were interfering with the game's own "players joined the battle" message.
 - Chat: the "Friend online / offline" option now covers Battle.net friends only. Hiding the notice for in-game friends and guild members was one of the causes of that error.

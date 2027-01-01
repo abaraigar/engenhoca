@@ -302,7 +302,7 @@ local function Origin()
 		end
 		return u
 	end
-	CT.PARTY_FRAMES = { "EngenhocaPartyButton", "CompactPartyFrameMember", "CompactRaidFrame" }
+	CT.PARTY_FRAMES = { "EngenhocaPartyButton", "EngenhocaRaidButton", "CompactPartyFrameMember", "CompactRaidFrame" }
 	local function OriginFor(unit)
 		local NP = C_NamePlate
 		if NP and NP.GetNamePlateForUnit then
