@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.70"
+	or "1.0.71"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -3317,6 +3317,76 @@ do
 			end
 		end
 	end)
+end
+
+-- Erro de Lua ligado à Engenhoca: guarda de onde veio. O registro do jogo às vezes sai sem
+-- arquivo nem linha (aconteceu num campo de batalha, um erro por quadro), então anotamos
+-- a pilha inteira e os quadros na tela que trabalham a cada quadro. Só na 1ª vez de cada
+-- erro por sessão; as repetições só somam no contador. Fica em EngenhocaDB.errs.
+do
+	local seen, busy = {}, false
+	local function Str(v, max)
+		if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+		return tostring(v):sub(1, max)
+	end
+	local function Tickers()
+		local out, f = {}, EnumerateFrames and EnumerateFrames()
+		while f and #out < 150 do
+			pcall(function()
+				if f:IsVisible() and f:GetScript("OnUpdate") then
+					local src = f.GetSourceLocation and Str(f:GetSourceLocation(), 90)
+					out[#out + 1] = (Str(f:GetDebugName(), 90) or "?") .. (src and (" @ " .. src) or "")
+				end
+			end)
+			f = EnumerateFrames(f)
+		end
+		return out
+	end
+	local function Note(msg, stack)
+		local m = Str(msg, 300)
+		if not (m and NS.db) then return end
+		local rec = seen[m]
+		if rec then rec.n = rec.n + 1 return end
+		local st = Str(stack, 1500)
+		if not (m:find(ADDON, 1, true) or (st and st:find(ADDON, 1, true))) then return end
+		rec = { n = 1, msg = m, stack = st, v = NS.VERSION, when = date and date("%Y-%m-%d %H:%M:%S") or "?" }
+		seen[m] = rec
+		local list = type(NS.db.errs) == "table" and NS.db.errs or {}
+		table.insert(list, 1, rec)
+		while #list > 10 do table.remove(list) end
+		NS.db.errs = list
+		pcall(function() rec.full = Str(debugstack(1, 40, 40), 4000) end)
+		pcall(function()
+			local _, kind = IsInInstance()
+			rec.where = Str(kind, 20)
+			rec.combat = InCombatLockdown() and true or false
+			rec.secret = C_Secrets and C_Secrets.ShouldAurasBeSecret and Str(C_Secrets.ShouldAurasBeSecret(), 10) or nil
+		end)
+		pcall(function()
+			local foci = GetMouseFoci and GetMouseFoci()
+			local f = type(foci) == "table" and foci[1]
+			if f then rec.mouse = Str(f:GetDebugName(), 120) end
+		end)
+		pcall(function() rec.tick = Tickers() end)
+		-- trava: o aviso de entrada do campo de batalha, quando falha, repete a cada quadro.
+		-- Para só ele; o jogo liga de novo no próximo campo.
+		if rec.where == "pvp" and m:find("attempted to iterate", 1, true) then
+			pcall(function()
+				local bg = rawget(_G, "BattlegroundChatFilters")
+				if bg and bg:GetScript("OnUpdate") then bg:SetScript("OnUpdate", nil) rec.stopped = true end
+			end)
+		end
+	end
+	local ef = rawget(_G, "ScriptErrorsFrame")
+	if ef and ef.DisplayMessageInternal and hooksecurefunc then
+		pcall(hooksecurefunc, ef, "DisplayMessageInternal", function(_, msg, _, stack)
+			if busy then return end
+			busy = true
+			pcall(Note, msg, stack)
+			busy = false
+		end)
+	end
+	NS._NoteError = Note -- (para os testes)
 end
 
 ------------------------------------------------------------------------

@@ -944,14 +944,21 @@ function CH.HookShortChannels()
 	for _, f in ipairs(ChatFrames()) do
 		if f ~= logFrame and not shortHooked[f] and type(f.AddMessage) == "function" then
 			shortHooked[f] = true
-			local orig = f.AddMessage
-			f.AddMessage = function(self, text, ...)
-				if active and D().shortChannels and type(text) == "string" and not (issecretvalue and issecretvalue(text)) then
-					local ok, shortened = pcall(CH.ShortenLine, text)
-					if ok and shortened then text = shortened end
-				end
-				return orig(self, text, ...)
-			end
+			-- Gancho depois da linha entrar, nunca trocar f.AddMessage: a função trocada
+			-- contamina quem a chama, e o aviso de entrada nos campos de batalha
+			-- (BattlegroundChatFilters) passava a dar um erro por quadro.
+			hooksecurefunc(f, "AddMessage", function(self, text)
+				if (issecretvalue and issecretvalue(text)) or type(text) ~= "string" then return end
+				if not (active and D().shortChannels) then return end
+				pcall(function()
+					local short = CH.ShortenLine(text)
+					if short == text then return end
+					local e = self.historyBuffer:GetEntryAtIndex(1)
+					local m = e and e.message
+					if (issecretvalue and issecretvalue(m)) or m ~= text then return end
+					e.message = short
+				end)
+			end)
 		end
 	end
 end
@@ -963,7 +970,7 @@ local function FilterFns()
 end
 
 ------------------------------------------------------------------------
--- Amigo entrou / saiu (Battle.net e amigos do jogo). "flap": mostra o
+-- Amigo entrou / saiu (só Battle.net; ver SetFriendFilter). "flap": mostra o
 -- primeiro; quem volta a entrar ou sair em menos de 15 minutos fica quieto.
 -- Vale com ou sem o chat discreto (é função, não aparência).
 ------------------------------------------------------------------------
@@ -1004,36 +1011,15 @@ local function Compile(fmt)
 end
 CH.Compile = Compile
 
-local friendReaders
-local function SystemFriend(msg)
-	if not friendReaders then
-		friendReaders = {}
-		for _, g in ipairs({ "ERR_FRIEND_ONLINE_SS", "ERR_FRIEND_OFFLINE_S" }) do
-			local r = Compile(rawget(_G, g))
-			if r then friendReaders[#friendReaders + 1] = r end
-		end
-	end
-	for _, r in ipairs(friendReaders) do
-		local got = r(msg)
-		if got then return got[#got == 2 and 2 or 1] or got[1] end
-	end
-	return nil
-end
-
 local function FriendFilter(self, event, ...)
 	local mode = NS.db and NS.db.chat and NS.db.chat.friendAlerts or "all"
 	if mode == "all" then return false end
 	local msg = Plain((select(1, ...)), "string")
 	if not msg then return false end
 	local key
-	if event == "CHAT_MSG_BN_INLINE_TOAST_ALERT" then
-		if msg ~= "FRIEND_ONLINE" and msg ~= "FRIEND_OFFLINE" then return false end
-		key = Plain((select(13, ...)), "number") or Plain((select(2, ...)), "string")
-		key = key and ("bn:" .. tostring(key))
-	else
-		local who = SystemFriend(msg)
-		key = who and ("wow:" .. who)
-	end
+	if msg ~= "FRIEND_ONLINE" and msg ~= "FRIEND_OFFLINE" then return false end
+	key = Plain((select(13, ...)), "number") or Plain((select(2, ...)), "string")
+	key = key and ("bn:" .. tostring(key))
 	if not key then return false end
 	local line = Plain((select(11, ...)), "number")
 	if line and friendDecided[line] ~= nil then return friendDecided[line] end
@@ -1059,9 +1045,10 @@ local function SetFriendFilter(on)
 	local add, remove = FilterFns()
 	local fn = on and add or remove
 	if not fn then return end
-	local ok1 = pcall(fn, "CHAT_MSG_BN_INLINE_TOAST_ALERT", FriendFilter)
-	local ok2 = pcall(fn, "CHAT_MSG_SYSTEM", FriendFilter)
-	if ok1 or ok2 then friendFilterOn = on end
+	-- NUNCA filtrar CHAT_MSG_SYSTEM: a lista de filtros desse evento nasceria contaminada, e o
+	-- filtro do próprio jogo nos campos de batalha (BattlegroundChatFilters) a usa: dava um
+	-- erro por quadro, 30 s depois de entrar. Tirar o filtro depois não limpa a lista.
+	if pcall(fn, "CHAT_MSG_BN_INLINE_TOAST_ALERT", FriendFilter) then friendFilterOn = on end
 end
 
 ------------------------------------------------------------------------

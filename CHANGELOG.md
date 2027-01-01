@@ -1,5 +1,10 @@
 # Engenhoca
 
+## 1.0.71
+- Battlegrounds: fixed the error that repeated non-stop about 30 seconds after entering. The addon's chat features were interfering with the game's own "players joined the battle" message.
+- Chat: the "Friend online / offline" option now covers Battle.net friends only. Hiding the notice for in-game friends and guild members was one of the causes of that error.
+- Diagnostics: when a Lua error involves Engenhoca, the addon now saves where it came from (once per error), to track down an error seen in battlegrounds that the game reports without a file or line.
+
 ## 1.0.70
 - Gathering professions at max skill: the small guide no longer shows what to level, but what makes the most gold. Skinning lists the zones where each mob is worth the most (everything it gives, at your auction house prices), with the mobs on the map and the arrow to the best spot; herbalism and mining list what sells for the most. Same in the "Where to get" map panel.
 - Profession guide: fixed the "+10: see all on the map" text that stayed floating below the window.
