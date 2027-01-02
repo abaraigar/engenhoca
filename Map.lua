@@ -630,7 +630,8 @@ local function DrawReveal(pin)
 	end
 	local layer = 1
 	local box = map.GetCanvasContainer and map:GetCanvasContainer()
-	if box and box.GetCurrentLayerIndex then layer = box:GetCurrentLayerIndex() or 1 end
+	-- (logo ao entrar no jogo o mapa ainda não tem os níveis de zoom: daria erro)
+	if box and box.GetCurrentLayerIndex and box.zoomLevels then layer = box:GetCurrentLayerIndex() or 1 end
 	local layers = C_Map.GetMapArtLayers(mapID)
 	local info = layers and layers[layer]
 	if not info then return end

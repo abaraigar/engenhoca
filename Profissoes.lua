@@ -226,6 +226,43 @@ function PR.ItemName(id)
 	return "item " .. tostring(id)
 end
 PR.nameWait = {}
+
+-- a dica do próprio item (atributos, nível, o que faz) ao lado da dica da conta
+function PR.ItemTip(id)
+	if type(id) ~= "number" or id <= 0 then return end
+	PR.ItemName(id) -- (ainda não carregado: pede, e a dica se refaz quando chegar)
+	local t = PR.itip
+	if not t then
+		t = CreateFrame("GameTooltip", "EngenhocaItemTip", UIParent, "GameTooltipTemplate")
+		PR.itip = t
+	end
+	t:SetOwner(UIParent, "ANCHOR_NONE")
+	if not (t.SetItemByID and pcall(t.SetItemByID, t, id)) then t:Hide() return end
+	t:Show()
+	-- à direita da conta; sem espaço, à esquerda (em cima da linha, sem tapar a do mouse)
+	local right, screen = GameTooltip:GetRight(), UIParent:GetRight()
+	local k = (GameTooltip:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+	t:ClearAllPoints()
+	if right and screen and right * k + math.max(220, t:GetWidth() or 0) * k + 6 > screen then
+		t:SetPoint("BOTTOMRIGHT", GameTooltip, "BOTTOMLEFT", -2, 0)
+	else
+		t:SetPoint("TOPLEFT", GameTooltip, "TOPRIGHT", 2, 0)
+	end
+end
+function PR.HideTip()
+	GameTooltip:Hide()
+	if PR.itip then PR.itip:Hide() end
+end
+-- a lista mudou com o mouse parado numa linha (rolou, chegou um nome): refaz a dica
+function PR.Retip(rows)
+	for _, r in ipairs(rows) do
+		if GameTooltip:IsShown() and GameTooltip:IsOwned(r) then
+			PR.HideTip()
+			if r:IsShown() and r.e then r:GetScript("OnEnter")(r) end
+			return
+		end
+	end
+end
 function PR.ItemIcon(id)
 	local fn = (C_Item and C_Item.GetItemIconByID) or rawget(_G, "GetItemIcon")
 	if fn then
@@ -1249,9 +1286,9 @@ end
 function PR.SetGold(line, v) CharTable("gold")[line] = v and true or false end
 
 -- a conta de uma receita (com PR.useMarket ligado); nil = sem preço ou sem lucro
-local function GoldEntry(r, q)
+local function GoldEntry(r, q, always)
 	local G = PR.GOLD
-	local e = { r = r, mats = {}, cost = 0, sellers = q.s, t = q.t }
+	local e = { r = r, mats = {}, cost = 0, sellers = q.s, units = q.q, t = q.t }
 	for _, rg in ipairs(r.reag) do
 		local p, how, via = UnitPrice(rg[1])
 		if how == "guess" then e.why, e.whyItem = "nomat", rg[1] end
@@ -1273,11 +1310,11 @@ local function GoldEntry(r, q)
 	e.sale = q.m
 	if (q.days or 0) >= 3 and q.med and q.m > q.med * G.SPIKE then e.sale, e.spike = q.med, q.m end
 	e.profit = e.sale * r.n * 0.95 - e.cost
-	if e.profit < math.max(G.MIN, e.cost * G.MARGIN) then return nil end
+	if not always and e.profit < math.max(G.MIN, e.cost * G.MARGIN) then return nil end
 	-- subindo ou descendo: a venda e o material (só o que se compra no leilão varia)
 	local AH = NS.Leilao
 	if AH.Change then
-		e.salePct = AH.Change(r.out)
+		e.salePct, e.saleBase = AH.Change(r.out)
 		local was, any = 0, false
 		for _, m in ipairs(e.mats) do
 			local base
@@ -1294,6 +1331,8 @@ local function GoldEntry(r, q)
 	elseif e.sale * r.n > e.cost * G.TOO_GOOD and q.s < G.TOO_GOOD_SELLERS then e.why = "good" end
 	return e
 end
+
+PR.GoldEntry = GoldEntry
 
 -- { know = {}, learn = {}, doubt = {}, priced = quantos com preço, counted = quantos com contagem }
 function PR.GoldList(line)
@@ -4401,7 +4440,15 @@ local ah = { sel = 0, off = 0 }
 local AH_ROW = 22
 local AH_TOP, AH_BOTTOM = 110, 40
 -- para quanto comprar: "step" (o passo de agora) ou "all" (até o nível escolhido)
-local function AHScope() return D().ahScope == "step" and "step" or "all" end
+-- ou "gold" (o que você escolheu fazer em Ganhar ouro; no nível máximo é o único que serve)
+local function AHScope()
+	local s = D().ahScope
+	if PR.OnlyGold() then return "gold" end
+	-- (ahPick: escolheu algo no [+]. Profissão sem nada escolhido continua na lista da rota,
+	-- a não ser que você tenha clicado em "Para lucrar" agora)
+	if D().ahPick and (ah.goldAsk or PR.PlanCount(ah.sel) > 0) then return "gold" end
+	return s == "step" and s or "all"
+end
 
 -- o que comprar só para terminar o passo de agora (o resto da rota fica de fora):
 -- mesmo formato da lista de compras da rota
@@ -4424,6 +4471,7 @@ end
 -- uma linha por item; e.uses = para quais receitas da rota (e quanto cada uma usa)
 -- scope "step" = só o passo de agora de cada profissão; senão até o nível escolhido
 function PR.ShopRows(sel, scope)
+	if scope == "gold" then return PR.PlanShop(sel) end
 	local mine = PR.Mine()
 	local by, out = {}, {}
 	for _, line in ipairs(PR.LINES) do
@@ -4460,6 +4508,9 @@ function PR.ShopRows(sel, scope)
 		-- quem usa mais primeiro
 		table.sort(e.uses, function(a, b) if a.q ~= b.q then return a.q > b.q end return a.a < b.a end)
 	end
+	return PR.ShopSort(out)
+end
+function PR.ShopSort(out)
 	-- o que falta comprar primeiro; dentro disso o do leilão antes do de comerciante
 	-- (que não se compra aqui: vai para o fim, com a sua soma no rodapé); o que você já
 	-- tem por último
@@ -4500,9 +4551,14 @@ local function UsesTip(tt, e)
 		for i = 1, math.min(8, #e.uses) do
 			local u = e.uses[i]
 			local left = "  " .. (multi and (PR.Name(u.line) .. ": ") or "") .. PR.RecipeName(u.r)
-			tt:AddDoubleLine(left, string.format(L.PROF_AH_USE_N, math.ceil(u.q - 0.001), u.a, u.b), 1, 1, 1, 0.6, 0.6, 0.6)
+			local q = math.ceil(u.q - 0.001)
+			tt:AddDoubleLine(left, u.a and string.format(L.PROF_AH_USE_N, q, u.a, u.b) or tostring(q), 1, 1, 1, 0.6, 0.6, 0.6)
 		end
 		if #e.uses > 8 then tt:AddLine(string.format(L.PROF_AH_USES_MORE, #e.uses - 8), 0.6, 0.6, 0.6) end
+	end
+	if e.short then
+		tt:AddLine(" ")
+		tt:AddLine(string.format(L.PLAN_SHORT_TT, e.short, e.buy), 1, 0.62, 0.2, true)
 	end
 	tt:AddLine(" ")
 	PR.WhereTip(tt, e.id)
@@ -4567,14 +4623,16 @@ local function AHRow(p, i)
 	r:SetScript("OnEnter", function(self)
 		if not self.e then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		UsesTip(GameTooltip, self.e)
+		if self.e.plan then PR.PlanTip(GameTooltip, self.e) else UsesTip(GameTooltip, self.e) end
 		GameTooltip:Show()
+		if self.e.plan then PR.ItemTip(self.e.r.out) end
 	end)
-	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	r:SetScript("OnLeave", PR.HideTip)
 	-- comerciante mais barato: a seta leva até ele; o resto procura no leilão
 	r:SetScript("OnClick", function(self)
 		local e = self.e
 		if not e then return end
+		if e.plan then PR.SearchAH(PR.ItemName(e.r.out)) return end
 		if e.how == "vendor" then PR.GoVendor(e.id) return end
 		-- (vira o item atual: "Próximo" continua dele em diante)
 		ah.cur, ah.shopping = e.id, true
@@ -4664,6 +4722,10 @@ function PR.PaintAHMode(p, mine)
 	end
 	local mode = PR.MineOn() and "mine" or PR.AHGold(mine)
 	local w = 8
+	local n = PR.PlanCount(ah.sel)
+	local shop = p.modes[1]
+	shop.text:SetText(n > 0 and (L.GOLD_AH_SHOP .. " (" .. n .. ")") or L.GOLD_AH_SHOP)
+	shop:SetWidth(math.floor((shop.text:GetStringWidth() or 60) + 22))
 	for _, b in ipairs(p.modes) do PR.PaintChip(b, b.gold == mode); w = w + (b:GetWidth() or 90) end
 	return w
 end
@@ -4693,7 +4755,13 @@ function PR.GoldTip(tt, e)
 	tt:AddDoubleLine(L.GOLD_C_COST, PR.MoneyShort(e.cost), 1, 0.82, 0, 1, 1, 1)
 	tt:AddDoubleLine(string.format(e.spike and L.GOLD_SALE_USUAL or L.GOLD_SALE, e.r.n), PR.MoneyShort(e.sale * e.r.n * 0.95), 1, 0.82, 0, 1, 1, 1)
 	tt:AddDoubleLine(L.GOLD_C_PROFIT, PR.MoneyShort(e.profit), 1, 0.82, 0, 0.44, 0.83, 0.42)
+	if e.units then
+		tt:AddDoubleLine(L.GOLD_C_UNITS, e.sellers and string.format(L.GOLD_UNITS_BY, e.units, e.sellers) or tostring(e.units), 1, 0.82, 0, 1, 1, 1)
+	end
 	if e.spike then tt:AddLine(string.format(L.GOLD_SPIKE_TT, Money(e.spike), Money(e.sale)), 1, 0.62, 0.2, true) end
+	if e.fewSale and D().goldSort == "few" and not e.planned then
+		tt:AddLine(string.format(e.fewProfit > 0 and L.GOLD_FEW_SPIKE or L.GOLD_FEW_SPIKE0, Money(math.floor(e.fewSale + 0.5))), 1, 0.62, 0.2, true)
+	end
 	local stTxt = PR.GoldStation(e)
 	if stTxt then
 		tt:AddLine(stTxt, 1, 0.82, 0, true)
@@ -4711,7 +4779,9 @@ function PR.GoldTip(tt, e)
 		end
 	end
 	if not e.salePct then tt:AddLine(L.GOLD_NOTREND, 0.6, 0.6, 0.6, true) end
-	tt:AddLine(e.known and L.GOLD_AH_CLICK or L.GOLD_AH_CLICK_LEARN, 0.6, 0.6, 0.6, true)
+	-- (o seu histórico de verdade: a que preço vendeu e voltou)
+	PR.AucTip(tt, PR.ItemName(e.r.out))
+	tt:AddLine(e.planned and L.MINE_CLICK or e.known and L.GOLD_AH_CLICK or L.GOLD_AH_CLICK_LEARN, 0.6, 0.6, 0.6, true)
 end
 
 function PR.GoldRow(p, i)
@@ -4735,19 +4805,31 @@ function PR.GoldRow(p, i)
 	end
 	r.head = UI.Label(r, "", "GameFontNormalSmall", C.gold)
 	r.head:SetPoint("LEFT", 4, -2)
-	r.name = Text(28, 184)
-	r.cost, r.costPct = Text(216), Text(290)
-	r.sale, r.salePct = Text(340), Text(414)
-	r.sellers = Text(560)
+	r.name = Text(28, 174)
+	r.cost, r.costPct = Text(206), Text(276)
+	r.sale, r.salePct = Text(322), Text(392)
+	r.sellers, r.units = Text(520), Text(588)
 	r.profit = UI.Label(r, "", "GameFontHighlightSmall", C.text)
-	r.profit:SetPoint("RIGHT", -8, 0)
+	r.profit:SetPoint("RIGHT", -44, 0)
+	-- [+]: vou fazer (soma os materiais na aba Compras); direito tira
+	r.add = UI.Button(r, 34, 18, "+", "flat")
+	r.add:SetPoint("RIGHT", -4, 0)
+	r.add:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	r.add:SetScript("OnClick", function(self, button)
+		local e = r.e
+		if e and e.known then PR.PlanAdd(e.r, button == "RightButton" and -1 or 1) end
+	end)
+	Tip(r.add, function(tt)
+		tt:AddLine(L.PLAN_ADD, 1, 0.82, 0)
+		tt:AddLine(L.PLAN_ADD_TT, 1, 1, 1, true)
+	end)
 	r.profit:SetJustifyH("RIGHT")
 	-- os últimos dias, uma barrinha por dia (sem leitura no dia: um tracinho apagado)
 	r.bars = {}
 	for d = 1, PR.GOLD_DAYS do
 		local t = r:CreateTexture(nil, "ARTWORK")
 		t:SetSize(5, 2)
-		t:SetPoint("BOTTOMLEFT", 464 + (d - 1) * 7, 3)
+		t:SetPoint("BOTTOMLEFT", 436 + (d - 1) * 7, 3)
 		r.bars[d] = t
 	end
 	r:SetScript("OnEnter", function(self)
@@ -4755,8 +4837,9 @@ function PR.GoldRow(p, i)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		PR.GoldTip(GameTooltip, self.e)
 		GameTooltip:Show()
+		PR.ItemTip(self.e.r.out)
 	end)
-	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	r:SetScript("OnLeave", PR.HideTip)
 	-- clique: procura no leilão (o item, ou a receita que falta); direito: a conta na janela da rota
 	r:SetScript("OnClick", function(self, button)
 		local e = self.e
@@ -4794,13 +4877,44 @@ function PR.PaintDays(r, id)
 end
 
 -- junta as profissões, na ordem escolhida: "profit" (maior lucro) | "up" (venda em
--- alta) | "mat" (material em queda)
+-- alta) | "mat" (material em queda) | "few" (menos concorrência)
 PR.GOLD_SORT = { profit = function(e) return e.score end, up = function(e) return e.salePct end,
-	mat = function(e) return e.costPct and -e.costPct end }
+	mat = function(e) return e.costPct and -e.costPct end, few = function(e) return PR.FewScore(e) end }
+-- "Menos concorrência": o lucro dividido por quantas já estão à venda (e não por quantos
+-- vendem: um com 50 atrapalha mais que cinco com 1). Não diz o que vende rápido: isso o jogo
+-- não conta. Dois cuidados:
+--   * preço bem acima do de costume: conta com o de costume (e.fewSale; sem lucro por ele,
+--     vai para o fim);
+--   * o seu histórico: o que já voltou desce, o que vendeu sobe (de 0 a 2 vezes; sem nada, 1).
+-- (FEW_PAD: com pouquíssimas à venda, uma a mais ou a menos não vira a lista)
+PR.FEW_PAD = 3
+function PR.FewScore(e)
+	e.fewSale, e.fewProfit = nil, nil
+	if not e.units then return nil end
+	local profit = e.profit
+	if e.saleBase and e.sale > e.saleBase * PR.GOLD.SPIKE then
+		e.fewSale = e.saleBase
+		profit = e.saleBase * e.r.n * 0.95 - e.cost
+		e.fewProfit = profit
+	end
+	profit = profit - (e.lcost or 0) / 10
+	if profit <= 0 then return profit end
+	local g = PR.Ledger()
+	local rec = g and type(g.ah) == "table" and type(g.ah.it) == "table" and g.ah.it[PR.ItemName(e.r.out)]
+	local sold, back = rec and rec.s or 0, rec and rec.b or 0
+	return profit / (e.units + PR.FEW_PAD) * 2 * (sold + 1) / (sold + back + 2)
+end
 function PR.GoldRows(lines)
 	local rows, info = {}, { doubt = 0, trend = false }
 	local val = PR.GOLD_SORT[D().goldSort or "profit"] or PR.GOLD_SORT.profit
 	local know, learn = {}, {}
+	-- (a nota de cada um uma vez só, e não a cada comparação da ordem)
+	local notes, raw = {}, val
+	val = function(e)
+		local v = notes[e]
+		if v == nil then v = raw(e) or false; notes[e] = v end
+		return v or nil
+	end
 	for _, line in ipairs(lines) do
 		if line ~= 0 and (ah.sel == 0 or ah.sel == line) then
 			local g = PR.GoldList(line)
@@ -4845,7 +4959,8 @@ function PR.PaintGoldAH(p, lines)
 			r.e = not head and e or nil
 			r.head:SetText(e.head or "")
 			r.icon:SetShown(not head)
-			for _, k in ipairs({ "name", "cost", "costPct", "sale", "salePct", "sellers", "profit" }) do r[k]:SetShown(not head) end
+			for _, k in ipairs({ "name", "cost", "costPct", "sale", "salePct", "sellers", "units", "profit" }) do r[k]:SetShown(not head) end
+			r.add:SetShown(not head and e.known == true)
 			for _, t in ipairs(r.bars) do t:SetShown(not head) end
 			r:SetAlpha(e.later and 0.6 or 1)
 			if not head then
@@ -4854,8 +4969,16 @@ function PR.PaintGoldAH(p, lines)
 				r.cost:SetText(PR.MoneyShort(e.cost))
 				r.costPct:SetText(PR.PctText(e.costPct, false))
 				r.sale:SetText(PR.MoneyShort(e.sale * e.r.n))
-				r.salePct:SetText(PR.PctText(e.salePct, true))
+				-- (nesta ordem, preço bem acima do costume não é boa notícia: laranja)
+				local odd = e.fewSale and D().goldSort == "few"
+				r.salePct:SetText(odd and ("|cffff9e33" .. PR.PctText(e.salePct, true):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r") or PR.PctText(e.salePct, true))
 				r.sellers:SetText(tostring(e.sellers or "?"))
+				r.units:SetText(e.units and tostring(e.units) or "|cff8a8078?|r")
+				local n = PR.GoldPlan()[e.r.s] or 0
+				r.add.text:SetText(n > 0 and ("x" .. n) or "+")
+				PR.PaintChip(r.add, n > 0)
+				-- (o nome do pergaminho já vem pedido: a dica não mostra "item 276986")
+				if e.item then PR.ItemName(e.item) end
 				r.profit:SetText("|cff6fd36a+|r" .. PR.MoneyShort(e.profit))
 				PR.PaintDays(r, e.r.out)
 			end
@@ -4865,6 +4988,7 @@ function PR.PaintGoldAH(p, lines)
 			ah.grows[i]:Hide()
 		end
 	end
+	PR.Retip(ah.grows)
 	PR.PaintAHBar(p, #rows, fit, maxOff)
 	p.empty:SetText(info.empty or L.GOLD_NONE)
 	p.empty:SetShown(#rows == 0)
@@ -4880,18 +5004,28 @@ end
 -- cabeçalho e rodapé do modo "Ganhar ouro"
 function PR.BuildGoldAH(p)
 	p.goldUI, p.sorts = {}, {}
-	for _, c in ipairs({ { 16, L.PROF_AH_C_ITEM }, { 228, L.GOLD_C_COST }, { 352, L.GOLD_AH_C_SALE },
-		{ 476, L.GOLD_AH_C_DAYS }, { 572, L.GOLD_C_SELLERS } }) do
+	for _, c in ipairs({ { 16, L.PROF_AH_C_ITEM }, { 218, L.GOLD_C_COST }, { 334, L.GOLD_AH_C_SALE },
+		{ 448, L.GOLD_AH_C_DAYS }, { 532, L.GOLD_C_SELLERS, L.GOLD_C_SELLERS_TT }, { 600, L.GOLD_C_UNITS, L.GOLD_C_UNITS_TT } }) do
 		local h = UI.Label(p, c[2], "GameFontNormalSmall", C.muted)
 		h:SetPoint("TOPLEFT", c[1], -92)
 		p.goldUI[#p.goldUI + 1] = h
+		if c[3] then
+			local z = CreateFrame("Frame", nil, p)
+			z:SetAllPoints(h)
+			z:EnableMouse(true)
+			Tip(z, function(tt)
+				tt:AddLine(c[2], 1, 0.82, 0)
+				tt:AddLine(c[3], 1, 1, 1, true)
+			end)
+			p.goldUI[#p.goldUI + 1] = z
+		end
 	end
 	local h = UI.Label(p, L.GOLD_C_PROFIT, "GameFontNormalSmall", C.muted)
-	h:SetPoint("TOPRIGHT", -20, -92)
+	h:SetPoint("TOPRIGHT", -56, -92)
 	p.goldUI[#p.goldUI + 1] = h
 	local prev
 	for i, o in ipairs({ { "profit", L.GOLD_SORT_PROFIT, L.GOLD_SORT_PROFIT_TT }, { "up", L.GOLD_SORT_UP, L.GOLD_SORT_UP_TT },
-		{ "mat", L.GOLD_SORT_MAT, L.GOLD_SORT_MAT_TT } }) do
+		{ "mat", L.GOLD_SORT_MAT, L.GOLD_SORT_MAT_TT }, { "few", L.GOLD_SORT_FEW, L.GOLD_SORT_FEW_TT } }) do
 		local b = UI.Button(p, 96, 24, o[2], "flat")
 		b:SetWidth(math.floor((b.text:GetStringWidth() or 70) + 24))
 		if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", 14, 8) end
@@ -5494,7 +5628,11 @@ do
 		if event == "UNIT_SPELLCAST_SUCCEEDED" then
 			-- (a lista só existe depois de abrir a janela da profissão: em combate não custa nada)
 			local r = PR.craftBy and Plain(unit) and unit == "player" and Plain(spell) and PR.craftBy[spell]
-			if r and NS.db then pcall(PR.LedgerCraft, r); pcall(PR.PaintAH) end
+			if r and NS.db then
+				pcall(PR.LedgerCraft, r)
+				pcall(PR.PlanDone, r)
+				pcall(PR.PaintAH)
+			end
 			return
 		end
 		if not NS.db then return end
@@ -5636,8 +5774,9 @@ function PR.LedgerRow(p, i)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		PR.LedgerTip(GameTooltip, self.e)
 		GameTooltip:Show()
+		PR.ItemTip(self.e.id)
 	end)
-	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	r:SetScript("OnLeave", PR.HideTip)
 	-- clique: procura no leilão; direito: o que está parado é para você, não para vender
 	r:SetScript("OnClick", function(self, button)
 		local e = self.e
@@ -5730,6 +5869,184 @@ function PR.BuildLedgerAH(p)
 	p.mineEmpty:Hide()
 end
 
+------------------------------------------------------------------------
+-- Vou fazer: o que você escolheu no [+] de "Ganhar ouro" vira lista de compras.
+-- Por personagem: goldPlan[feitiço da receita] = quantas vezes fazer. Fabricou uma vez,
+-- baixa uma; zerou, sai da lista.
+------------------------------------------------------------------------
+function PR.GoldPlan() return CharTable("goldPlan") end
+function PR.PlanAdd(r, n)
+	local t = PR.GoldPlan()
+	local was = t[r.s] or 0
+	local v = math.max(0, math.min(99, was + n))
+	t[r.s] = v > 0 and v or nil
+	-- (escolheu agora: a aba Compras já abre nesta lista)
+	if n > 0 and was == 0 then D().ahPick = true end
+	PR.PaintAH()
+end
+function PR.PlanDone(r)
+	local t = PR.GoldPlan()
+	if t[r.s] then t[r.s] = t[r.s] > 1 and t[r.s] - 1 or nil end
+end
+-- só serve a lista do "Vou fazer"? (todas as profissões à vista já no nível máximo)
+function PR.OnlyGold()
+	local mine, any = PR.Mine(), false
+	for _, line in ipairs(PR.LINES) do
+		if mine[line] and (ah.sel == 0 or ah.sel == line) then
+			any = true
+			if (mine[line].rank or 0) < PR.MAX then return false end
+		end
+	end
+	return any
+end
+-- as receitas escolhidas: { { r, n, line } }
+function PR.PlanPicks(sel)
+	local t, out = PR.GoldPlan(), {}
+	if not next(t) then return out end
+	local mine = PR.Mine()
+	for _, line in ipairs(PR.LINES) do
+		if mine[line] and (sel == 0 or sel == line) then
+			for _, r in ipairs(Recipes(line)) do
+				if t[r.s] then out[#out + 1] = { plan = true, r = r, n = t[r.s], line = line } end
+			end
+		end
+	end
+	return out
+end
+function PR.PlanCount(sel)
+	local n = 0
+	for _, e in ipairs(PR.PlanPicks(sel)) do n = n + e.n end
+	return n
+end
+-- materiais de uma receita. O que você mesmo faz (couro curado, barra): usa o que já tem
+-- pronto e só o resto vira material
+function PR.PlanMats(add, used, id, qty, depth)
+	local _, how, via = UnitPrice(id)
+	if how == "make" and via and depth < 3 then
+		local take = math.min(qty, math.max(0, Count(id) - (used[id] or 0)))
+		if take > 0 then
+			used[id] = (used[id] or 0) + take
+			add(id, take)
+		end
+		if qty - take > 0 then
+			for _, rg in ipairs(via.reag) do PR.PlanMats(add, used, rg[1], (qty - take) * rg[2] / via.n, depth + 1) end
+		end
+		return
+	end
+	add(id, qty)
+end
+-- a lista de compras (mesmo formato da rota) e { picks, spend, profit, unknown }
+function PR.PlanShop(sel)
+	local picks = PR.PlanPicks(sel)
+	local info = { picks = picks, spend = 0, profit = 0 }
+	local out, by, used, station = {}, {}, {}, {}
+	if #picks == 0 then return out, info end
+	local AH = NS.Leilao
+	local cache, market = priceCache, PR.useMarket
+	priceCache, PR.useMarket = {}, true
+	local ok = pcall(function()
+		for _, e in ipairs(picks) do
+			local function Add(id, q)
+				local s = by[id]
+				if not s then
+					local pr, how = UnitPrice(id)
+					s = { id = id, need = 0, have = Count(id), price = pr, how = how, lines = { e.line }, uses = {} }
+					by[id], out[#out + 1] = s, s
+				end
+				s.need = s.need + q
+				if s.lines[#s.lines] ~= e.line then s.lines[#s.lines + 1] = e.line end
+				local u = s.uses[#s.uses]
+				if u and u.r == e.r then u.q = u.q + q else s.uses[#s.uses + 1] = { line = e.line, r = e.r, q = q } end
+			end
+			for _, rg in ipairs(e.r.reag) do PR.PlanMats(Add, used, rg[1], rg[2] * e.n, 0) end
+			-- (a bancada: uma só serve para todos os da mesma ida)
+			local st = PR.STATION[e.r.focus]
+			local first = st and not station[st]
+			if first then
+				station[st] = true
+				PR.PlanMats(Add, used, st, 1, 0)
+			end
+			local q = AH and AH.Quote and AH.Quote(e.r.out)
+			if q then
+				local g = PR.GoldEntry(e.r, q, true)
+				g.known, g.planned = true, true
+				local stp = 0
+				for _, m in ipairs(g.mats) do if g.station and m.id == g.station then stp = m.p * m.q end end
+				e.g = g
+				e.profit = (g.profit + stp) * e.n - (first and stp or 0)
+				e.guess = g.why == "nomat" or g.noStation ~= nil
+				info.profit = info.profit + e.profit
+				info.guess = info.guess or e.guess
+			else
+				info.guess = true -- (sem preço de venda: a soma fica incompleta)
+			end
+		end
+		for _, s in ipairs(out) do
+			s.need = math.ceil(s.need - 0.001)
+			s.buy = math.max(0, s.need - s.have)
+			info.spend = info.spend + s.buy * s.price
+			table.sort(s.uses, function(a, b) return a.q > b.q end)
+			local q = s.how == "ah" and s.buy > 0 and AH.Quote(s.id)
+			if q and q.q and q.q < s.buy then s.short = q.q end
+		end
+	end)
+	priceCache, PR.useMarket = cache, market
+	if not ok then
+		-- (uma conta falhou: não deixa linha pela metade)
+		for _, s in ipairs(out) do s.need = math.ceil(s.need); s.buy = s.buy or math.max(0, s.need - s.have) end
+	end
+	table.sort(picks, function(a, b)
+		local pa, pb = a.profit or -1e12, b.profit or -1e12
+		if pa ~= pb then return pa > pb end
+		return a.r.s < b.r.s
+	end)
+	return PR.ShopSort(out), info
+end
+function PR.PlanTip(tt, e)
+	if e.g then PR.GoldTip(tt, e.g) return end
+	tt:AddLine(PR.RecipeName(e.r), 1, 0.82, 0)
+	tt:AddLine(L.PLAN_NOPRICE_TT, 1, 1, 1, true)
+end
+-- linha "Vou fazer" na aba Compras: nome, lucro de cada, [-] 2 [+] e o lucro do total
+function PR.PlanRow(r, e)
+	if not r.minus then
+		r.head = UI.Label(r, "", "GameFontNormalSmall", C.gold)
+		r.head:SetPoint("LEFT", 4, -2)
+		local function Step(x, text, n)
+			local b = UI.Button(r, 20, 18, text, "flat")
+			b:SetPoint("LEFT", x, 0)
+			b:SetScript("OnClick", function() if r.e and r.e.plan then PR.PlanAdd(r.e.r, n) end end)
+			return b
+		end
+		r.minus, r.plus = Step(408, "-", -1), Step(462, "+", 1)
+		r.count = UI.Label(r, "", "GameFontHighlightSmall", C.text)
+		r.count:SetPoint("CENTER", r, "LEFT", 445, 0)
+		r.clear = UI.Button(r, 70, 18, L.PLAN_CLEAR, "flat")
+		r.clear:SetWidth(math.floor((r.clear.text:GetStringWidth() or 50) + 20))
+		r.clear:SetPoint("RIGHT", -4, 0)
+		r.clear:SetScript("OnClick", function()
+			for _, x in ipairs(PR.PlanPicks(ah.sel)) do PR.GoldPlan()[x.r.s] = nil end
+			ah.off = 0
+			PR.PaintAH()
+		end)
+	end
+	local plan, head = e.plan == true, e.head ~= nil
+	r.head:SetText(e.head or "")
+	r.clear:SetShown(e.clear == true)
+	r.minus:SetShown(plan); r.plus:SetShown(plan); r.count:SetShown(plan)
+	r.icon:SetShown(not head)
+	for _, k in ipairs({ "need", "have", "buy", "unit" }) do r[k]:SetShown(not plan and not head) end
+	for _, k in ipairs({ "name", "uses", "total" }) do r[k]:SetShown(not head) end
+	if not plan then return end
+	r.icon:SetTexture(PR.RecipeIcon(e.r))
+	r.name:SetText(PR.RecipeName(e.r) .. (e.r.n > 1 and (" x" .. e.r.n) or ""))
+	r.uses:SetText(e.profit and string.format(L.PLAN_EACH, PR.Signed(e.profit / e.n, e.guess)) or L.PLAN_NOPRICE)
+	r.count:SetText(tostring(e.n))
+	r.total:SetText(e.profit and PR.Signed(e.profit, e.guess) or "|cff8a8078?|r")
+	r:SetAlpha(1)
+	r.cur:Hide()
+end
+
 function PR.PaintAH()
 	local p = ah.panel
 	if not (p and p:IsVisible()) then return end
@@ -5768,7 +6085,7 @@ function PR.PaintAH()
 		if on then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
 		local c = on and C.gold or C.text
 		b.text:SetTextColor(c[1], c[2], c[3])
-		b:SetScript("OnClick", function() ah.sel = line; ah.off = 0; PR.PaintAH() end)
+		b:SetScript("OnClick", function() ah.sel = line; ah.off = 0; ah.goldAsk = nil; PR.PaintAH() end)
 		b:Show()
 		x = x + w + 6
 	end
@@ -5780,6 +6097,7 @@ function PR.PaintAH()
 	for _, w in ipairs(p.mineUI) do w:SetShown(my) end
 	if my then
 		p.title:SetText(L.MINE_BTN)
+		p.pick:Hide()
 		for _, r in ipairs(ah.rows) do r.e = nil; r:Hide() end
 		for _, r in ipairs(ah.grows) do r.e = nil; r:Hide() end
 		PR.PaintLedgerAH(p)
@@ -5787,6 +6105,7 @@ function PR.PaintAH()
 		return
 	end
 	p.mineEmpty:Hide()
+	p.pick:Hide()
 	for _, r in ipairs(ah.mrows) do r.e = nil; r:Hide() end
 	p.title:SetText(gold and L.GOLD_BTN or L.PROF_AH_TITLE)
 	if gold then
@@ -5798,29 +6117,42 @@ function PR.PaintAH()
 	for _, r in ipairs(ah.grows) do r.e = nil; r:Hide() end
 	-- linhas
 	local scope = AHScope()
-	local rows = PR.ShopRows(ah.sel, scope)
+	local rows, plan = PR.ShopRows(ah.sel, scope)
 	ah.list = rows
+	-- "Vou fazer": as escolhas em cima, os materiais embaixo
+	local view = rows
+	if plan and #plan.picks > 0 then
+		view = { { head = L.PLAN_HEAD, clear = true } }
+		for _, e in ipairs(plan.picks) do view[#view + 1] = e end
+		view[#view + 1] = { head = L.PLAN_MATS }
+		for _, e in ipairs(rows) do view[#view + 1] = e end
+	end
+	ah.lead = #view - #rows
 	-- o que se compra aqui (leilão) e o que é de comerciante, separados
 	local total, venTotal = 0, 0
 	for _, e in ipairs(rows) do
 		if e.how == "vendor" then venTotal = venTotal + e.buy * e.price else total = total + e.buy * e.price end
 	end
 	local fit = AHFit(p)
-	local maxOff = math.max(0, #rows - fit)
+	local maxOff = math.max(0, #view - fit)
 	ah.off = math.max(0, math.min(ah.off, maxOff))
 	local right = maxOff > 0 and -24 or -12
 	for i = 1, math.max(fit, #ah.rows) do
-		local e = i <= fit and rows[i + ah.off]
+		local e = i <= fit and view[i + ah.off]
 		if e then
 			local r = AHRow(p, i)
-			r.e = e
+			r.e = not e.head and e or nil
 			r:ClearAllPoints()
 			r:SetPoint("TOPLEFT", 12, -(AH_TOP + (i - 1) * AH_ROW))
 			r:SetPoint("RIGHT", p, "RIGHT", right, 0)
+			PR.PlanRow(r, e)
+			if e.head then r:SetAlpha(1); r.cur:Hide() end
+			if not e.head and not e.plan then
 			r.icon:SetTexture(PR.ItemIcon(e.id))
 			local name = PR.ItemName(e.id)
 			r.name:SetText(e.recipe and (name .. "  |cff9a8f7a(" .. L.PROF_AH_RECIPE .. ")|r") or name)
-			r.uses:SetText(PR.UsesText(e))
+			-- (não há tanto à venda: avisa no lugar da receita, que continua na dica)
+			r.uses:SetText(e.short and ("|cffff9e33" .. string.format(L.PLAN_SHORT, e.short) .. "|r") or PR.UsesText(e))
 			r.need:SetText(tostring(e.need))
 			r.have:SetText(tostring(e.have))
 			local done = e.buy <= 0
@@ -5833,25 +6165,32 @@ function PR.PaintAH()
 			r:SetAlpha(done and 0.55 or 1)
 			-- o item que você está comprando agora (Procurar o próximo / clique)
 			r.cur:SetShown(ah.cur == e.id)
+			end
 			r:Show()
 		elseif ah.rows[i] then
 			ah.rows[i].e = nil
 			ah.rows[i]:Hide()
 		end
 	end
-	PR.PaintAHBar(p, #rows, fit, maxOff)
-	p.empty:SetText(L.PROF_AH_EMPTY)
-	p.empty:SetShown(#rows == 0)
-	p.total:SetText(venTotal >= 1 and string.format(L.PROF_AH_TOTAL_SPLIT, Money(total), Money(venTotal))
+	PR.Retip(ah.rows)
+	PR.PaintAHBar(p, #view, fit, maxOff)
+	p.empty:SetText(plan and L.PLAN_EMPTY or L.PROF_AH_EMPTY)
+	p.empty:SetShown(#view == 0)
+	p.pick:SetShown(plan ~= nil and #view == 0)
+	p.total:SetText(plan and (#view > 0 and string.format(L.PLAN_SUM, PR.MoneyShort(plan.spend), PR.Signed(plan.profit, plan.guess)) or "")
+		or venTotal >= 1 and string.format(L.PROF_AH_TOTAL_SPLIT, Money(total), Money(venTotal))
 		or string.format(L.PROF_AH_TOTAL, Money(total)))
 	local AH = NS.Leilao
 	local last = AH and AH.LastScan and AH.LastScan()
 	local sub = last and string.format(L.PROF_PRICES_AH, AH.Ago and AH.Ago(last) or "?") or L.PROF_PRICES_NONE
-	if maxOff > 0 then sub = sub .. "  ·  " .. string.format(L.PROF_AH_MORE, ah.off + 1, math.min(#rows, ah.off + fit), #rows) end
+	if maxOff > 0 then sub = sub .. "  ·  " .. string.format(L.PROF_AH_MORE, ah.off + 1, math.min(#view, ah.off + fit), #view) end
 	p.sub:SetText(sub)
 	-- rodapé: escolha marcada; "Procurar o próximo" só com algo para procurar no leilão
+	local only = PR.OnlyGold()
+	p.next:SetShown(#view > 0 or not plan)
 	for _, b in ipairs(p.scope) do
 		local on = b.key == scope
+		b:SetShown(not only)
 		UI.Paint(b.edge, on and C.gold or C.line)
 		if on then b.fill:SetVertexColor(C.gold[1] * 0.2, C.gold[2] * 0.2, C.gold[3] * 0.2, 1) else UI.Paint(b.fill, C.panel) end
 		local c = on and C.gold or C.text
@@ -5898,7 +6237,8 @@ function PR.AHNext()
 	for i, e in ipairs(rows) do
 		if e.id == pick.id then
 			local fit = ah.panel and AHFit(ah.panel) or 14
-			if i <= ah.off or i > ah.off + fit then ah.off = math.max(0, i - 1) end
+			local at = i + (ah.lead or 0) -- (as linhas de "Vou fazer" vêm antes)
+			if at <= ah.off or at > ah.off + fit then ah.off = math.max(0, at - 1) end
 			break
 		end
 	end
@@ -6066,6 +6406,18 @@ local function BuildAH(holder)
 	p.empty:SetPoint("TOP", 0, -150)
 	p.empty:SetWidth(560)
 	p.empty:SetJustifyH("CENTER")
+	-- nada escolhido ainda: leva à lista onde se escolhe
+	p.pick = UI.Button(p, 190, 26, L.PLAN_PICK, "primary")
+	p.pick:SetWidth(math.floor((p.pick.text:GetStringWidth() or 150) + 40))
+	p.pick:SetPoint("TOP", p.empty, "BOTTOM", 0, -16)
+	p.pick:SetScript("OnClick", function()
+		D().ahMine = nil
+		if ah.sel == 0 then D().ahGold = true else PR.SetGold(ah.sel, true) end
+		ah.off = 0
+		PR.Refresh()
+		PR.PaintAH()
+	end)
+	p.pick:Hide()
 	p.total = UI.Label(p, "", "GameFontNormal", C.gold)
 	p.total:SetPoint("BOTTOMRIGHT", -20, 12)
 	p.total:SetJustifyH("RIGHT")
@@ -6080,13 +6432,16 @@ local function BuildAH(holder)
 	end)
 	p.scope = {}
 	local prev = p.next
-	for i, o in ipairs({ { "step", L.PROF_AH_SCOPE_STEP, L.PROF_AH_SCOPE_STEP_TT }, { "all", L.PROF_AH_SCOPE_ALL, L.PROF_AH_SCOPE_ALL_TT } }) do
+	for i, o in ipairs({ { "step", L.PROF_AH_SCOPE_STEP, L.PROF_AH_SCOPE_STEP_TT }, { "all", L.PROF_AH_SCOPE_ALL, L.PROF_AH_SCOPE_ALL_TT },
+		{ "gold", L.PLAN_SCOPE, L.PLAN_SCOPE_TT } }) do
 		local b = UI.Button(p, 96, 24, o[2], "flat")
 		b:SetWidth(math.floor((b.text:GetStringWidth() or 70) + 24))
 		b:SetPoint("LEFT", prev, "RIGHT", i == 1 and 12 or 4, 0)
 		b.key = o[1]
 		b:SetScript("OnClick", function()
-			D().ahScope = o[1]
+			ah.goldAsk = o[1] == "gold"
+			D().ahPick = ah.goldAsk or nil
+			if not ah.goldAsk then D().ahScope = o[1] end
 			ah.off = 0
 			PR.PaintAH()
 		end)

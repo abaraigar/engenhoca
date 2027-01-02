@@ -42,6 +42,46 @@ local MAX_POINTS = 400
 
 local function L(key) return NS.L["TR_" .. key] end
 
+-- Conta pesada aos poucos: o plano da viagem levava até 90 ms de uma vez (uma travadinha
+-- a cada 12 s andando com a seta de missão). Dentro de T.Later as funções pesadas chamam
+-- Breath() e, passados T.SLICE ms, o resto fica para o próximo quadro. Fora dele Breath()
+-- não faz nada. (Nenhum pcall pode ficar entre o T.Later e um Breath: o Lua não deixa.)
+local Breath
+do
+	local jobs, cur, f = {}, nil, nil
+	T.SLICE = 2
+	local clock = rawget(_G, "debugprofilestop") or function() return 0 end
+	Breath = function()
+		if cur and clock() >= cur.stop then coroutine.yield() end
+	end
+	local function Run()
+		local key, j = next(jobs)
+		if not key then f:Hide() return end
+		j.stop = clock() + T.SLICE
+		cur = j
+		local ok, a, b = coroutine.resume(j.co)
+		cur = nil
+		if coroutine.status(j.co) == "dead" then
+			-- (pediram outro com o mesmo nome no meio: este já não vale)
+			if jobs[key] == j then jobs[key] = nil end
+			j.done(ok, a, b)
+		end
+	end
+	T._RunLater = Run
+	-- roda fn(...) aos poucos e chama done(deu certo, resultado 1, resultado 2)
+	function T.Later(key, done, fn, ...)
+		local a, b = ...
+		jobs[key] = { co = coroutine.create(function() return fn(a, b) end), done = done }
+		if not f then
+			f = CreateFrame("Frame")
+			f:SetScript("OnUpdate", Run)
+		end
+		f:Show()
+	end
+	function T.Busy(key) return jobs[key] ~= nil end
+	function T.Cancel(key) jobs[key] = nil end
+end
+
 ------------------------------------------------------------------------
 -- Mapa e mundo
 ------------------------------------------------------------------------
@@ -289,12 +329,13 @@ local function SaveBoat(a, b, secs)
 		local same = e.ac == a.c and e.bc == b.c and Dist(e.ax, e.ay, a.x, a.y) < 120 and Dist(e.bx, e.by, b.x, b.y) < 120
 		local back = e.ac == b.c and e.bc == a.c and Dist(e.ax, e.ay, b.x, b.y) < 120 and Dist(e.bx, e.by, a.x, a.y) < 120
 		if same or back then
+			e.ok = true
 			e.secs = math.floor((e.secs * e.n + secs) / (e.n + 1) + 0.5)
 			e.n = math.min(e.n + 1, 10)
 			return
 		end
 	end
-	d.boats[#d.boats + 1] = { ac = a.c, ax = a.x, ay = a.y, bc = b.c, bx = b.x, by = b.y, secs = math.floor(secs + 0.5), n = 1 }
+	d.boats[#d.boats + 1] = { ac = a.c, ax = a.x, ay = a.y, bc = b.c, bx = b.x, by = b.y, secs = math.floor(secs + 0.5), n = 1, ok = true }
 	NS.Print(string.format(L("BOAT_LEARNED"), PlaceName(a.c, a.x, a.y), PlaceName(b.c, b.x, b.y)))
 end
 
@@ -389,6 +430,7 @@ T._OnPath, T._AheadPoint = OnPath, AheadPoint
 
 -- grava o trecho a pe que voce acabou de andar
 local function SavePath(c, crumbs, label)
+	T.ptFor = nil
 	local d = DB()
 	if not d or #crumbs < 6 then return end
 	local pts = Simplify(crumbs, 5)
@@ -414,6 +456,7 @@ local function SavePath(c, crumbs, label)
 end
 
 function T:ForgetPaths()
+	T.ptFor = nil
 	local d = DB()
 	if not d then return 0 end
 	local n = #d.paths
@@ -446,10 +489,18 @@ end
 
 -- caminhos gravados que passam perto do alvo (no fim ou no meio);
 -- ti = o ponto do caminho mais perto do alvo
-local function PathsTo(c, x, y)
-	local out = {}
+local function PathsTo(c, x, y, keep)
 	local d = DB()
-	for _, p in ipairs(d and d.paths or {}) do
+	-- (mestres de voo e portos não mudam de lugar: guarda até gravar outro caminho)
+	local all = d and d.paths
+	local key = keep and (c .. ":" .. x .. ":" .. y)
+	if key then
+		if T.ptFor ~= all or T.ptN ~= #all then T.ptFor, T.ptN, T.pt = all, #all, {} end
+		if T.pt[key] then return T.pt[key] end
+	end
+	local out = {}
+	for n, p in ipairs(all or {}) do
+		if n % 8 == 0 then Breath() end
 		local pts = p.p
 		if p.c == c and #pts >= 4 then
 			local ti, td = nil, PATH_END
@@ -460,6 +511,7 @@ local function PathsTo(c, x, y)
 			if ti then out[#out + 1] = { p = pts, ti = ti } end
 		end
 	end
+	if key and T.ptFor == all and T.ptN == #all then T.pt[key] = out end
 	return out
 end
 
@@ -667,6 +719,21 @@ local function SameCrossing(e, k)
 	local function Near(c1, x1, y1, c2, x2, y2) return c1 == c2 and Dist(x1, y1, x2, y2) < 120 end
 	return (Near(e.ac, e.ax, e.ay, k.ac, k.ax, k.ay) and Near(e.bc, e.bx, e.by, k.bc, k.bx, k.by))
 		or (Near(e.ac, e.ax, e.ay, k.bc, k.bx, k.by) and Near(e.bc, e.bx, e.by, k.ac, k.ax, k.ay))
+end
+-- os barcos aprendidos que valem. Até a v1.0.73, andar no convés partia a viagem em pedaços
+-- no meio do mar e cada pedaço virava um "barco": dos antigos (sem ok) só vale o que
+-- repete uma travessia conhecida, de porto a porto
+function T._Boats()
+	local d = DB()
+	local out = {}
+	for _, e in ipairs(d and d.boats or {}) do
+		local ok = e.ok
+		if not ok then
+			for _, k in ipairs(KnownCrossings()) do if SameCrossing(e, k) then ok = true break end end
+		end
+		if ok then out[#out + 1] = e end
+	end
+	return out
 end
 
 ------------------------------------------------------------------------
@@ -878,12 +945,12 @@ local function Plan(from, to, pen)
 			nodes[#nodes + 1] = { kind = "taxi", c = n.c, x = n.x, y = n.y, name = n.name, id = id }
 		end
 	end
-	local d = DB()
-	local crossings = {}
-	for _, e in ipairs(d and d.boats or {}) do crossings[#crossings + 1] = e end
+	local crossings = T._Boats()
+	local learned = #crossings
 	for _, k in ipairs(KnownCrossings()) do
 		local dup = false
-		for _, e in ipairs(d and d.boats or {}) do
+		for i = 1, learned do
+			local e = crossings[i]
 			if SameCrossing(e, k) then dup = true break end
 		end
 		if not dup then crossings[#crossings + 1] = k end
@@ -906,7 +973,7 @@ local function Plan(from, to, pen)
 		nodes[#nodes + 1] = A
 		nodes[#nodes + 1] = B
 	end
-	for i = 2, #nodes do nodes[i].paths = PathsTo(nodes[i].c, nodes[i].x, nodes[i].y) end
+	for i = 2, #nodes do nodes[i].paths = PathsTo(nodes[i].c, nodes[i].x, nodes[i].y, nodes[i].kind == "taxi" or nodes[i].kind == "dock") end
 
 	-- Dijkstra (poucos nos: dezenas)
 	local dist, prev, done = { [1] = 0 }, {}, {}
@@ -920,6 +987,7 @@ local function Plan(from, to, pen)
 		local a = nodes[u]
 		for v = 2, #nodes do
 			if v ~= u and not done[v] then
+				Breath()
 				local b = nodes[v]
 				local cost, how, mode, real
 				if a.c == b.c then
@@ -1028,6 +1096,7 @@ local function RoadGraph(c)
 		local layer = z.city and map or 0
 		local id, n = {}, z.n or {}
 		for i = 1, #n - 1, 2 do
+			if i % 16 == 1 then Breath() end
 			local cc, wx, wy = WorldOf(map, n[i] / 100, n[i + 1] / 100)
 			if cc == c then id[(i + 1) / 2] = AddNode(wx, wy, layer, map) end
 		end
@@ -1051,6 +1120,7 @@ local function RoadGraph(c)
 	local rd = NS.RoadData or {}
 	local byPair = {}
 	for src, list in pairs(NS.MapData or {}) do
+		Breath()
 		if type(src) == "number" and not (rd[src] and rd[src].city) then
 			for _, it in ipairs(list) do
 				local dst = it[1] == "exit" and it[12]
@@ -1074,6 +1144,7 @@ local function RoadGraph(c)
 		return best
 	end
 	for _, list in pairs(byPair) do
+		Breath()
 		for _, e1 in ipairs(list) do
 			if e1.src < e1.dst then
 				local rev = byPair[e1.dst .. ">" .. e1.src]
@@ -1100,6 +1171,7 @@ local function RoadGraph(c)
 	end
 	-- portão da cidade -> o ponto de estrada de fora mais perto (até 150 jardas)
 	for _, k in ipairs(gates) do
+		Breath()
 		local best, bd
 		for j = 1, #g.x do
 			if g.layer[j] == 0 then
@@ -1117,6 +1189,7 @@ local function RoadGraph(c)
 		local n = 0
 		for s0 = 1, #g.x do
 			if not g.comp[s0] then
+				Breath()
 				n = n + 1
 				local stack = { s0 }
 				g.comp[s0] = n
@@ -1132,7 +1205,8 @@ local function RoadGraph(c)
 			end
 		end
 	end
-	roadGraph[c] = g
+	-- (outro cálculo pode ter terminado o mesmo desenho enquanto este esperava)
+	if roadGraph[c] == nil then roadGraph[c] = g else g = roadGraph[c] end
 	return g or nil
 end
 
@@ -1164,6 +1238,7 @@ local function ProjectAll(g, x, y, reach, layer)
 	local out = {}
 	layer = layer or 0
 	for a = 1, #g.x do
+		if a % 128 == 0 then Breath() end
 		local ax, ay = g.x[a], g.y[a]
 		for _, ed in ipairs(g.adj[a]) do
 			local b = ed[1]
@@ -1186,8 +1261,10 @@ local function ProjectAll(g, x, y, reach, layer)
 end
 
 -- menor caminho na estrada (Dijkstra com fila de prioridade)
-local function Dijkstra(g, seeds)
+-- t1, t2: para quando os dois já têm a menor distância (sem eles, mede tudo)
+local function Dijkstra(g, seeds, t1, t2)
 	local dist, prev, heap = {}, {}, {}
+	local count, left = 0, t1 and (t1 == t2 and 1 or 2) or -1
 	local function push(n, d)
 		heap[#heap + 1] = { n, d }
 		local i = #heap
@@ -1224,7 +1301,13 @@ local function Dijkstra(g, seeds)
 	while #heap > 0 do
 		local it = pop()
 		local u, d = it[1], it[2]
+		count = count + 1
+		if count % 64 == 0 then Breath() end
 		if d <= dist[u] then
+			if u == t1 or u == t2 then
+				left = left - 1
+				if left == 0 then break end
+			end
 			for _, ed in ipairs(g.adj[u]) do
 				local v, nd = ed[1], d + ed[2]
 				if not dist[v] or nd < dist[v] then
@@ -1328,7 +1411,7 @@ local function RoadPath(c, ax, ay, bx, by, facing, anyLength)
 			-- sai pela ponta a1 ou pela a2 do trecho onde você está: cada uma dá um
 			-- caminho; se os dois são quase iguais, fica o que está à sua frente
 			local function Via(s0)
-				local dist, prev = Dijkstra(g, { { s0, Dist(qax, qay, g.x[s0], g.y[s0]) } })
+				local dist, prev = Dijkstra(g, { { s0, Dist(qax, qay, g.x[s0], g.y[s0]) } }, b1, b2)
 				local e1 = dist[b1] and dist[b1] + Dist(g.x[b1], g.y[b1], qbx, qby)
 				local e2 = dist[b2] and dist[b2] + Dist(g.x[b2], g.y[b2], qbx, qby)
 				if e1 and (not e2 or e1 <= e2) then return e1, b1, prev end
@@ -1409,22 +1492,34 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 	local projCache, reachCache, cacheN = {}, {}, 0
 	-- (o seu ponto de partida muda a cada replanejamento: guardar um por um enchia a
 	-- memória sem parar com a seta de missão ligada; dele fica só o último)
+	local layers = {} -- camada dos pontos fixos (mestres de voo, portos): não muda
 	local startK, startP, startR
-	function T._ResetWalls() projCache, reachCache, cacheN = {}, {}, 0; startK, startP, startR = nil, nil, nil end
+	function T._ResetWalls() projCache, reachCache, cacheN, layers = {}, {}, 0, {}; startK, startP, startR = nil, nil, nil end
 	local function NodeKey(n)
+		if n._key then return n._key end
+		local at = tostring(n.c) .. ":" .. math.floor(n.x) .. "," .. math.floor(n.y)
 		if n._layer == nil then
-			local hint = (n.kind == "start" and PlayerHint(n.c, n.x, n.y)) or (n.kind == "dest" and DestHint(n.c, n.x, n.y)) or nil
-			n._layer = LayerAt(n.c, n.x, n.y, hint)
+			local fixed = n.kind == "taxi" or n.kind == "dock"
+			n._layer = fixed and layers[at] or nil
+			if not n._layer then
+				local hint = (n.kind == "start" and PlayerHint(n.c, n.x, n.y)) or (n.kind == "dest" and DestHint(n.c, n.x, n.y)) or nil
+				n._layer = LayerAt(n.c, n.x, n.y, hint)
+				if fixed then layers[at] = n._layer end
+			end
 		end
-		return tostring(n.c) .. ":" .. math.floor(n.x) .. "," .. math.floor(n.y) .. ":" .. tostring(n._layer)
+		n._key = at .. ":" .. tostring(n._layer)
+		return n._key
 	end
 	-- o trecho de estrada mais perto em cada pedaço de estrada
 	local function Proj(g, n)
 		local k = NodeKey(n)
 		if n.kind == "start" then
 			if startK ~= k then startK, startP, startR = k, nil, nil end
-			if startP == nil then startP = ProjectAll(g, n.x, n.y, ROAD_REACH, n._layer) end
-			return startP
+			if startP then return startP end
+			-- (a conta pode parar no meio e outro plano trocar o ponto de partida)
+			local p = ProjectAll(g, n.x, n.y, ROAD_REACH, n._layer)
+			if startK == k then startP = p end
+			return p
 		end
 		local p = projCache[k]
 		if p == nil then
@@ -1449,7 +1544,7 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 					{ pa.b, Dist(pa.qx, pa.qy, g.x[pa.b], g.y[pa.b]) } })
 				r[comp] = { pa = pa, dist = dist }
 			end
-			if isStart then startR = r else reachCache[k], cacheN = r, cacheN + 1 end
+			if isStart then if startK == k then startR = r end else reachCache[k], cacheN = r, cacheN + 1 end
 		end
 		return r
 	end
@@ -1497,10 +1592,7 @@ do -- (dentro de do: o arquivo já está no limite de 200 locais)
 		local pen = {}
 		pen.wall = function(a, b)
 			local k = NodeKey(a) .. ">" .. NodeKey(b)
-			if memo[k] == nil then
-				local ok, r = pcall(RoadWall, a, b)
-				memo[k] = ok and r or false
-			end
+			if memo[k] == nil then memo[k] = RoadWall(a, b) or false end
 			return memo[k] or nil
 		end
 		local legs, total = planRaw(from, to, pen)
@@ -1609,6 +1701,7 @@ end
 
 local function Stop()
 	route = nil
+	T.Cancel("route")
 	HideDashes()
 	if arrow then arrow:Hide() end
 end
@@ -1667,11 +1760,18 @@ local function Replan(force, silent)
 	route.nextReplan = now + 5
 	local pc, px, py = PlayerWorld()
 	if not pc then return end
-	local legs, total = Plan({ c = pc, x = px, y = py }, route.dest)
-	if not legs or #legs == 0 then return end
-	route.legs, route.i = legs, 1
-	if force then PrintPlan(total) end
-	StartLeg(px, py, silent)
+	local r = route
+	-- (já calculando para este destino: deixa terminar, senão recomeça a cada passo)
+	if r.calc and T.Busy("route") then return end
+	r.calc = true
+	T.Later("route", function(ok, legs, total)
+		r.calc = nil
+		-- (parou ou escolheu outro destino enquanto calculava)
+		if route ~= r or not ok or not legs or #legs == 0 then return end
+		route.legs, route.i = legs, 1
+		if force then PrintPlan(total) end
+		StartLeg(px, py, silent)
+	end, Plan, { c = pc, x = px, y = py }, route.dest)
 end
 
 local function Arrived()
@@ -1853,9 +1953,23 @@ function T.QuestGuide(pc, px, py, gc, gx, gy, label)
 		fresh = true
 	end
 	if not fresh then
-		local okP, legs = pcall(Plan, { c = pc, x = px, y = py }, { c = gc, x = gx, y = gy, label = label })
-		qg = { gc = gc, gx = gx, gy = gy, pc = pc, at = now, seen = now, legs = okP and legs or nil, i = 1,
-			px0 = px, py0 = py }
+		-- calcula aos poucos; enquanto isso segue o plano de antes (se ainda é para o mesmo lugar)
+		local j = qg.job
+		if not (j and T.Busy("quest") and j.gc == gc and j.pc == pc and Dist(j.gx, j.gy, gx, gy) < 150
+			and Dist(j.px, j.py, px, py) < 200) then
+			j = { gc = gc, gx = gx, gy = gy, pc = pc, px = px, py = py }
+			qg.job = j
+			T.Later("quest", function(ok, legs)
+				if qg.job ~= j then return end
+				local t = GetTime and GetTime() or 0
+				qg = { gc = gc, gx = gx, gy = gy, pc = pc, at = t, seen = qg.seen, legs = ok and legs or nil, i = 1,
+					px0 = px, py0 = py, lx = qg.lx, ly = qg.ly }
+			end, Plan, { c = pc, x = px, y = py }, { c = gc, x = gx, y = gy, label = label })
+		end
+		if not (qg.legs and same) then
+			qg.lx, qg.ly = px, py
+			return { flying = true, text = L("ARROW_CALC") }
+		end
 	end
 	qg.lx, qg.ly = px, py
 	local legs = qg.legs
@@ -2391,8 +2505,6 @@ end
 ------------------------------------------------------------------------
 -- Relogio: guia, linha e o detector de barco/zepelim (sempre ligado, leve)
 ------------------------------------------------------------------------
-local last
-local still = 0
 local tick = 0
 
 local function Speed()
@@ -2407,36 +2519,57 @@ local function InInstance()
 	return ok and v and true or false
 end
 
+-- O barco anda mais depressa que as suas pernas: é isso que separa "andando no convés" de
+-- "andando no chão". A viagem só começa depois de você estar no chão (porto) e só acaba com
+-- 3 s no chão de novo; a tela de carregamento no meio do mar não parte a viagem em duas.
+local wr = { land = 0 }
+T._wr = wr
+local LAND = 3
 local function WatchRide(pc, px, py, now)
-	local taxi, inst = OnTaxi(), InInstance()
-	local speed = Speed()
-	if taxi or inst or not pc then
-		ride, still, last = nil, 0, nil
+	if OnTaxi() or InInstance() or pendingTele then
+		ride = nil
+		wr.last, wr.land, wr.ground, wr.from = nil, 0, false, nil
 		return
 	end
+	if ride and now - ride.t > 900 then ride = nil end
+	if not pc then -- (carregando)
+		wr.last, wr.land, wr.from = nil, 0, nil
+		if not ride then wr.ground = false end
+		return
+	end
+	local speed = Speed()
 	local cur = { c = pc, x = px, y = py, t = now }
-	if last and speed == 0 then
-		if cur.c == last.c then
-			local moved = Dist(cur.x, cur.y, last.x, last.y)
-			local dt = math.max(0.05, now - last.t)
-			if moved / dt > 60 then
-				ride, still = nil, 0 -- teleporte, nao transporte
-			elseif moved > 2 then
-				ride = ride or { c = last.c, x = last.x, y = last.y, t = last.t }
-				still = 0
-			elseif ride then
-				still = still + 1
+	local last = wr.last
+	wr.last = cur
+	if not (last and speed and last.c == pc) then
+		wr.land, wr.from = 0, nil
+		if not ride then wr.ground = false end
+		return
+	end
+	local dt = math.max(0.05, now - last.t)
+	local v = Dist(px, py, last.x, last.y) / dt
+	if v > 60 then -- teleporte, não transporte
+		ride = nil
+		wr.land, wr.ground, wr.from = 0, false, nil
+	elseif v > (speed > 0 and speed * 1.3 + 4 or 2) then
+		if wr.ground and not ride then ride = { c = last.c, x = last.x, y = last.y, t = last.t, off = 0 } end
+		-- (parar de repente parece transporte por um instante: só vale com 5 s levado)
+		if ride then ride.off = ride.off + dt end
+		wr.land, wr.ground, wr.from = 0, false, nil
+	else
+		wr.from = wr.from or last
+		wr.land = wr.land + dt
+		if wr.land >= LAND then
+			if ride then
+				local e = wr.from
+				if ride.off >= 5 and (e.c ~= ride.c or Dist(e.x, e.y, ride.x, ride.y) > 300) then SaveBoat(ride, e, e.t - ride.t) end
+				ride = nil
 			end
+			wr.ground = true
 		end
-		-- trocou de continente: se estava num transporte, ele continua
 	end
-	if ride and ((speed and speed > 0) or still >= 12) then
-		local far = cur.c ~= ride.c or Dist(cur.x, cur.y, ride.x, ride.y) > 300
-		if far and now - ride.t < 900 then SaveBoat(ride, cur, now - ride.t) end
-		ride, still = nil, 0
-	end
-	last = cur
 end
+T._WatchRide = WatchRide
 
 frame:SetScript("OnUpdate", function(_, elapsed)
 	tick = tick + elapsed

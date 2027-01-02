@@ -247,10 +247,19 @@ local function SellersOf(rows)
 	return math.min(99, all and no or np)
 end
 AH.SellersOf = SellersOf
+-- quantas unidades à venda (o total que o jogo diz, ou a soma do que veio)
+local function UnitsOf(rows, total)
+	local sum = 0
+	for _, r in ipairs(type(rows) == "table" and rows or {}) do sum = sum + (r[2] or 1) end
+	total = type(total) == "number" and not IsSecret(total) and total or 0
+	sum = math.max(sum, total)
+	return sum > 0 and sum or nil
+end
+AH.UnitsOf = UnitsOf
 
 -- guarda um preço visto: p = o menor anúncio, m = o de mercado (quando a
 -- leitura viu os anúncios; a rápida só vê o menor e mantém o m de até 1 dia)
-local function SeePrice(itemID, unit, store, market, sellers)
+local function SeePrice(itemID, unit, store, market, sellers, units)
 	if type(itemID) ~= "number" or type(unit) ~= "number" or IsSecret(unit) or unit <= 0 then return end
 	local s = store or Prices()
 	local old = s[itemID]
@@ -265,7 +274,10 @@ local function SeePrice(itemID, unit, store, market, sellers)
 	-- quantos vendem: a leitura rápida não conta; vale a contagem de até 2 dias
 	local n, nt = sellers, Now()
 	if not n and type(old) == "table" and old.s and (Now() - (old.st or 0)) < 2 * 86400 then n, nt = old.s, old.st end
-	s[itemID] = { p = p, m = m, mt = m and mt or nil, t = Now(), s = n, st = n and nt or nil }
+	-- (quantas à venda: toda leitura conta, até a rápida; sem ela, a de até 2 dias)
+	local q, qt = units, Now()
+	if not q and type(old) == "table" and old.q and (Now() - (old.qt or 0)) < 2 * 86400 then q, qt = old.q, old.qt end
+	s[itemID] = { p = p, m = m, mt = m and mt or nil, t = Now(), s = n, st = n and nt or nil, q = q, qt = q and qt or nil }
 	AH.HistSee("id:" .. itemID, m or p)
 end
 AH.SeePrice = SeePrice
@@ -285,7 +297,7 @@ end
 function AH.Quote(itemID)
 	local e = itemID and Prices()[itemID]
 	if type(e) ~= "table" or type(e.p) ~= "number" then return nil end
-	local q = { m = e.m or e.p, p = e.p, t = e.t or 0, s = e.s }
+	local q = { m = e.m or e.p, p = e.p, t = e.t or 0, s = e.s, q = e.q }
 	local h, ds, today = AH.Hist("id:" .. itemID), {}, Day()
 	for d, v in pairs(type(h) == "table" and h or {}) do
 		if type(d) == "number" and type(v) == "number" and d < today then ds[#ds + 1] = v end
@@ -578,7 +590,7 @@ function AH.ReadReplicate(perFrame, source)
 			local last = math.min(#fin, fi + 499)
 			for k = fi, last do
 				local id = fin[k]
-				SeePrice(id, mins[id], finP, MarketOf(lots[id]), SellersOf(lots[id]))
+				SeePrice(id, mins[id], finP, MarketOf(lots[id]), SellersOf(lots[id]), UnitsOf(lots[id]))
 				lots[id] = nil
 				got = got + 1
 			end
@@ -705,7 +717,8 @@ local function FromCommodity(itemID)
 			end
 		end
 		local okT, total = pcall(A.GetCommoditySearchResultsQuantity or function() return nil end, itemID)
-		SeePrice(itemID, r.unitPrice, nil, MarketOf(rows, okT and total or nil), SellersOf(rows))
+		SeePrice(itemID, r.unitPrice, nil, MarketOf(rows, okT and total or nil), SellersOf(rows),
+			UnitsOf(rows, okT and total or nil))
 		Fresh(itemID, r.unitPrice, r.containsOwnerItem == true and not IsSecret(r.containsOwnerItem))
 	elseif okN and n == 0 then
 		Fresh(itemID, nil)
@@ -728,7 +741,8 @@ local function FromItemKey(itemKey)
 			end
 		end
 		local okT, total = pcall(A.GetItemSearchResultsQuantity or function() return nil end, itemKey)
-		SeePrice(itemKey.itemID, unit, nil, MarketOf(rows, okT and total or nil), SellersOf(rows))
+		SeePrice(itemKey.itemID, unit, nil, MarketOf(rows, okT and total or nil), SellersOf(rows),
+			UnitsOf(rows, okT and total or nil))
 		Fresh(itemKey.itemID, unit, r.containsOwnerItem == true and not IsSecret(r.containsOwnerItem))
 	elseif okN and n == 0 then
 		Fresh(itemKey.itemID, nil)
@@ -865,13 +879,15 @@ local function QuickFinish(full)
 	if quick.frame then quick.frame:Hide() end
 	local list = BrowseList()
 	if #list == 0 then full = false end
-	local mins, suf = {}, {}
+	local mins, suf, units = {}, {}, {}
 	for _, r in ipairs(list) do
 		local key, p = r.itemKey, r.minPrice
 		if type(key) == "table" and type(key.itemID) == "number" and (tonumber(key.battlePetSpeciesID) or 0) == 0
 			and type(p) == "number" and not IsSecret(p) and p > 0 and r.totalQuantity ~= 0 then
 			local id = key.itemID
 			if not mins[id] or p < mins[id] then mins[id] = p end
+			local tq = r.totalQuantity
+			if type(tq) == "number" and not IsSecret(tq) then units[id] = (units[id] or 0) + tq end
 			if EquipLoc(id) then
 				local sf = SuffixStr(key)
 				suf[id] = suf[id] or {}
@@ -882,7 +898,7 @@ local function QuickFinish(full)
 	local got = 0
 	local P = Prices()
 	for id, p in pairs(mins) do
-		SeePrice(id, p, P)
+		SeePrice(id, p, P, nil, nil, units[id])
 		got = got + 1
 	end
 	-- peças já conhecidas: preço novo só quando a variante bate certinho.

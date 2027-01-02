@@ -1,5 +1,14 @@
 # Engenhoca
 
+## 1.0.74
+- Make gold: pick what you want to craft with the new + on each row. The Shopping tab then lists the materials for your picks (minus what you already have), how much you will spend and the expected profit. Crafting takes it off the list. At max skill the Shopping tab uses this list instead of staying empty.
+- Make gold: new Listed column with how many units are on the auction house, and an orange warning when there is not enough material for sale. Update the prices once to fill it in.
+- Make gold: new "Less competition" order: good profit with few units listed. It uses the usual price when today's is far above it, and your own history (returned goes down, sold goes up).
+- Make gold and My profit: hovering a row now also shows the item itself (stats, level, effects) next to the numbers.
+- Smoother walking with the quest arrow: the route is now worked out a little per frame instead of all at once, which caused a short hitch (up to 90 ms) every few seconds.
+- Boats: walking on deck no longer splits one trip into several. Made-up boats learned this way in the past are ignored, so routes no longer send you to board in the middle of the sea.
+- Fixed a rare map error right after logging in.
+
 ## 1.0.73
 - Auctions that come back: the addon now remembers the price of each auction you post and how many times it returned unsold. When you post that item again, a line shows it under the price, in the addon's Auction view and in the game's own sell window ("At 95g: returned 2 of 3, sold at 88g"), in orange after 2 returns. "My profit" has a new Returned column and now subtracts the lost deposits. Counts from now on, when you take the letters from the mail.
 - Performance watch: the addon now keeps an eye on its own weight, using the game's addon profiler. Hover the FPS counter to see it (light, medium, heavy). If it ever gets heavy, it times its own functions for 3 minutes, saves the slowest ones and tells you once. Details: /engenhoca desempenho.
