@@ -463,6 +463,9 @@ NS.Slash["guía"] = NS.Slash.guia
 -- /engenhoca desempenho: quem está pesando (o medidor de addons do próprio jogo)
 -- /engenhoca desempenho medir: cronometra as funções da Engenhoca por uns minutos
 -- e mostra as mais lentas (para achar engasgos que vêm de tempos em tempos)
+-- O vigia (P.Watch) olha sozinho a cada 5 s e anota em EngenhocaDB.perfLog, fora das
+-- opções: um registro por dia e versão, com o peso em cada lugar. Se a Engenhoca pesar
+-- de verdade, liga a medição por 3 minutos, guarda as funções mais lentas e avisa.
 ------------------------------------------------------------------------
 do
 	local P = { on = false, stat = {}, since = 0 }
@@ -472,6 +475,13 @@ do
 		if not (AP and AP.GetAddOnMetric and E and E[key]) then return nil end
 		local ok, v = pcall(AP.GetAddOnMetric, name, E[key])
 		return ok and type(v) == "number" and v or nil
+	end
+	-- as funções medidas, da mais lenta para a mais leve (key: "max" ou "total")
+	function P.Slowest(key)
+		local list = {}
+		for name, s in pairs(P.stat) do list[#list + 1] = { name = name, s = s } end
+		table.sort(list, function(a, b) return a.s[key] > b.s[key] end)
+		return list
 	end
 	local function Report()
 		NS.Print("desempenho dos addons (medidor do jogo, desde que o jogo abriu):")
@@ -499,10 +509,9 @@ do
 					i, r.name, r.o50, r.o10, r.peak, r.avg))
 			end
 		end
+		P.PrintLog()
 		if next(P.stat) then
-			local list = {}
-			for name, s in pairs(P.stat) do list[#list + 1] = { name = name, s = s } end
-			table.sort(list, function(a, b) return a.s.max > b.s.max end)
+			local list = P.Slowest("max")
 			print(string.format("   Engenhoca, funções mais lentas (medindo há %ds):", math.floor(GetTime() - P.since)))
 			for i = 1, math.min(10, #list) do
 				local e = list[i]
@@ -524,23 +533,190 @@ do
 		return ...
 	end
 	local SKIP = { L = true, UI = true, C = true, db = true, DEFAULTS = true, Slash = true, Perf = true, LangBig = true }
-	local function Measure()
-		if P.on then NS.Print("já está medindo; /engenhoca desempenho mostra o resultado") return end
-		if not debugprofilestop then NS.Print("este jogo não deixa cronometrar") return end
-		P.on, P.since = true, GetTime()
-		local n = 0
+	-- troca as funções pelas cronometradas; devolve quantas
+	local function Start()
+		P.on, P.since, P.saved = true, GetTime(), {}
 		for mname, mod in pairs(NS) do
 			if type(mname) == "string" and type(mod) == "table" and not SKIP[mname] and mod ~= NS then
 				for fname, fn in pairs(mod) do
 					if type(fname) == "string" and type(fn) == "function" then
 						local label = mname .. "." .. fname
-						mod[fname] = function(...) return Finish(label, debugprofilestop(), fn(...)) end
-						n = n + 1
+						local new = function(...)
+							if not P.on then return fn(...) end
+							return Finish(label, debugprofilestop(), fn(...))
+						end
+						mod[fname] = new
+						P.saved[#P.saved + 1] = { mod, fname, fn, new }
 					end
 				end
 			end
 		end
-		NS.Print(string.format("medindo %d funções. Jogue alguns minutos onde engasga e digite /engenhoca desempenho (um /reload para de medir)", n))
+		return #P.saved
+	end
+	-- devolve as originais (quem foi trocada por outra no meio do caminho fica como está)
+	local function Stop()
+		P.on = false
+		for _, s in ipairs(P.saved or {}) do
+			if rawget(s[1], s[2]) == s[4] then s[1][s[2]] = s[3] end
+		end
+		P.saved = nil
+	end
+	local function Measure()
+		if P.on then
+			P.auto = nil -- (estava medindo sozinha: agora continua até o /reload)
+			NS.Print("já está medindo; /engenhoca desempenho mostra o resultado")
+			return
+		end
+		if not debugprofilestop then NS.Print("este jogo não deixa cronometrar") return end
+		NS.Print(string.format("medindo %d funções. Jogue alguns minutos onde engasga e digite /engenhoca desempenho (um /reload para de medir)", Start()))
+	end
+
+	-- O vigia ---------------------------------------------------------------
+	-- STEP: de quanto em quanto olha; CALM: depois de uma tela de carregamento não conta
+	-- (todo addon trabalha muito ali); HEAVY: ms por quadro, média de 1 minuto;
+	-- STALLS: engasgos nossos acima de 50 ms na sessão; TEST: quanto dura a medição
+	local W = { STEP = 5, CALM = 20, MID = 1, HEAVY = 3, STALLS = 3, TEST = 180, DAYS = 14, EVENTS = 15, stalls = 0, last = {} }
+	P.W = W
+	local WINDOWS = { "WorldMapFrame", "AuctionHouseFrame", "MailFrame", "BankFrame", "MerchantFrame", "ProfessionsFrame",
+		"EngenhocaMenu", "EngenhocaHistory", "EngenhocaProfRoute", "EngenhocaProfGuide", "EngenhocaReport" }
+	local PLACES = { { "city", "cidade" }, { "world", "mundo" }, { "party", "masmorra" }, { "raid", "raide" }, { "pvp", "campo de batalha" }, { "arena", "arena" } }
+	local function App(fn, key)
+		local AP, E = C_AddOnProfiler, Enum and Enum.AddOnProfilerMetric
+		if not (AP and AP[fn] and E and E[key]) then return nil end
+		local ok, v = pcall(AP[fn], E[key])
+		return ok and type(v) == "number" and v or nil
+	end
+	local function Clean(v)
+		if issecretvalue and issecretvalue(v) then return nil end
+		return v
+	end
+	local function Place()
+		local ok, _, kind = pcall(IsInInstance)
+		kind = ok and Clean(kind) or "none"
+		if kind ~= "party" and kind ~= "raid" and kind ~= "pvp" and kind ~= "arena" then
+			local okR, rest = pcall(IsResting)
+			kind = okR and Clean(rest) and "city" or "world"
+		end
+		return kind, InCombatLockdown() and true or false
+	end
+	-- o registro de hoje com esta versão
+	local function Today()
+		local db = NS.db
+		if type(db) ~= "table" then return nil end
+		if type(db.perfLog) ~= "table" then db.perfLog = {} end
+		local log, day = db.perfLog, date("%Y-%m-%d")
+		local r = log[1]
+		if not (type(r) == "table" and r.day == day and r.v == NS.VERSION and type(r.at) == "table") then
+			r = { day = day, v = NS.VERSION, at = {}, ev = {} }
+			table.insert(log, 1, r)
+			while #log > W.DAYS do table.remove(log) end
+		end
+		return r
+	end
+	-- "light" | "mid" | "heavy" e os ms por quadro de agora
+	function P.Level()
+		local ms = Metric("Engenhoca", "RecentAverageTime")
+		if not ms then return nil end
+		return ms >= W.HEAVY and "heavy" or ms >= W.MID and "mid" or "light", ms, W.stalls
+	end
+	local function Tell(r)
+		if InCombatLockdown() then W.tell = r return end
+		W.tell = nil
+		NS.Print(L.PERF_HEAVY)
+	end
+	local function EndTest()
+		if not (P.on and P.auto) then return end
+		local r, by = P.auto, P.Slowest("total")
+		P.auto = nil
+		Stop()
+		r.fn = {}
+		-- as que mais somam e as que mais demoram de uma vez só
+		for _, list in ipairs({ by, P.Slowest("max") }) do
+			for i = 1, math.min(8, #list) do
+				local s = list[i].s
+				r.fn[list[i].name] = { n = s.n, max = s.max, total = s.total, slow = s.slow }
+			end
+		end
+		r.test = math.floor(GetTime() - P.since)
+		Tell(r)
+	end
+	local function Heavy(r, why)
+		if W.done then return end
+		W.done = true -- (uma vez por sessão)
+		r.heavy = why
+		if P.on or not debugprofilestop then Tell(r) return end
+		P.auto = r
+		Start()
+		C_Timer.After(W.TEST, EndTest)
+	end
+	function P.Watch()
+		if W.tell and not InCombatLockdown() then Tell(W.tell) end
+		local ms, app = Metric("Engenhoca", "RecentAverageTime"), App("GetApplicationMetric", "RecentAverageTime")
+		if not (ms and app) then return end
+		-- os contadores do jogo só sobem: o que vale é quanto subiram desde a última olhada
+		local now = { o10 = Metric("Engenhoca", "CountTimeOver10Ms") or 0, o50 = Metric("Engenhoca", "CountTimeOver50Ms") or 0,
+			g50 = App("GetApplicationMetric", "CountTimeOver50Ms") or 0 }
+		local was = W.was
+		W.was = now
+		if not was or GetTime() < (W.calm or 0) then wipe(W.last) return end
+		local r = Today()
+		if not r then return end
+		local place, combat = Place()
+		local key = place .. (combat and "+" or "")
+		local s = r.at[key]
+		if not s then
+			s = { n = 0, ms = 0, all = 0, app = 0, fps = 0, top = 0, o10 = 0, o50 = 0, g50 = 0 }
+			r.at[key] = s
+		end
+		s.n, s.ms, s.app = s.n + 1, s.ms + ms, s.app + app
+		s.all = s.all + (App("GetOverallMetric", "RecentAverageTime") or ms)
+		s.fps = s.fps + (GetFramerate and GetFramerate() or 0)
+		if ms > s.top then s.top = ms end
+		local d50 = math.max(0, now.o50 - was.o50)
+		s.o10, s.o50, s.g50 = s.o10 + math.max(0, now.o10 - was.o10), s.o50 + d50, s.g50 + math.max(0, now.g50 - was.g50)
+		if d50 > 0 then
+			W.stalls = W.stalls + d50
+			local open = {}
+			for _, f in ipairs(WINDOWS) do
+				local w = rawget(_G, f)
+				if w and w.IsShown and Clean(w:IsShown()) then open[#open + 1] = f end
+			end
+			table.insert(r.ev, 1, { t = date("%H:%M:%S"), at = key, n = d50, open = table.concat(open, ",") })
+			while #r.ev > W.EVENTS do table.remove(r.ev) end
+		end
+		-- (com a medição ligada o peso sobe um pouco: não serve para decidir)
+		if P.on then wipe(W.last) return end
+		W.last[#W.last + 1] = ms
+		if #W.last > 60 / W.STEP then table.remove(W.last, 1) end
+		if W.stalls >= W.STALLS then Heavy(r, "stall") return end
+		if #W.last >= 60 / W.STEP then
+			local sum = 0
+			for _, v in ipairs(W.last) do sum = sum + v end
+			if sum / #W.last >= W.HEAVY then Heavy(r, "avg") end
+		end
+	end
+	function P.PrintLog()
+		local r = NS.db and type(NS.db.perfLog) == "table" and NS.db.perfLog[1]
+		if not (r and type(r.at) == "table" and next(r.at)) then return end
+		print(string.format("   Engenhoca em %s (v%s), ms por quadro:", r.day, tostring(r.v)))
+		for _, p in ipairs(PLACES) do
+			for _, c in ipairs({ "", "+" }) do
+				local s = r.at[p[1] .. c]
+				if s and s.n > 0 then
+					print(string.format("      %s%s: %.2f ms (todos os addons %.2f, o jogo inteiro %.1f) | %.0f fps | engasgos >50ms: %d nossos de %d",
+						p[2], c == "+" and " em combate" or "", s.ms / s.n, s.all / s.n, s.app / s.n, s.fps / s.n, s.o50, s.g50))
+				end
+			end
+		end
+	end
+	if C_Timer and C_Timer.NewTicker then
+		local ev = CreateFrame("Frame")
+		ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+		pcall(ev.RegisterEvent, ev, "LOADING_SCREEN_DISABLED")
+		ev:SetScript("OnEvent", function()
+			W.calm = GetTime() + W.CALM
+			if not W.ticker then W.ticker = C_Timer.NewTicker(W.STEP, function() pcall(P.Watch) end) end
+		end)
 	end
 	NS.Slash = NS.Slash or {}
 	NS.Slash.desempenho = Report

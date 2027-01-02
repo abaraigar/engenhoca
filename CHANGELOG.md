@@ -1,5 +1,9 @@
 # Engenhoca
 
+## 1.0.73
+- Auctions that come back: the addon now remembers the price of each auction you post and how many times it returned unsold. When you post that item again, a line shows it under the price, in the addon's Auction view and in the game's own sell window ("At 95g: returned 2 of 3, sold at 88g"), in orange after 2 returns. "My profit" has a new Returned column and now subtracts the lost deposits. Counts from now on, when you take the letters from the mail.
+- Performance watch: the addon now keeps an eye on its own weight, using the game's addon profiler. Hover the FPS counter to see it (light, medium, heavy). If it ever gets heavy, it times its own functions for 3 minutes, saves the slowest ones and tells you once. Details: /engenhoca desempenho.
+
 ## 1.0.72
 - Raid frames: new "Raid" tab under Frames. Raid and battleground frames (up to 40 players) with Engenhoca's look: heal clicks, removable debuffs, range, target and aggro. Groups in columns or rows, size, spacing and position of your choice ("Move pieces on screen"). Off by default; the game's raid frames stay until you pick Engenhoca's.
 

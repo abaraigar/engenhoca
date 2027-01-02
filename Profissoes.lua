@@ -5055,6 +5055,353 @@ function PR.LedgerTrend(rec)
 	return d > 0.03 and "up" or d < -0.03 and "down" or "same"
 end
 
+------------------------------------------------------------------------
+-- Voltou do leilão: por quanto você anunciou cada item e quantas vezes ele voltou
+--  * ao anunciar (por aqui, pela janela do jogo ou por outro addon) anota o preço de 1,
+--    a quantidade e o depósito;
+--  * no correio, a carta de venda fecha o anúncio como vendido e a de devolução como
+--    "voltou" (cancelado por você não conta como voltou, mas o depósito se perde igual).
+-- Fica junto do Meu lucro: ledger[reino].ah = {
+--   open = { [nº do anúncio] = { ch = personagem, id, n = nome, q, r = quantos restam, u = preço
+--     de 1, dep = depósito, t = quando, e = quando acaba, c = cancelado } },
+--   it = { [nome] = { id, b = voltou, s = vendeu, k = cancelou, dep = depósitos perdidos,
+--     p = { { u = preço, b, s, t = último anúncio fechado, v = última venda } } } } }
+------------------------------------------------------------------------
+PR.AUC = { NEAR = 0.03, PRICES = 8, OLD = 45 * 86400, HOURS = { 2, 8, 24 }, WARN = 2 }
+function PR.AucStore()
+	local g = PR.Ledger()
+	if not g then return nil end
+	local a = type(g.ah) == "table" and g.ah or {}
+	g.ah = a
+	a.open = type(a.open) == "table" and a.open or {}
+	a.it = type(a.it) == "table" and a.it or {}
+	return a
+end
+-- o nome do link, com o complemento da peça ("... do Urso")
+function PR.LinkName(link)
+	if not (Plain(link) and type(link) == "string") then return nil end
+	local n = link:match("|h%[(.-)%]|h")
+	n = n and n:gsub("|A.-|a", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	return n ~= "" and n or nil
+end
+function PR.LocItem(loc)
+	if not (loc and C_Item and C_Item.GetItemID) then return nil end
+	local ok, id = pcall(C_Item.GetItemID, loc)
+	if not (ok and Plain(id) and type(id) == "number") then return nil end
+	local okL, link = pcall(C_Item.GetItemLink, loc)
+	return id, okL and PR.LinkName(link) or PR.ItemName(id)
+end
+-- você mandou anunciar: guarda até o jogo confirmar que o anúncio foi criado
+function PR.AucPending(single, loc, dur, q, u)
+	local id, name = PR.LocItem(loc)
+	q, u, dur = tonumber(q) or 1, tonumber(u), tonumber(dur) or 2
+	if not (id and name and u and u > 0 and q > 0) then PR.aucPend = nil return end
+	local A, dep = C_AuctionHouse, 0
+	local ok, v
+	if single then ok, v = pcall(A.CalculateItemDeposit, loc, dur, q) else ok, v = pcall(A.CalculateCommodityDeposit, id, dur, q) end
+	if ok and Plain(v) and type(v) == "number" then dep = v end
+	PR.aucPend = { single = single, id = id, n = name, q = q, u = u, dep = dep, dur = dur, at = GetTime() }
+	-- (o aviso de "várias de uma vez" pode chegar antes)
+	local m = PR.aucMulti
+	if single and m and m.at == GetTime() then PR.aucPend.multi = m.n end
+end
+function PR.AucCreated(num)
+	local p = PR.aucPend
+	if not (p and Plain(num) and type(num) == "number") then return end
+	if GetTime() - p.at > 30 then PR.aucPend = nil return end
+	local a = PR.AucStore()
+	if not a then return end
+	-- (várias peças iguais de uma vez: o jogo cria um anúncio para cada uma)
+	local q = p.multi and 1 or p.q
+	local now = time()
+	a.open[num] = { ch = CharKey(), id = p.id, n = p.n, q = q, r = q, u = p.u, dep = math.floor(p.dep * q / p.q + 0.5), t = now,
+		e = now + (PR.AUC.HOURS[p.dur] or 24) * 3600 }
+	p.left = (p.left or p.multi or 1) - 1
+	p.at = GetTime()
+	if p.left <= 0 then PR.aucPend = nil end
+end
+-- a linha deste preço (até 3% de diferença é o mesmo preço)
+function PR.AucPrice(rec, u, add)
+	local best, gap
+	for _, p in ipairs(rec.p) do
+		local d = math.abs(p.u - u) / p.u
+		if d <= PR.AUC.NEAR and (not gap or d < gap) then best, gap = p, d end
+	end
+	if not best and add then
+		best = { u = u, b = 0, s = 0, t = 0 }
+		rec.p[#rec.p + 1] = best
+		if #rec.p > PR.AUC.PRICES then
+			local old = 1
+			for i = 1, #rec.p - 1 do if rec.p[i].t < rec.p[old].t then old = i end end
+			table.remove(rec.p, old)
+		end
+	end
+	return best
+end
+function PR.AucRec(a, o)
+	local rec = a.it[o.n]
+	if not rec then
+		rec = { id = o.id, b = 0, s = 0, k = 0, dep = 0, p = {} }
+		a.it[o.n] = rec
+	end
+	return rec, PR.AucPrice(rec, o.u, true)
+end
+-- depósito perdido q unidades: soma no item e desconta do Meu lucro (só a parte fabricada)
+function PR.AucLost(rec, o, q)
+	local lost = math.floor(o.dep * math.min(q, o.q) / o.q + 0.5)
+	if lost <= 0 then return end
+	rec.dep = rec.dep + lost
+	local g = PR.Ledger()
+	for id, it in pairs(g.items) do
+		if it.b[1] and (it.n == o.n or PR.ItemName(id) == o.n) then
+			it.dep = (it.dep or 0) + math.floor(lost * math.min(q, (PR.LedgerStock(it))) / q + 0.5)
+			return
+		end
+	end
+end
+-- o anúncio que combina melhor com a carta (score menor = melhor; nil = não serve)
+function PR.AucFind(a, name, score)
+	local best, low, me = nil, nil, CharKey()
+	for num, o in pairs(a.open) do
+		if o.n == name and o.ch == me then
+			local s = score(o)
+			if s and (not low or s < low) then best, low = num, s end
+		end
+	end
+	return best, best and a.open[best]
+end
+-- vendeu q por u cada (u2: a mesma conta por outro caminho, pelo valor da nota)
+function PR.AucSold(name, q, u, u2)
+	local a = PR.AucStore()
+	if not (a and u and u > 0) then return end
+	local num, o = PR.AucFind(a, name, function(o)
+		local d = math.min(math.abs(o.u - u), math.abs(o.u - (u2 or u)))
+		if o.c or d > math.max(1.5, o.u * 0.02) then return nil end
+		d = d / o.u
+		return d * 100 + (o.r >= q and 0 or 5) + (o.r == q and 0 or 1)
+	end)
+	if not o then return end
+	local rec, p = PR.AucRec(a, o)
+	o.r, p.v = o.r - q, time()
+	if o.r <= 0 then
+		rec.s, p.s, p.t = rec.s + 1, p.s + 1, time()
+		a.open[num] = nil
+	end
+	return num
+end
+-- voltou pelo correio: how = "expired" | "removed"; at = quando a carta chegou
+function PR.AucBack(name, q, how, at)
+	local a = PR.AucStore()
+	if not a then return end
+	if how == "guess" then
+		how = PR.AucFind(a, name, function(o) return o.c and o.r == q and 0 or nil end) and "removed"
+			or PR.AucFind(a, name, function(o) return not o.c and o.e <= time() + 1800 and 0 or nil end) and "expired"
+		if not how then return end
+	end
+	local num, o = PR.AucFind(a, name, function(o)
+		if how == "removed" then return o.c and 0 or 1 + math.abs(o.r - q) end
+		if o.c then return nil end
+		-- (o anúncio que acabou na hora em que a carta chegou; um que ainda não acabou, só sem outro)
+		return math.abs(o.e - at) / 3600 + (o.r == q and 0 or 1) + (o.e > time() + 1800 and 1000 or 0)
+	end)
+	if not o then return end
+	if how == "removed" then
+		if not o.c then PR.AucCancel(num) end
+		a.open[num] = nil
+		return num
+	end
+	local rec, p = PR.AucRec(a, o)
+	-- (vendeu a maior parte da pilha: conta como vendeu)
+	if q > o.q / 2 then
+		rec.b, p.b = rec.b + 1, p.b + 1
+	else
+		rec.s, p.s, p.v = rec.s + 1, p.s + 1, p.v or at
+	end
+	p.t = time()
+	PR.AucLost(rec, o, q)
+	a.open[num] = nil
+	return num
+end
+-- você cancelou (a carta que chega depois só tira da lista)
+function PR.AucCancel(num)
+	local a = PR.AucStore()
+	local o = a and Plain(num) and a.open[num]
+	if not o or o.c then return end
+	o.c = true
+	local rec = PR.AucRec(a, o)
+	rec.k = rec.k + 1
+	PR.AucLost(rec, o, o.r)
+end
+-- carta de devolução: { name, q, how, at, subject } ou nil
+function PR.ReadBackMail(i)
+	local ok, _, _, _, subject, money, cod, days, items, _, _, _, canReply = pcall(GetInboxHeaderInfo, i)
+	if not (ok and Plain(subject) and type(subject) == "string" and Plain(items) and (tonumber(items) or 0) > 0) then return nil end
+	if IsSecret(money) or IsSecret(cod) or IsSecret(canReply) or (tonumber(money) or 0) > 0 or (tonumber(cod) or 0) > 0 or canReply then return nil end
+	if GetInboxInvoiceInfo then
+		local okI, kind = pcall(GetInboxInvoiceInfo, i)
+		if okI and kind ~= nil then return nil end -- (comprado por você)
+	end
+	local how, known
+	for key, v in pairs({ AUCTION_EXPIRED_MAIL_SUBJECT = "expired", AUCTION_REMOVED_MAIL_SUBJECT = "removed" }) do
+		local fmt = rawget(_G, key)
+		local head = type(fmt) == "string" and fmt:match("^(.-)%%s")
+		if head and head ~= "" then
+			known = true
+			if subject:sub(1, #head) == head then how = v end
+		end
+	end
+	-- (sem o texto do jogo para comparar: decide pelos anúncios, no AucBack)
+	if not known then how = "guess" end
+	if not how then return nil end
+	local name, q = nil, 0
+	for j = 1, tonumber(rawget(_G, "ATTACHMENTS_MAX_RECEIVE")) or 16 do
+		local okA, nm, _, _, n = pcall(GetInboxItem, i, j)
+		if okA and Plain(nm) and type(nm) == "string" then
+			local okL, link = pcall(GetInboxItemLink, i, j)
+			name = name or (okL and PR.LinkName(link)) or nm
+			q = q + (Plain(n) and tonumber(n) or 1)
+		end
+	end
+	if not name or q <= 0 then return nil end
+	-- a carta fica 30 dias: pelo que falta dá para saber quando chegou
+	local now = time()
+	days = Plain(days) and tonumber(days)
+	local at = days and days > 0 and days <= 30 and now - (30 - days) * 86400 or now
+	return { name = name, q = q, how = how, at = at, subject = subject }
+end
+function PR.OnTakeBack(i)
+	if type(i) ~= "number" then return end
+	local ok, n, total = pcall(GetInboxNumItems)
+	n, total = ok and n or 0, ok and total or 0
+	local snap = PR.mailSnap
+	local m = PR.ReadBackMail(i) or (snap and snap.n == n and snap.total == (total or n) and snap.back and snap.back[i]) or nil
+	if not m then return end
+	-- (várias pilhas na mesma carta: conta uma vez)
+	local key = table.concat({ "b", i, n, total or n, m.subject }, "|")
+	PR.mailDone = PR.mailDone or {}
+	if PR.mailDone[key] then return end
+	PR.mailDone[key] = true
+	if PR.AucBack(m.name, m.q, m.how, m.at) then PR.PaintAH() end
+end
+-- "Por 95o: voltou 2 de 3 · vendeu por 88o" para o preço u; só para o que já voltou.
+-- Segundo valor: true = já voltou 2 vezes ou mais neste preço (ou num menor) e quase não vende
+function PR.AucLine(name, u)
+	local g = PR.Ledger()
+	local rec = g and name and type(g.ah) == "table" and type(g.ah.it) == "table" and g.ah.it[name]
+	if not (rec and rec.b > 0 and u and u > 0) then return nil end
+	local p = PR.AucPrice(rec, u)
+	if p and p.b + p.s == 0 then p = nil end
+	if not p then
+		-- nunca por este preço: o mais perto que já voltou (de preferência, um menor)
+		local gap
+		for _, e in ipairs(rec.p) do
+			if e.b > 0 then
+				local d = e.u <= u and u - e.u or (e.u - u) + 1e12
+				if not gap or d < gap then p, gap = e, d end
+			end
+		end
+	end
+	if not p then return nil end
+	local sold
+	for _, e in ipairs(rec.p) do
+		if e.v and e ~= p and (not sold or e.v > sold.v) then sold = e end
+	end
+	local txt = p.b > 0 and string.format(L.AUC_BACK, PR.MoneyShort(p.u), p.b, p.b + p.s) or string.format(L.AUC_SOLD_N, PR.MoneyShort(p.u), p.s, p.b + p.s)
+	if sold then txt = txt .. "  ·  " .. string.format(L.AUC_SOLD, PR.MoneyShort(sold.u)) end
+	return txt, p.b >= PR.AUC.WARN and p.b > p.s and u >= p.u * (1 - PR.AUC.NEAR)
+end
+-- o resumo por preço, numa dica
+function PR.AucTip(tt, name)
+	local g = PR.Ledger()
+	local rec = g and name and type(g.ah) == "table" and type(g.ah.it) == "table" and g.ah.it[name]
+	if not (rec and (rec.b > 0 or rec.dep > 0)) then return end
+	tt:AddLine(" ")
+	tt:AddLine(L.AUC_HEAD, 1, 0.82, 0)
+	local list = {}
+	for _, p in ipairs(rec.p) do if p.b + p.s > 0 then list[#list + 1] = p end end
+	table.sort(list, function(a, b) return a.u > b.u end)
+	for _, p in ipairs(list) do
+		local bad = p.b >= PR.AUC.WARN and p.b > p.s
+		tt:AddDoubleLine(PR.MoneyShort(p.u), string.format(L.AUC_ROW, p.b, p.s), 1, 1, 1, bad and 1 or 0.8, bad and 0.62 or 0.8, bad and 0.2 or 0.8)
+	end
+	if rec.k > 0 then tt:AddDoubleLine(L.AUC_CANCELED, tostring(rec.k), 0.6, 0.6, 0.6, 0.6, 0.6, 0.6) end
+	if rec.dep > 0 then tt:AddDoubleLine(L.AUC_DEP, PR.MoneyShort(rec.dep), 0.8, 0.8, 0.8, 1, 0.48, 0.35) end
+end
+-- a linha embaixo do botão Criar Leilão, na janela do jogo
+function PR.AucSellNote(sf)
+	PR.aucNotes = PR.aucNotes or {}
+	if not sf or PR.aucNotes[sf] then return end
+	local f = CreateFrame("Frame", nil, sf)
+	PR.aucNotes[sf] = f
+	f:SetSize(330, 30)
+	f:SetPoint("TOP", sf, "TOP", 0, -12)
+	if sf.PostButton then
+		f:ClearAllPoints()
+		f:SetPoint("TOP", sf.PostButton, "BOTTOM", 0, -8)
+	end
+	f.text = UI.Label(f, "", "GameFontHighlightSmall", C.text)
+	f.text:SetAllPoints()
+	f.text:SetJustifyH("CENTER")
+	f.text:SetJustifyV("TOP")
+	local acc = 1
+	f:SetScript("OnUpdate", function(_, e)
+		acc = acc + e
+		if acc < 0.4 then return end
+		acc = 0
+		local txt, warn
+		pcall(function()
+			local _, name = PR.LocItem(sf:GetItem())
+			if name then txt, warn = PR.AucLine(name, tonumber(sf.PriceInput:GetAmount())) end
+		end)
+		f.text:SetText(txt or "")
+		if warn then f.text:SetTextColor(1, 0.62, 0.2) else f.text:SetTextColor(0.8, 0.8, 0.8) end
+	end)
+end
+function PR.AucStart()
+	local a = PR.AucStore()
+	if a then
+		for num, o in pairs(a.open) do
+			if time() - (o.t or 0) > PR.AUC.OLD then a.open[num] = nil end
+		end
+	end
+	local A, f = C_AuctionHouse, rawget(_G, "AuctionHouseFrame")
+	if f then
+		pcall(PR.AucSellNote, f.ItemSellFrame)
+		pcall(PR.AucSellNote, f.CommoditiesSellFrame)
+	end
+	if PR.aucHook or not (A and hooksecurefunc) then return end
+	PR.aucHook = true
+	for _, fn in ipairs({ "PostItem", "ConfirmPostItem" }) do
+		if A[fn] then
+			-- (só com lance, sem preço de compra: não entra)
+			hooksecurefunc(A, fn, function(loc, dur, q, _, buyout) pcall(PR.AucPending, true, loc, dur, q, buyout) end)
+		end
+	end
+	for _, fn in ipairs({ "PostCommodity", "ConfirmPostCommodity" }) do
+		if A[fn] then
+			hooksecurefunc(A, fn, function(loc, dur, q, u) pcall(PR.AucPending, false, loc, dur, q, u) end)
+		end
+	end
+end
+do
+	local ev = CreateFrame("Frame")
+	for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_CANCELED", "AUCTION_MULTISELL_START", "AUCTION_MULTISELL_FAILURE" }) do
+		pcall(ev.RegisterEvent, ev, e)
+	end
+	ev:SetScript("OnEvent", function(_, event, v)
+		if not NS.db then return end
+		if event == "AUCTION_HOUSE_SHOW" then pcall(PR.AucStart)
+		elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then pcall(PR.AucCreated, v)
+		elseif event == "AUCTION_CANCELED" then pcall(PR.AucCancel, v)
+		elseif event == "AUCTION_MULTISELL_START" then
+			if Plain(v) and type(v) == "number" and v > 1 then
+				PR.aucMulti = { n = v, at = GetTime() }
+				if PR.aucPend then PR.aucPend.multi = v end
+			end
+		else PR.aucPend = nil end
+	end)
+end
+
 -- o correio: cada carta conta uma vez. A carta não tem número: a mesma posição, o mesmo
 -- assunto, o mesmo dinheiro e o mesmo total de cartas = a mesma carta (clique repetido
 -- enquanto o servidor não responde)
@@ -5064,7 +5411,11 @@ function PR.MailSnap()
 	local ok, n, total = pcall(GetInboxNumItems)
 	if not (ok and type(n) == "number") then return end
 	PR.mailSnap.n, PR.mailSnap.total = n, total or n
-	for i = 1, n do PR.mailSnap[i] = PR.ReadSaleMail(i) end
+	PR.mailSnap.back = {}
+	for i = 1, n do
+		PR.mailSnap[i] = PR.ReadSaleMail(i)
+		if not PR.mailSnap[i] then PR.mailSnap.back[i] = PR.ReadBackMail(i) end
+	end
 end
 -- carta de venda do leilão: { name, q, net, subject, money } ou nil
 function PR.ReadSaleMail(i)
@@ -5092,7 +5443,9 @@ function PR.ReadSaleMail(i)
 	local net = money - (tonumber(dep) or 0)
 	if type(bid) == "number" and bid > 0 and type(cut) == "number" and bid - cut > 0 and bid - cut <= money then net = bid - cut end
 	if net <= 0 then net = money end
-	return { name = name, q = count, net = net, subject = subject, money = money }
+	-- o preço de 1, para achar o anúncio: pelo que veio (sem os 5%) e pelo valor da nota
+	return { name = name, q = count, net = net, subject = subject, money = money, u = net / 0.95 / count,
+		u2 = type(bid) == "number" and bid > 0 and bid / count or nil }
 end
 function PR.OnTakeMail(i)
 	if type(i) ~= "number" then return end
@@ -5106,7 +5459,8 @@ function PR.OnTakeMail(i)
 	PR.mailDone = PR.mailDone or {}
 	if PR.mailDone[key] then return end
 	PR.mailDone[key] = true
-	if PR.LedgerSale(m.name, m.q, m.net) then PR.PaintAH() end
+	local num = PR.AucSold(m.name, m.q, m.u, m.u2)
+	if PR.LedgerSale(m.name, m.q, m.net) or num then PR.PaintAH() end
 end
 
 -- as bancadas na bolsa: sumiu uma sem janela de venda/correio/banco aberta = foi colocada
@@ -5156,6 +5510,11 @@ do
 							pcall(hooksecurefunc, fn, function(i) pcall(PR.OnTakeMail, i) end)
 						end
 					end
+					for _, fn in ipairs({ "TakeInboxItem", "AutoLootMailItem" }) do
+						if type(rawget(_G, fn)) == "function" then
+							pcall(hooksecurefunc, fn, function(i) pcall(PR.OnTakeBack, i) end)
+						end
+					end
 				end
 				pcall(PR.MailSnap)
 			end
@@ -5191,7 +5550,9 @@ function PR.LedgerRows()
 	for id, rec in pairs(g.items) do
 		if type(id) == "number" and (ah.sel == 0 or rec.l == ah.sel) then
 			local n, cost = PR.LedgerStock(rec)
-			local e = { id = id, rec = rec, left = n, stock = cost, made = rec.made - (rec.used or 0), sold = rec.sold, total = rec.net - rec.cost }
+			local e = { id = id, rec = rec, left = n, stock = cost, made = rec.made - (rec.used or 0), sold = rec.sold, total = rec.net - rec.cost - (rec.dep or 0) }
+			local auc = type(g.ah) == "table" and type(g.ah.it) == "table" and (g.ah.it[PR.ItemName(id) or ""] or g.ah.it[rec.n or ""])
+			e.back = auc and auc.b or 0
 			if rec.sold > 0 then
 				e.avg = e.total / rec.sold
 				if rec.predq > 0 then e.pred = rec.pred / rec.predq end
@@ -5227,6 +5588,7 @@ function PR.LedgerTip(tt, e)
 		tt:AddDoubleLine(string.format(L.MINE_T_TOTAL, e.sold), PR.Signed(e.total, rec.guess), 1, 0.82, 0, 1, 1, 1)
 	end
 	if e.left > 0 then tt:AddDoubleLine(string.format(L.MINE_T_LEFT, e.left), PR.MoneyShort(e.stock), 0.8, 0.8, 0.8, 1, 1, 1) end
+	PR.AucTip(tt, PR.ItemName(e.id) or rec.n)
 	if rec.s[1] then
 		tt:AddLine(" ")
 		tt:AddLine(L.MINE_T_LAST, 1, 0.82, 0)
@@ -5265,7 +5627,7 @@ function PR.LedgerRow(p, i)
 		return t
 	end
 	r.name = Text(28, 204)
-	r.made, r.sold, r.avg, r.pred, r.trend = Text(240), Text(300), Text(366), Text(476), Text(586)
+	r.made, r.sold, r.back, r.avg, r.pred, r.trend = Text(236), Text(288), Text(348), Text(412), Text(508), Text(594)
 	r.total = UI.Label(r, "", "GameFontHighlightSmall", C.text)
 	r.total:SetPoint("RIGHT", -8, 0)
 	r.total:SetJustifyH("RIGHT")
@@ -5310,12 +5672,14 @@ function PR.PaintLedgerAH(p)
 			r.name:SetText(PR.ItemName(e.id))
 			r.made:SetText(tostring(e.made))
 			r.sold:SetText(tostring(e.sold))
+			-- (2 ou mais voltas: laranja)
+			r.back:SetText(e.back <= 0 and "|cff8a8078-|r" or e.back >= PR.AUC.WARN and ("|cffff9e33" .. e.back .. "|r") or tostring(e.back))
 			r.avg:SetText(e.avg and PR.Signed(e.avg, e.rec.guess) or "|cff8a8078-|r")
 			r.pred:SetText(e.pred and PR.Signed(e.pred) or "|cff8a8078-|r")
 			local t = PR.LedgerTrend(e.rec)
 			r.trend:SetText(t == "up" and ("|cff6fd36a" .. L.MINE_UP .. "|r") or t == "down" and ("|cffff7a5a" .. L.MINE_DOWN .. "|r")
 				or ("|cff8a8078" .. (t and L.MINE_SAME or "-") .. "|r"))
-			r.total:SetText(e.sold > 0 and PR.Signed(e.total, e.rec.guess) or ("|cff8a8078" .. L.MINE_WAIT .. "|r"))
+			r.total:SetText((e.sold > 0 or (e.rec.dep or 0) > 0) and PR.Signed(e.total, e.rec.guess) or ("|cff8a8078" .. L.MINE_WAIT .. "|r"))
 			r:Show()
 		elseif ah.mrows[i] then
 			ah.mrows[i].e = nil
@@ -5352,11 +5716,12 @@ function PR.BuildLedgerAH(p)
 		p.mineUI[#p.mineUI + 1] = b
 	end
 	Head(16, L.PROF_AH_C_ITEM)
-	Head(252, L.MINE_C_MADE, L.MINE_C_MADE_TT)
-	Head(312, L.MINE_C_SOLD, L.MINE_C_SOLD_TT)
-	Head(378, L.MINE_C_AVG, L.MINE_C_AVG_TT)
-	Head(488, L.MINE_C_PRED, L.MINE_C_PRED_TT)
-	Head(598, L.MINE_C_TREND, L.MINE_C_TREND_TT)
+	Head(248, L.MINE_C_MADE, L.MINE_C_MADE_TT)
+	Head(300, L.MINE_C_SOLD, L.MINE_C_SOLD_TT)
+	Head(360, L.MINE_C_BACK, L.MINE_C_BACK_TT)
+	Head(424, L.MINE_C_AVG, L.MINE_C_AVG_TT)
+	Head(520, L.MINE_C_PRED, L.MINE_C_PRED_TT)
+	Head(606, L.MINE_C_TREND, L.MINE_C_TREND_TT)
 	Head(nil, L.MINE_C_TOTAL, L.MINE_C_TOTAL_TT, true)
 	p.mineEmpty = UI.Label(p, L.MINE_EMPTY, "GameFontHighlight", C.muted)
 	p.mineEmpty:SetPoint("TOP", 0, -170)

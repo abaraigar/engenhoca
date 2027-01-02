@@ -8,7 +8,7 @@ local ADDON, NS = ...
 local L = NS.L
 NS.VERSION = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
 	or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
-	or "1.0.72"
+	or "1.0.73"
 
 -- Detecta se o modo Controle nativo do WoW Forever (ou ConsolePort) está ativo
 function NS.IsGamepadActive()
@@ -952,6 +952,15 @@ local function PerfTooltip(self)
 	Line(L.TIP_HOME, home .. " ms", PingColor(home))
 	Line(L.TIP_DOWN, string.format("%.1f KB/s", inKB), white)
 	Line(L.TIP_UP, string.format("%.1f KB/s", outKB), white)
+	-- o peso da própria Engenhoca (o vigia fica no Guia.lua)
+	if NS.Perf and NS.Perf.Level then
+		local lv, ms, stalls = NS.Perf.Level()
+		if lv then
+			Line(L.TIP_WEIGHT, string.format("%s (%.1f ms)", lv == "heavy" and L.WEIGHT_HEAVY or lv == "mid" and L.WEIGHT_MID or L.WEIGHT_LIGHT, ms),
+				lv == "heavy" and BAD or lv == "mid" and MID or GOOD)
+			if stalls > 0 then Line(L.TIP_STALLS, stalls, stalls >= 3 and BAD or MID) end
+		end
+	end
 	GameTooltip:AddLine(" ")
 	GameTooltip:AddLine(L.TT_PERF, C.muted[1], C.muted[2], C.muted[3], true)
 	GameTooltip:Show()

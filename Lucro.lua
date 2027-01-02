@@ -341,6 +341,10 @@ local function RowTip(self)
 		local c = AH.CAT_COLOR and AH.CAT_COLOR[g.cat] or { 1, 1, 1 }
 		GameTooltip:AddLine(string.format(L.LU_TIP_CAT, AH.CatName(g.cat), g.why or ""), c[1], c[2], c[3], true)
 	end
+	if not g.bound and NS.Prof and NS.Prof.AucTip then
+		NS.Prof.AucTip(GameTooltip, NS.Prof.LinkName(g.link) or LU.NameOf(g))
+		GameTooltip:AddLine(" ")
+	end
 	GameTooltip:AddLine(LU.AHView() and L.LU_TIP_CLICK_AH or L.LU_TIP_CLICK, 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
 	-- gráfico do preço por dia, embaixo da dica
@@ -661,6 +665,13 @@ function LU.Paint()
 	LU.PaintPost(all)
 end
 
+-- "Por 95o: voltou 2 de 3 · vendeu por 88o" (só para o que já voltou)
+function LU.BackLine(g, price)
+	local PR = NS.Prof
+	if not (g and price and PR and PR.AucLine) then return nil end
+	return PR.AucLine(PR.LinkName(g.link) or NameOf(g), price)
+end
+
 -- barra de baixo: quanto vai anunciar e o botão
 function LU.PaintPost(all)
 	if not panel then return end
@@ -675,9 +686,12 @@ function LU.PaintPost(all)
 		txt = string.format(L.LU_POST_SUM, #q, Money(sum)) .. (inBank > 0 and string.format(L.LU_POST_BANK, inBank) or "")
 	end
 	if sug > 0 then txt = txt .. string.format(L.LU_POST_SUG, sug) end
-	panel.postSum:SetText(txt)
 	local first = q[1]
 	local price = first and LU.PostPrice(first)
+	-- o próximo já voltou do leilão: vem na frente
+	local back, warn = LU.BackLine(first, price)
+	if back then txt = (warn and "|cffff9e33" or "|cffd8cfc0") .. back .. "|r  ·  " .. txt end
+	panel.postSum:SetText(txt)
 	local ok = price ~= nil
 	panel.post:SetEnabled(ok)
 	panel.post:SetAlpha(ok and 1 or 0.45)
@@ -813,6 +827,8 @@ local function Build()
 			GameTooltip:AddLine(string.format(L.LU_POST_TT, LU.NameOf(g), qty, Money(price)), 0.9, 0.9, 0.9, true)
 			local dep = AH.Deposit and AH.Deposit({ id = g.id, count = g.bag, slots = g.slots })
 			if dep then GameTooltip:AddLine(string.format(L.LU_POST_DEP, Money(dep)), 0.7, 0.7, 0.7, true) end
+			local back, warn = LU.BackLine(g, price)
+			if back then GameTooltip:AddLine(back, 1, warn and 0.62 or 0.9, warn and 0.2 or 0.8, true) end
 		end
 		GameTooltip:AddLine(L.LU_POST_CLICK, 0.6, 0.6, 0.6, true)
 		GameTooltip:Show()

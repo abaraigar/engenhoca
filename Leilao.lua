@@ -2803,7 +2803,7 @@ function AH.Post(r, forced)
 	return ok
 end
 
--- quanto o leilão cobra para anunciar (volta se não vender)
+-- quanto o leilão cobra para anunciar (volta se vender)
 function AH.Deposit(r)
 	local A = C_AuctionHouse
 	local s = r and r.slots and r.slots[1]
@@ -2921,6 +2921,11 @@ local function PostTip(self)
 		GameTooltip:AddDoubleLine(L.AH_TT_YOU_GET, Money(price * qty * AH_CUT), 0.8, 0.8, 0.8, 1, 1, 1)
 		local dep = AH.Deposit(r)
 		if dep then GameTooltip:AddDoubleLine(L.AH_TT_DEPOSIT, Money(dep), 0.8, 0.8, 0.8, 1, 1, 1) end
+		local PR = NS.Prof
+		if PR and PR.AucLine then
+			local back, warn = PR.AucLine(PR.LinkName(r.link) or PR.ItemName(r.id), price)
+			if back then GameTooltip:AddLine(back, 1, warn and 0.62 or 0.9, warn and 0.2 or 0.8, true) end
+		end
 	end
 	GameTooltip:AddLine(L.AH_POST_TT, 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
